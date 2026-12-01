@@ -7,7 +7,7 @@ import { sealSecret } from '../crypto';
 import { asUser } from '../db';
 import { fail, type AppEnv } from '../http';
 import { driverFor, s3Driver, StorageError, testDriver } from '../storage';
-import { hostedAccess } from './books';
+import { hostedAccess } from '../plan';
 
 const MAX_SOURCES = 5;
 

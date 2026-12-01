@@ -20,6 +20,7 @@ export const users = pgTable('users', {
   banned: boolean('banned').notNull().default(false),
   banReason: text('ban_reason'),
   theme: text('theme', { enum: ['system', 'light', 'dark'] }).notNull().default('system'),
+  readingPrefs: jsonb('reading_prefs').$type<Record<string, unknown>>().notNull().default({}),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
 });
@@ -86,8 +87,12 @@ export const appSettings = pgTable('app_settings', {
   id: smallint('id').primaryKey().default(1),
   signupMode: text('signup_mode', { enum: ['open', 'invite', 'closed'] }).notNull().default('invite'),
   allowedDomains: text('allowed_domains').array().notNull().default([]),
-  hostedStorage: text('hosted_storage', { enum: ['off', 'staff', 'everyone'] }).notNull().default('staff'),
+  hostedStorage: text('hosted_storage', { enum: ['off', 'staff', 'plus', 'everyone'] }).notNull().default('staff'),
   hostedCapBytes: bigint('hosted_cap_bytes', { mode: 'number' }),
+  stripeProductId: text('stripe_product_id'),
+  ttsProvider: text('tts_provider', { enum: ['off', 'azure'] }).notNull().default('off'),
+  ttsRegion: text('tts_region'),
+  storageAlertAt: ts('storage_alert_at'),
   updatedBy: uuid('updated_by'),
   updatedAt: ts('updated_at').notNull().defaultNow(),
 });
@@ -114,6 +119,7 @@ export const plans = pgTable('plans', {
   showOnPricing: boolean('show_on_pricing').notNull(),
   active: boolean('active').notNull(),
   sort: smallint('sort').notNull(),
+  stripeSyncedAt: ts('stripe_synced_at'),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
 });
@@ -180,4 +186,66 @@ export const readingProgress = pgTable(
     updatedAt: ts('updated_at').notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.bookId] })],
+);
+
+export const annotations = pgTable('annotations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  bookId: uuid('book_id').notNull().references(() => books.id, { onDelete: 'cascade' }),
+  kind: text('kind', { enum: ['bookmark', 'highlight'] }).notNull(),
+  locator: text('locator').notNull(),
+  color: text('color', { enum: ['yellow', 'green', 'blue', 'pink'] }),
+  quote: text('quote').notNull().default(''),
+  note: text('note').notNull().default(''),
+  label: text('label').notNull().default(''),
+  progress: real('progress'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+});
+
+export const collections = pgTable('collections', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+export const collectionBooks = pgTable(
+  'collection_books',
+  {
+    collectionId: uuid('collection_id').notNull().references(() => collections.id, { onDelete: 'cascade' }),
+    bookId: uuid('book_id').notNull().references(() => books.id, { onDelete: 'cascade' }),
+    ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    addedAt: ts('added_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.collectionId, t.bookId] })],
+);
+
+export const SUB_STATUSES = ['none', 'trialing', 'active', 'past_due', 'canceled', 'incomplete', 'incomplete_expired', 'unpaid', 'paused'] as const;
+
+export const subscriptions = pgTable('subscriptions', {
+  userId: uuid('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  stripeCustomerId: text('stripe_customer_id').notNull().unique(),
+  stripeSubscriptionId: text('stripe_subscription_id').unique(),
+  planId: uuid('plan_id').references(() => plans.id, { onDelete: 'set null' }),
+  status: text('status', { enum: SUB_STATUSES }).notNull().default('none'),
+  currentPeriodEnd: ts('current_period_end'),
+  cancelAt: ts('cancel_at'),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+});
+
+export const stripeEvents = pgTable('stripe_events', {
+  id: text('id').primaryKey(),
+  type: text('type').notNull(),
+  receivedAt: ts('received_at').notNull().defaultNow(),
+});
+
+export const ttsUsage = pgTable(
+  'tts_usage',
+  {
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    month: text('month').notNull(),
+    characters: integer('characters').notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.month] })],
 );

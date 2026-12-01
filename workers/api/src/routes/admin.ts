@@ -1,11 +1,14 @@
-import { appSettings, auditEvents, invites, sessions, users } from '@digibook/db';
-import { and, desc, eq, gte, ilike, isNull, lt, ne, or, sql } from 'drizzle-orm';
+import { appSettings, auditEvents, books, invites, plans, sessions, storageSources, subscriptions, users } from '@digibook/db';
+import { and, asc, desc, eq, gte, ilike, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { audit } from '../audit';
+import { asSystem } from '../db';
 import { linkEmail, sendEmail } from '../email';
 import { fail, type AppEnv } from '../http';
 import { isFresh, isStaff, parseDomains } from '../policy';
+import { stripe, StripeError } from '../stripe';
+import { driverFor, StorageError, testDriver } from '../storage';
 
 export const adminRoutes = new Hono<AppEnv>();
 type C = Context<AppEnv>;
@@ -64,7 +67,11 @@ adminRoutes.get('/overview', async (c) => {
     .where(and(gte(auditEvents.at, since1), ne(auditEvents.result, 'ok')));
   const [settings] = await db.select({ signupMode: appSettings.signupMode, hostedStorage: appSettings.hostedStorage }).from(appSettings).limit(1);
   const [totals] = await db.execute<{ books: string; hosted_bytes: string; own_bytes: string }>(sql`select * from storage_totals()`);
+  const [plus] = await db.select({ n: sql<number>`count(*)::int` }).from(subscriptions).where(sql`${subscriptions.status} in ('active','trialing','past_due')`);
+  const [failing] = await asSystem(db, (tx) => tx.select({ n: sql<number>`count(*)::int` }).from(storageSources).where(eq(storageSources.status, 'failing')));
   return c.json({
+    plus: plus?.n ?? 0,
+    failingSources: failing?.n ?? 0,
     counts: { ...counts, active30: active?.n ?? 0, denied24h: denied?.n ?? 0 },
     signupsPerDay: perDay,
     signupMode: settings?.signupMode,
@@ -95,6 +102,7 @@ adminRoutes.get('/users', async (c) => {
       createdAt: users.createdAt,
       lastActive: sql<string | null>`(select max(s.updated_at) from sessions s where s.user_id = "users"."id")`,
       passkeys: sql<number>`(select count(*)::int from passkeys p where p.user_id = "users"."id")`,
+      plan: sql<string | null>`(select s.status from subscriptions s where s.user_id = "users"."id")`,
     })
     .from(users)
     .where(where)
@@ -220,13 +228,16 @@ adminRoutes.get('/settings', async (c) => {
     allowedDomains: s?.allowedDomains ?? [],
     hostedStorage: s?.hostedStorage ?? 'staff',
     hostedCapBytes: s?.hostedCapBytes ?? null,
+    ttsProvider: s?.ttsProvider ?? 'off',
+    ttsRegion: s?.ttsRegion ?? null,
+    secrets: { stripe: Boolean(c.env.STRIPE_SECRET_KEY), stripeWebhook: Boolean(c.env.STRIPE_WEBHOOK_SECRET), azureSpeech: Boolean(c.env.AZURE_SPEECH_KEY) },
     updatedAt: s?.updatedAt,
   });
 });
 
 adminRoutes.put('/settings/storage', async (c) => {
   requireFresh(c);
-  const input = await body(c, z.object({ hostedStorage: z.enum(['off', 'staff', 'everyone']), hostedCapGb: z.number().positive().max(10000).nullable() }));
+  const input = await body(c, z.object({ hostedStorage: z.enum(['off', 'staff', 'plus', 'everyone']), hostedCapGb: z.number().positive().max(10000).nullable() }));
   const hostedCapBytes = input.hostedCapGb === null ? null : Math.round(input.hostedCapGb * 1024 ** 3);
   const db = c.get('db');
   const [before] = await db.select().from(appSettings).limit(1);
@@ -290,4 +301,207 @@ adminRoutes.get('/audit', async (c) => {
     .orderBy(desc(auditEvents.id))
     .limit(PAGE);
   return c.json({ events: rows, next: rows.length === PAGE ? rows[rows.length - 1]!.id : null });
+});
+
+adminRoutes.put('/settings/voices', async (c) => {
+  requireFresh(c);
+  const input = await body(c, z.object({ provider: z.enum(['off', 'azure']), region: z.string().trim().toLowerCase().regex(/^[a-z0-9]{2,30}$/).nullable() }));
+  if (input.provider === 'azure' && !input.region) fail(400, 'invalid', 'Enter the Azure region, for example southeastasia.');
+  const db = c.get('db');
+  await db.update(appSettings).set({ ttsProvider: input.provider, ttsRegion: input.region, updatedBy: c.get('me')!.user.id }).where(eq(appSettings.id, 1));
+  await audit(db, c.env, c.req.raw, actor(c), 'settings.voices', { targetType: 'settings', metadata: input });
+  return c.json({ ok: true });
+});
+
+// ===== Plans and Stripe =====
+
+adminRoutes.get('/plans', async (c) => {
+  const [s] = await c.get('db').select({ product: appSettings.stripeProductId }).from(appSettings).limit(1);
+  const rows = await c.get('db').select().from(plans).orderBy(asc(plans.sort));
+  const [subs] = await c.get('db').select({ n: sql<number>`count(*)::int` }).from(subscriptions).where(sql`${subscriptions.status} in ('active','trialing','past_due')`);
+  return c.json({ plans: rows, stripeProductId: s?.product ?? null, stripeReady: Boolean(c.env.STRIPE_SECRET_KEY), subscribers: subs?.n ?? 0 });
+});
+
+adminRoutes.put('/plans/:id', async (c) => {
+  requireFresh(c);
+  const id = c.req.param('id');
+  if (!uuid.safeParse(id).success) fail(404, 'not_found', 'No such plan.');
+  const input = await body(
+    c,
+    z.object({
+      name: z.string().trim().min(1).max(60),
+      priceMinor: z.number().int().min(0).max(10_000_000),
+      currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/),
+      ttsCharsMonth: z.number().int().min(0).max(50_000_000),
+      active: z.boolean(),
+      showOnPricing: z.boolean(),
+    }),
+  );
+  const db = c.get('db');
+  const [before] = await db.select().from(plans).where(eq(plans.id, id)).limit(1);
+  if (!before) fail(404, 'not_found', 'No such plan.');
+  if (before.code === 'free' && input.priceMinor !== 0) fail(400, 'invalid', 'The free plan has no price.');
+  if (before.code === 'plus' && input.priceMinor < 50) fail(400, 'invalid', 'Stripe needs a price of at least 0.50.');
+  // A new amount or currency needs a new Stripe price: the plan shows "Not pushed" until it is pushed.
+  const repriced = before.priceMinor !== input.priceMinor || before.currency !== input.currency || before.active !== input.active || before.name !== input.name;
+  await db.update(plans).set({ ...input, stripeSyncedAt: repriced ? null : before.stripeSyncedAt }).where(eq(plans.id, id));
+  await audit(db, c.env, c.req.raw, actor(c), 'plan.update', {
+    targetType: 'plan',
+    targetId: id,
+    metadata: { from: { price: before.priceMinor, currency: before.currency, active: before.active }, to: { price: input.priceMinor, currency: input.currency, active: input.active } },
+  });
+  return c.json({ ok: true });
+});
+
+/**
+ * Pushes Plus prices to Stripe. Stripe prices can't change, so a changed plan gets a new price and the old one is
+ * archived. Existing subscribers stay on the price they bought until they change plan in the billing portal.
+ */
+adminRoutes.post('/plans/push', async (c) => {
+  requireFresh(c);
+  const db = c.get('db');
+  const [s] = await db.select({ product: appSettings.stripeProductId }).from(appSettings).limit(1);
+  const pushed: string[] = [];
+  try {
+    let product = s?.product ?? null;
+    if (!product) {
+      product = (await stripe<{ id: string }>(c.env, 'POST', 'products', { name: 'digibook Plus', metadata: { app: 'digibook' } }, 'digibook-plus-product')).id;
+      await db.update(appSettings).set({ stripeProductId: product }).where(eq(appSettings.id, 1));
+    }
+    const rows = await db.select().from(plans).where(and(eq(plans.code, 'plus'), or(isNull(plans.stripeSyncedAt), isNull(plans.stripePriceId))));
+    for (const p of rows) {
+      let priceId = p.stripePriceId;
+      if (p.active) {
+        const price = await stripe<{ id: string }>(c.env, 'POST', 'prices', {
+          product,
+          unit_amount: p.priceMinor,
+          currency: p.currency.toLowerCase(),
+          recurring: { interval: p.interval! },
+          nickname: p.name,
+          metadata: { plan_id: p.id },
+        });
+        if (priceId) await stripe(c.env, 'POST', `prices/${priceId}`, { active: false });
+        priceId = price.id;
+      } else if (priceId) {
+        await stripe(c.env, 'POST', `prices/${priceId}`, { active: false });
+      }
+      await db.update(plans).set({ stripePriceId: priceId, stripeSyncedAt: new Date() }).where(eq(plans.id, p.id));
+      pushed.push(p.name);
+    }
+  } catch (err) {
+    if (err instanceof StripeError) fail(503, 'stripe_failed', `Stripe refused the change: ${err.message}`);
+    throw err;
+  }
+  await audit(db, c.env, c.req.raw, actor(c), 'plan.push', { targetType: 'plan', metadata: { pushed } });
+  return c.json({ ok: true, pushed });
+});
+
+// ===== Files: every stored book, without titles. Staff see who owns what and how big it is, never what it is. =====
+
+adminRoutes.get('/files', async (c) => {
+  const q = c.req.query('q')?.trim().slice(0, 100) ?? '';
+  const where = c.req.query('where');
+  const page = Math.max(0, Math.min(1000, Number(c.req.query('page')) || 0));
+  const result = await asSystem(c.get('db'), async (tx) => {
+    const cond = and(
+      q ? ilike(users.email, `%${q.replace(/[%_\\]/g, '\\$&')}%`) : undefined,
+      where === 'hosted' ? isNull(storageSources.ownerId) : where === 'own' ? isNotNull(storageSources.ownerId) : undefined,
+      c.req.query('status') === 'uploading' ? eq(books.status, 'uploading') : undefined,
+    );
+    const rows = await tx
+      .select({
+        id: books.id,
+        owner: users.email,
+        ownerId: books.ownerId,
+        format: books.format,
+        sizeBytes: books.sizeBytes,
+        status: books.status,
+        source: storageSources.name,
+        hosted: sql<boolean>`${storageSources.ownerId} is null`,
+        createdAt: books.createdAt,
+      })
+      .from(books)
+      .innerJoin(users, eq(users.id, books.ownerId))
+      .innerJoin(storageSources, eq(storageSources.id, books.sourceId))
+      .where(cond)
+      .orderBy(desc(books.createdAt))
+      .limit(PAGE)
+      .offset(page * PAGE);
+    const [total] = await tx
+      .select({ n: sql<number>`count(*)::int`, bytes: sql<number>`coalesce(sum(${books.sizeBytes}), 0)::float8` })
+      .from(books)
+      .innerJoin(users, eq(users.id, books.ownerId))
+      .innerJoin(storageSources, eq(storageSources.id, books.sourceId))
+      .where(cond);
+    return { files: rows, total: total?.n ?? 0, bytes: total?.bytes ?? 0 };
+  });
+  return c.json({ ...result, page, pageSize: PAGE });
+});
+
+adminRoutes.delete('/files/:id', async (c) => {
+  requireFresh(c);
+  const id = c.req.param('id');
+  if (!uuid.safeParse(id).success) fail(404, 'not_found', 'No such file.');
+  const { reason } = await body(c, z.object({ reason: z.string().trim().min(3).max(300) }));
+  const db = c.get('db');
+  const gone = await asSystem(db, async (tx) => {
+    const [row] = await tx.select({ book: books, source: storageSources }).from(books).innerJoin(storageSources, eq(storageSources.id, books.sourceId)).where(eq(books.id, id)).limit(1);
+    if (!row) fail(404, 'not_found', 'No such file.');
+    try {
+      const driver = await driverFor(c.env, row.source);
+      if (row.book.uploadId) await driver.abort(row.book.objectKey, row.book.uploadId);
+      else await driver.remove(row.book.objectKey);
+    } catch (err) {
+      if (!(err instanceof StorageError)) throw err;
+      fail(503, 'storage_unavailable', `The file could not be removed from its storage: ${err.message}`);
+    }
+    await tx.delete(books).where(eq(books.id, id));
+    return row.book;
+  });
+  await audit(db, c.env, c.req.raw, actor(c), 'file.delete', { targetType: 'book', targetId: id, metadata: { owner: gone.ownerId, bytes: gone.sizeBytes, reason } });
+  return c.json({ ok: true });
+});
+
+// ===== Storage sources (hosted and readers' own) =====
+
+adminRoutes.get('/sources', async (c) => {
+  const rows = await asSystem(c.get('db'), (tx) =>
+    tx
+      .select({
+        id: storageSources.id,
+        kind: storageSources.kind,
+        name: storageSources.name,
+        endpoint: storageSources.endpoint,
+        owner: users.email,
+        status: storageSources.status,
+        lastCheckAt: storageSources.lastCheckAt,
+        books: sql<number>`(select count(*)::int from books b where b.source_id = "storage_sources"."id")`,
+        bytes: sql<number>`(select coalesce(sum(b.size_bytes), 0)::float8 from books b where b.source_id = "storage_sources"."id")`,
+      })
+      .from(storageSources)
+      .leftJoin(users, eq(users.id, storageSources.ownerId))
+      .orderBy(sql`${storageSources.ownerId} is not null`, desc(storageSources.status), storageSources.createdAt),
+  );
+  return c.json({ sources: rows });
+});
+
+adminRoutes.post('/sources/:id/check', async (c) => {
+  const id = c.req.param('id');
+  if (!uuid.safeParse(id).success) fail(404, 'not_found', 'No such source.');
+  const result = await asSystem(c.get('db'), async (tx) => {
+    const [src] = await tx.select().from(storageSources).where(eq(storageSources.id, id)).limit(1);
+    if (!src) fail(404, 'not_found', 'No such source.');
+    let ok = true;
+    let message = 'Write, read and delete all worked.';
+    try {
+      await testDriver(await driverFor(c.env, src));
+    } catch (err) {
+      if (!(err instanceof StorageError)) throw err;
+      ok = false;
+      message = err.message;
+    }
+    await tx.update(storageSources).set({ status: ok ? 'ok' : 'failing', lastCheckAt: new Date() }).where(eq(storageSources.id, id));
+    return { ok, message };
+  });
+  return c.json(result);
 });

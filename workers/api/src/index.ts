@@ -2,9 +2,13 @@ import { connect } from '@digibook/db';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { apiPrefix, createAuth } from './auth';
-import type { Surface } from './env';
+import type { Env, Surface } from './env';
 import { fail, type AppEnv, type SessionInfo } from './http';
+import { daily } from './jobs';
 import { adminRoutes } from './routes/admin';
+import { billingRoutes } from './routes/billing';
+import { collectionRoutes, noteRoutes } from './routes/library';
+import { ttsRoutes } from './routes/tts';
 import { bookRoutes } from './routes/books';
 import { storageRoutes } from './routes/storage';
 import { meRoutes } from './routes/me';
@@ -46,7 +50,9 @@ api.on(['GET', 'POST'], '/auth/*', (c) => {
 api.use('/me/*', loadSession);
 api.use('/me', loadSession);
 api.use('/admin/*', loadSession);
-for (const p of ['/books', '/books/*', '/storage', '/storage/*']) api.use(p, loadSession);
+for (const p of ['/books', '/books/*', '/storage', '/storage/*', '/notes', '/notes/*', '/collections', '/collections/*', '/tts', '/tts/*']) api.use(p, loadSession);
+// Billing needs a session, except Stripe's webhook, which proves itself with its signature instead.
+for (const p of ['/billing', '/billing/checkout', '/billing/portal']) api.use(p, loadSession);
 
 async function loadSession(c: import('hono').Context<AppEnv>, next: () => Promise<void>) {
   const auth = c.get('auth');
@@ -62,6 +68,10 @@ api.route('/me', meRoutes);
 api.route('/admin', adminRoutes);
 api.route('/books', bookRoutes);
 api.route('/storage', storageRoutes);
+api.route('/notes', noteRoutes);
+api.route('/collections', collectionRoutes);
+api.route('/billing', billingRoutes);
+api.route('/tts', ttsRoutes);
 
 app.route('/api', api);
 app.route('/admin/api', api);
@@ -73,4 +83,9 @@ app.onError((err, c) => {
   return c.json({ error: 'server_error', message: 'Something went wrong on our side. Try again in a moment.' }, 500);
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil(daily(env));
+  },
+} satisfies ExportedHandler<Env>;

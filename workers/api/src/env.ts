@@ -15,6 +15,12 @@ export interface Env {
   FILE_KEY_SECRET: string;
   /** digibook's hosted storage (R2 bucket digibook-books). */
   BOOKS: R2Bucket;
+  /** Stripe secret key (sk_live_… or a restricted key with Checkout, Customers, Prices, Products, Billing Portal). */
+  STRIPE_SECRET_KEY?: string;
+  /** Signing secret of the Stripe webhook endpoint (whsec_…). */
+  STRIPE_WEBHOOK_SECRET?: string;
+  /** Azure AI Speech key for cloud voices. */
+  AZURE_SPEECH_KEY?: string;
   /** This address can always create an account and becomes the owner. Used once, to set up the first admin. */
   OWNER_EMAIL?: string;
 }

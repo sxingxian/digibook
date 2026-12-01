@@ -3,6 +3,7 @@
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import app from '../src/index';
+import { daily } from '../src/jobs';
 import type { Env } from '../src/env';
 import { memoryBucket } from './memory-bucket';
 
@@ -27,6 +28,7 @@ const pending: Promise<unknown>[] = [];
 const ctx = { waitUntil: (p: Promise<unknown>) => pending.push(p), passThroughOnException() {}, props: {} } as unknown as ExecutionContext;
 
 let mail: { to: string; html: string }[] = [];
+const stripeCalls: string[] = [];
 let ipCounter = 0;
 const realFetch = globalThis.fetch;
 
@@ -62,6 +64,11 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
   beforeAll(() => {
     vi.stubGlobal('fetch', async (input: RequestInfo, init?: RequestInit) => {
       const u = typeof input === 'string' ? input : input.url;
+      if (u.startsWith('https://api.stripe.com/')) {
+        stripeCalls.push(`${init?.method} ${u.slice(26)}`);
+        return Response.json({ id: 'x' });
+      }
+      if (u.includes('.tts.speech.microsoft.com/cognitiveservices/v1')) return new Response(new Uint8Array([0xff, 0xf3, 1, 2]), { headers: { 'Content-Type': 'audio/mpeg' } });
       if (u.startsWith('https://api.resend.com/')) {
         const b = JSON.parse(String(init?.body));
         mail.push({ to: b.to[0], html: b.html });
@@ -254,6 +261,111 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
       const r = await call('app', '/api/storage', { ...json({ name: 'NAS', endpoint, bucket: 'books', accessKeyId: 'key', secretAccessKey: 'secretsecret' }), cookie: owner });
       expect(r.status, endpoint).toBe(400);
     }
+  });
+
+  let reader = '';
+  it('keeps bookmarks, highlights and collections per reader, and exports them', async () => {
+    const add = await call('app', '/api/notes', { ...json({ bookId, kind: 'highlight', locator: 'epubcfi(/6/4!/4/2,/1:0,/1:9)', quote: 'Salt and', note: 'Opening line', label: 'Chapter 1', progress: 0.1 }), cookie: owner });
+    expect(add.status, await add.clone().text()).toBe(201);
+    const note = ((await add.json()) as { note: { id: string; color: string } }).note;
+    expect(note.color).toBe('yellow');
+    expect((await call('app', '/api/notes', { ...json({ bookId, kind: 'bookmark', locator: '3', label: 'Page 3' }), cookie: owner })).status).toBe(201);
+    const list = (await (await call('app', `/api/notes?book=${bookId}`, { cookie: owner })).json()) as { notes: unknown[] };
+    expect(list.notes).toHaveLength(2);
+    const md = await (await call('app', '/api/notes/export', { cookie: owner })).text();
+    expect(md).toContain('## Salt and Static by A. Writer');
+    expect(md).toContain('> Salt and');
+
+    const col = await call('app', '/api/collections', { ...json({ name: 'Sea stories' }), cookie: owner });
+    const colId = ((await col.json()) as { collection: { id: string } }).collection.id;
+    expect((await call('app', '/api/collections', { ...json({ name: 'sea STORIES' }), cookie: owner })).status).toBe(409);
+    expect((await call('app', `/api/collections/${colId}/books/${bookId}`, { method: 'PUT', cookie: owner })).status).toBe(200);
+    const cols = (await (await call('app', '/api/collections', { cookie: owner })).json()) as { collections: { bookIds: string[] }[] };
+    expect(cols.collections[0]!.bookIds).toEqual([bookId]);
+
+    // Another reader sees none of it and can't change it.
+    reader = (await signIn('app', 'new@example.com')).cookie;
+    expect(((await (await call('app', `/api/notes?book=${bookId}`, { cookie: reader })).json()) as { notes: unknown[] }).notes).toHaveLength(0);
+    expect((await call('app', `/api/notes/${note.id}`, { method: 'DELETE', cookie: reader })).status).toBe(404);
+    expect((await call('app', '/api/notes', { ...json({ bookId, kind: 'bookmark', locator: '1' }), cookie: reader })).status).toBe(404);
+    expect((await call('app', `/api/collections/${colId}`, { method: 'DELETE', cookie: reader })).status).toBe(404);
+    const theirs = (await (await call('app', '/api/collections', { cookie: reader })).json()) as { collections: unknown[] };
+    expect(theirs.collections).toHaveLength(0);
+  });
+
+  async function signed(body: string, secret: string, t = Math.floor(Date.now() / 1000)) {
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const sig = [...new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${t}.${body}`)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    return `t=${t},v1=${sig}`;
+  }
+
+  it('turns on Plus from a signed Stripe webhook, once per event', async () => {
+    env.STRIPE_WEBHOOK_SECRET = 'whsec_test';
+    const [plus] = await sql<{ id: string }[]>`select id from plans where code = 'plus' and interval = 'month'`;
+    const [u] = await sql<{ id: string }[]>`select id from users where email = 'new@example.com'`;
+    const event = (id: string, status: string) =>
+      JSON.stringify({
+        id,
+        type: 'customer.subscription.updated',
+        data: { object: { id: 'sub_1', customer: 'cus_1', status, cancel_at: null, metadata: { user_id: u!.id }, items: { data: [{ current_period_end: Math.floor(Date.now() / 1000) + 86400 * 30, price: { id: 'price_1', metadata: { plan_id: plus!.id } } }] } } },
+      });
+    const forged = event('evt_0', 'active');
+    expect((await call('app', '/api/billing/webhook', { method: 'POST', body: forged, headers: { 'Stripe-Signature': await signed(forged, 'wrong') } })).status).toBe(400);
+    const old = await signed(forged, 'whsec_test', Math.floor(Date.now() / 1000) - 3600);
+    expect((await call('app', '/api/billing/webhook', { method: 'POST', body: forged, headers: { 'Stripe-Signature': old } })).status).toBe(400);
+    const body = event('evt_1', 'active');
+    for (let i = 0; i < 2; i++) {
+      const r = await call('app', '/api/billing/webhook', { method: 'POST', body, headers: { 'Stripe-Signature': await signed(body, 'whsec_test') } });
+      expect(r.status, await r.clone().text()).toBe(200);
+    }
+    const me = (await (await call('app', '/api/me', { cookie: reader })).json()) as { plan: { plus: boolean; planName: string } };
+    expect(me.plan.plus).toBe(true);
+    expect(me.plan.planName).toBe('Plus monthly');
+    const [n] = await sql`select count(*)::int as n from audit_events where action = 'billing.subscription'`;
+    expect(n!.n).toBe(1);
+    // Hosted storage set to "Plus": now usable by this reader.
+    expect((await hostedId(reader)).usable).toBe(false);
+    await sql`update app_settings set hosted_storage = 'plus'`;
+    expect((await hostedId(reader)).usable).toBe(true);
+  });
+
+  it('reads aloud with cloud voices only for Plus, within the monthly cap', async () => {
+    const speak = (cookie: string, text: string) => call('app', '/api/tts', { ...json({ text, voice: 'en-US-JennyNeural', rate: 1.2 }), cookie });
+    expect((await speak(reader, 'Hello.')).status).toBe(404); // switched off
+    env.AZURE_SPEECH_KEY = 'azure-test';
+    await sql`update app_settings set tts_provider = 'azure', tts_region = 'southeastasia'`;
+    const stranger = (await signIn('app', 'third@example.com')).cookie;
+    expect((await speak(stranger, 'Hello.')).status).toBe(403);
+    const ok = await speak(reader, 'Hello there.');
+    expect(ok.status, await ok.clone().text()).toBe(200);
+    expect(ok.headers.get('Content-Type')).toBe('audio/mpeg');
+    const state = (await (await call('app', '/api/tts', { cookie: reader })).json()) as { used: number; cap: number; allowed: boolean };
+    expect(state).toMatchObject({ used: 12, allowed: true });
+    await sql`update plans set tts_chars_month = 20`;
+    expect((await speak(reader, 'This sentence is too long.')).status).toBe(409);
+    await sql`update plans set tts_chars_month = 500000`;
+  });
+
+  it('lists files for staff without titles, and runs the daily job', async () => {
+    const res = await call('admin', '/admin/api/admin/files', { cookie: admin, access: 'owner@example.com' });
+    expect(res.status, await res.clone().text()).toBe(200);
+    const text = await res.text();
+    expect(text).toContain('owner@example.com');
+    expect(text).not.toContain('Salt and Static');
+    await daily(env);
+    const [ev] = await sql`select metadata from audit_events where action = 'job.daily'`;
+    expect(ev).toBeTruthy();
+  });
+
+  it('deletes an account only with a typed confirmation', async () => {
+    expect((await call('app', '/api/me/delete', { ...json({ email: 'wrong@example.com' }), cookie: reader })).status).toBe(400);
+    env.STRIPE_SECRET_KEY = 'sk_test';
+    const r = await call('app', '/api/me/delete', { ...json({ email: 'NEW@example.com' }), cookie: reader });
+    expect(r.status, await r.clone().text()).toBe(200);
+    // The Plus subscription is cancelled at Stripe before anything is deleted.
+    expect(stripeCalls).toContain('DELETE subscriptions/sub_1');
+    expect(await sql`select id from users where email = 'new@example.com'`).toHaveLength(0);
+    expect((await call('app', '/api/me', { cookie: reader })).status).toBe(401);
   });
 
   it('deletes a book and its file', async () => {

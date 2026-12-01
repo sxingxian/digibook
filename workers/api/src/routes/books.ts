@@ -1,4 +1,4 @@
-import { appSettings, books, readingProgress, storageSources } from '@digibook/db';
+import { books, readingProgress, storageSources } from '@digibook/db';
 import { and, desc, eq, lt, sql } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
@@ -6,7 +6,7 @@ import { audit } from '../audit';
 import { b64, newBookKey, openBookKey, unb64 } from '../crypto';
 import { asUser, type Tx } from '../db';
 import { fail, type AppEnv } from '../http';
-import { isStaff } from '../policy';
+import { hostedAccess } from '../plan';
 import { driverFor, StorageError, type Part } from '../storage';
 
 /** Plaintext bytes per encrypted chunk; one chunk is one multipart part. Above S3's 5 MiB minimum part size. */
@@ -49,15 +49,6 @@ async function loadBook(tx: Tx, id: string) {
     .limit(1);
   if (!row) fail(404, 'not_found', 'That book is not in your library.');
   return row;
-}
-
-/** Whether this reader may put books on digibook's hosted storage, and if not, why. */
-export async function hostedAccess(tx: Tx, user: { id: string; role: string }) {
-  const [s] = await tx.select({ mode: appSettings.hostedStorage, cap: appSettings.hostedCapBytes }).from(appSettings).limit(1);
-  const mode = s?.mode ?? 'staff';
-  const allowed = mode === 'everyone' || (mode === 'staff' && isStaff(user.role));
-  const [totals] = await tx.execute<{ hosted_bytes: string }>(sql`select hosted_bytes from storage_totals(${user.id})`);
-  return { allowed, cap: s?.cap ?? null, used: Number(totals?.hosted_bytes ?? 0) };
 }
 
 // ===== Library =====

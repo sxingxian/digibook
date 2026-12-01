@@ -13,3 +13,14 @@ export function asUser<T>(db: Db, userId: string, fn: (tx: Tx) => Promise<T>): P
     return fn(tx);
   });
 }
+
+/**
+ * Runs `fn` with app.system set, which the row-level security policies (migrations/0003) let see every reader's rows.
+ * Only for the daily checks and the admin Files page; anything that changes data there is written to the audit log.
+ */
+export function asSystem<T>(db: Db, fn: (tx: Tx) => Promise<T>): Promise<T> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select set_config('app.system', 'on', true)`);
+    return fn(tx);
+  });
+}
