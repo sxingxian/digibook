@@ -4,12 +4,12 @@ Everything runs on free tiers at launch: **Neon** (Postgres, Singapore) for all 
 
 | Host | Serves | Cloudflare Worker | Folder |
 | --- | --- | --- | --- |
-| `digibook.midnightpoetry.studio` | Landing page; `/admin` redirects to the admin portal | `digibook-landing` | `apps/landing` |
+| `digibook.midnightpoetry.studio` | Landing page | `digibook-landing` | `apps/landing` |
+| `digibook.midnightpoetry.studio/admin` | Admin portal, behind Cloudflare Access. The landing Worker hands it every `/admin` request. | `digibook-admin` | `apps/admin` |
 | `digibookapp.midnightpoetry.studio` | Reader app | `digibook-app` | `apps/app` |
-| `digibookadmin.midnightpoetry.studio` | Admin portal, behind Cloudflare Access | `digibook-admin` | `apps/admin` |
-| (no public address) | API, reached by the three Workers above through service bindings | `digibook-api` | `workers/api` |
+| (no public address) | API, reached by the Workers above through service bindings | `digibook-api` | `workers/api` |
 
-Every host is one level under `midnightpoetry.studio`, so Cloudflare's free Universal SSL certificate covers them all. The API has no address of its own: each site sends `/api/*` to it over a service binding, so sign-in cookies stay on that site's own origin and there is no CORS to configure.
+Both hosts are one level under `midnightpoetry.studio`, so Cloudflare's free Universal SSL certificate covers them. The API has no address of its own: the app sends `/api/*` to it and the admin portal sends `/admin/api/*`, each over a service binding, so sign-in cookies stay on their own site and there is no CORS to configure. The admin portal's cookies are scoped to the `/admin` path, so the landing page never receives them.
 
 ## 1. Neon database
 
@@ -72,7 +72,16 @@ Hyperdrive keeps a warm pool of connections to Neon next to the Worker, so a req
 
 ## 4. Cloudflare: the three sites
 
-Create three more Workers from the same repository, the same way as section 2. Names must match `name` in each `wrangler.jsonc`.
+Create three more Workers from the same repository, the same way as section 2, in this order: `digibook-admin`, then `digibook-landing`, then `digibook-app`. Names must match `name` in each `wrangler.jsonc`. The landing Worker binds to the admin Worker, so its first deploy fails if `digibook-admin` doesn't exist yet.
+
+### `digibook-admin`
+
+- **Build command:** `pnpm install --frozen-lockfile && pnpm turbo run build --filter=@digibook/admin`
+- **Deploy command:** `pnpm --filter @digibook/admin exec wrangler deploy`
+- **Non-production branch deploy command:** `pnpm --filter @digibook/admin exec wrangler versions upload`
+- **Build variables:** `NODE_VERSION=22`
+- **Runtime variables** (Settings → Variables and secrets): `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD` from section 5. Until both are set, `/admin` shows "Admin portal is locked" and refuses every request, on purpose.
+- **No domain or route:** this Worker is only reached through the landing Worker.
 
 ### `digibook-landing`
 
@@ -88,14 +97,6 @@ Create three more Workers from the same repository, the same way as section 2. N
 - **Non-production branch deploy command:** `pnpm --filter @digibook/app exec wrangler versions upload`
 - **Build variables:** `NODE_VERSION=22`, and `VITE_TURNSTILE_SITE_KEY` if you use Turnstile (section 7)
 
-### `digibook-admin`
-
-- **Build command:** `pnpm install --frozen-lockfile && pnpm turbo run build --filter=@digibook/admin`
-- **Deploy command:** `pnpm --filter @digibook/admin exec wrangler deploy`
-- **Non-production branch deploy command:** `pnpm --filter @digibook/admin exec wrangler versions upload`
-- **Build variables:** `NODE_VERSION=22`
-- **Runtime variables** (Settings → Variables and secrets): `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD` from section 5. Until both are set, the portal shows "Admin portal is locked" and refuses every request, on purpose.
-
 ### Build watch paths (optional, saves build minutes)
 
 Each Worker → Settings → Build → **Build watch paths**, so a change to one app doesn't rebuild the others:
@@ -109,7 +110,7 @@ Each Worker → Settings → Build → **Build watch paths**, so a change to one
 
 ### Custom domains
 
-Each `wrangler.jsonc` claims its hostname as a Worker custom domain, so the first deploy creates the DNS record and certificate, provided `midnightpoetry.studio` is a zone in the same Cloudflare account. The Workers have no `workers.dev` address and no preview URLs (`workers_dev` and `preview_urls` are off), so the only way in is through the real hostnames.
+The landing and app `wrangler.jsonc` files each claim their hostname as a Worker custom domain, so the first deploy creates the DNS record and certificate, provided `midnightpoetry.studio` is a zone in the same Cloudflare account. The Workers have no `workers.dev` address and no preview URLs (`workers_dev` and `preview_urls` are off), so the only way in is through the real hostnames.
 
 Keep the orange-cloud proxy on: the audit log hashes the real client IP from `CF-Connecting-IP`.
 
@@ -120,14 +121,14 @@ The admin portal sits behind Cloudflare Access (free for up to 50 people). Acces
 1. Cloudflare → **Zero Trust**. If asked, choose a team name (for example `midnightpoetry`) and the **Free** plan. Your team domain is `<team>.cloudflareaccess.com`.
 2. **Access → Applications → Add an application → Self-hosted.**
    - Name: `digibook admin`
-   - Domain: `digibookadmin.midnightpoetry.studio` (leave the path empty: the whole host)
+   - Domain: `digibook.midnightpoetry.studio`, path `admin`. This covers `/admin` and everything under it, including the portal's API at `/admin/api`. The rest of the landing page stays public.
    - Session duration: 8 hours
    - Identity: the default **One-time PIN** works with no setup; add Google or GitHub later if you prefer.
 3. Add a policy: **Action: Allow**, **Include: Emails** → the email of each admin. Nobody else gets past this screen.
 4. Open the application → **Overview** → copy the **Application Audience (AUD) Tag**.
 5. `digibook-admin` → Settings → Variables and secrets: `CF_ACCESS_TEAM_DOMAIN` = `<team>.cloudflareaccess.com`, `CF_ACCESS_AUD` = the tag. Deploy again (Deployments → Retry, or push a commit).
 
-`/admin` on the landing page redirects to this host.
+Check it: open `https://digibook.midnightpoetry.studio/admin` in a private window. You should get the Access sign-in screen, and the landing page at `/` should still open without one.
 
 ## 6. Email (Resend)
 
@@ -150,7 +151,7 @@ Then put the **site key** in the `digibook-app` build variable `VITE_TURNSTILE_S
 
 1. Make sure `OWNER_EMAIL` on `digibook-api` is your email (section 2).
 2. Open `https://digibookapp.midnightpoetry.studio`, enter that email, and open the link. Your account is created as the **owner**, even though sign-up starts as **Invite only**.
-3. Add that same email to the Access policy (section 5), open `https://digibookadmin.midnightpoetry.studio`, pass Access, and sign in with an email link.
+3. Add that same email to the Access policy (section 5), open `https://digibook.midnightpoetry.studio/admin`, pass Access, and sign in with an email link.
 4. Admin → **Settings → Add a passkey**. Changes to people and settings ask for the passkey again if your sign-in is more than 15 minutes old.
 5. Optional: remove `OWNER_EMAIL` now. Your account stays the owner.
 
@@ -158,15 +159,15 @@ To add another admin: invite them (Settings → Invites), have them sign in to t
 
 ## 9. After the first deploy
 
-- [ ] Landing page: the hero book opens as you scroll, prices show in the pricing section (they come from the database), and `/admin` lands on the admin portal.
+- [ ] Landing page: the hero book opens as you scroll, prices show in the pricing section (they come from the database), and `/admin` asks for Cloudflare Access.
 - [ ] Sign in to the app with an email link, then add a passkey in Settings, sign out, and sign back in with the passkey.
 - [ ] Theme: switch to Dark in the app, sign in on a second browser, and check it opens in Dark.
 - [ ] Admin: Overview loads, Users shows your account, Audit log shows your sign-ins.
 - [ ] Settings → Public registration: switch to Open and back to Invite only. It asks for your passkey and both changes appear in the Audit log.
 - [ ] Invite a second email; check it arrives and that address can create an account while sign-up is Invite only.
 - [ ] Suspend that test account, and check it is signed out and can't sign back in. Restore it.
-- [ ] Open the admin host in a private window: you should see the Cloudflare Access screen, not the portal.
-- [ ] Run `https://securityheaders.com` against the landing, app and admin hosts. You should get an A.
+- [ ] Open `/admin` in a private window: you should see the Cloudflare Access screen, not the portal.
+- [ ] Run `https://securityheaders.com` against the landing page, the app and `/admin`. You should get an A.
 
 ## Database changes
 
@@ -187,5 +188,6 @@ See the README. `pnpm db:test` runs every migration twice on a throwaway Postgre
 - Cloudflare only deploys a build whose type checks and tests passed.
 - Only the production deploy runs migrations. Pull request and branch builds upload a preview version without touching the database.
 - `DATABASE_URL_MIGRATE` is a build secret. The running API connects as `digibook_app` through Hyperdrive and has no rights to change the schema, the audit log, or the migrations table.
-- Workers serve only their custom domains (`workers_dev` and `preview_urls` are off). The API has no route at all.
+- Workers serve only their custom domains (`workers_dev` and `preview_urls` are off). The API and the admin Worker have no route at all.
+- The admin portal shares a host with the landing page, so the landing page stays fully static with a strict CSP (`script-src 'self'`, no inline scripts, no third parties). Admin cookies are HttpOnly, SameSite=Strict and limited to `/admin`, admin sessions last 8 hours, and changes to people and settings ask for the passkey again after 15 minutes.
 - Every page is first-party only: no CDNs, no Google Fonts, no trackers. Fonts are self-hosted, and three.js, GSAP and Lenis are bundled with the landing page.

@@ -9,11 +9,14 @@ export class ApiError extends Error {
   }
 }
 
-/** Same-origin JSON call to /api. The session cookie goes along automatically. */
+/** Where this site lives: '' for the app, '/admin' for the admin portal. */
+export const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+/** Same-origin JSON call to this site's API (/api, or /admin/api on the admin portal). The session cookie goes along automatically. */
 export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`/api${path}`, {
+    res = await fetch(`${BASE}/api${path}`, {
       method: init.method ?? 'GET',
       headers: init.body === undefined ? { Accept: 'application/json' } : { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),

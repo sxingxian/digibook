@@ -24,7 +24,7 @@ async function setup() {
   };
 }
 
-const req = (token?: string) => new Request('https://digibookadmin.example/', token ? { headers: { 'Cf-Access-Jwt-Assertion': token } } : {});
+const req = (token?: string) => new Request('https://digibook.example/admin/', token ? { headers: { 'Cf-Access-Jwt-Assertion': token } } : {});
 const good = () => ({ aud: [AUD], iss: `https://${TEAM}`, exp: Date.now() / 1000 + 600, email: 'Owner@Example.com', sub: 'u1' });
 
 afterEach(() => vi.unstubAllGlobals());

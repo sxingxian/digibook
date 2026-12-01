@@ -5,8 +5,11 @@
   "main": "./worker/index.ts",
   "compatibility_date": "2026-11-01",
   "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": true },
-  "services": [{ "binding": "API", "service": "digibook-api" }],
-  "vars": { "ADMIN_URL": "https://digibookadmin.midnightpoetry.studio" },
+  // ADMIN serves /admin (the admin portal). Deploy digibook-api and digibook-admin first.
+  "services": [
+    { "binding": "API", "service": "digibook-api" },
+    { "binding": "ADMIN", "service": "digibook-admin" }
+  ],
   "routes": [{ "pattern": "digibook.midnightpoetry.studio", "custom_domain": true }],
   "workers_dev": false,
   "preview_urls": false,

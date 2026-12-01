@@ -6,7 +6,7 @@ A private ebook library: upload EPUB and PDF, keep the files on storage you choo
 | --- | --- | --- |
 | Landing page | https://digibook.midnightpoetry.studio | `apps/landing` (Astro, three.js, GSAP, Lenis) |
 | Reader app | https://digibookapp.midnightpoetry.studio | `apps/app` (React + Vite) |
-| Admin portal | https://digibookadmin.midnightpoetry.studio (`/admin` on the landing page redirects here) | `apps/admin` (React + Vite, behind Cloudflare Access) |
+| Admin portal | https://digibook.midnightpoetry.studio/admin | `apps/admin` (React + Vite, behind Cloudflare Access) |
 | API | No public address; reached through service bindings | `workers/api` (Hono, Better Auth) |
 | Database | Neon Postgres, Singapore | `packages/db` |
 
@@ -15,9 +15,9 @@ Plan and mockups: the digibook Product and Technical Plan (Claude Docs) and the 
 ## Repository layout
 
 ```
-apps/landing     Landing page (static) and its Worker: security headers, /admin redirect, /api/plans
+apps/landing     Landing page (static) and its Worker: security headers, /api/plans, hands /admin to the admin Worker
 apps/app         Reader app and its Worker: /api/* to the API, strict CSP
-apps/admin       Admin portal and its Worker: verifies Cloudflare Access on every request
+apps/admin       Admin portal (served under /admin) and its Worker: verifies Cloudflare Access on every request
 workers/api      API Worker: sign-in (passkeys, email links), account, admin endpoints, audit log
 packages/db      SQL migrations (run on Cloudflare's deploy step), Drizzle table definitions, migration runner
 packages/ui      Design tokens (light and dark), base styles, Auto/Light/Dark switch, shared sign-in screen
@@ -40,7 +40,7 @@ psql postgres://postgres@localhost:5432/digibook -c "alter role digibook_app log
 pnpm dev
 ```
 
-- Landing: http://localhost:4321 · App: http://localhost:5173 · Admin: http://localhost:5174 · API: http://localhost:8787
+- Landing: http://localhost:4321 · App: http://localhost:5173 · Admin: http://localhost:5174/admin/ · API: http://localhost:8787
 - Sign-in links are printed in the API's terminal while `RESEND_API_KEY` is unset (local only).
 - The admin portal needs `DEV_ACCESS_EMAIL=<your email>` in the environment of its dev server, standing in for Cloudflare Access.
 - Checks: `pnpm typecheck`, `pnpm test`. `pnpm db:test` runs the migrations and the API's sign-in and admin tests on a throwaway PostgreSQL (needs the server binaries).

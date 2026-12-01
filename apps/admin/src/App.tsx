@@ -1,8 +1,8 @@
-import { api, applyTheme, authClient, Logo, SignIn, ThemeSwitch, type Theme } from '@digibook/ui';
+import { api, applyTheme, authClient, BASE, Logo, SignIn, ThemeSwitch, type Theme } from '@digibook/ui';
 import { useEffect, useRef, useState } from 'react';
 import { setReauthHandler } from './admin-api';
 import { AuditIcon, LockIcon, OverviewIcon, SettingsIcon, UsersIcon } from './icons';
-import { go, link, usePath } from './router';
+import { go, link, to, usePath } from './router';
 import { Audit } from './views/Audit';
 import { Overview } from './views/Overview';
 import { Settings } from './views/Settings';
@@ -87,12 +87,12 @@ export function App() {
   return (
     <div className="app">
       <aside className="side" aria-label="Admin navigation">
-        <a href="/" onClick={link} style={{ textDecoration: 'none' }}>
+        <a href={to('/')} onClick={link} style={{ textDecoration: 'none' }}>
           <Logo />
         </a>
         <div className="env">Admin</div>
         {NAV.map((n) => (
-          <a key={n.href} className="nav" href={n.href} onClick={link} aria-current={current(n.href)}>
+          <a key={n.href} className="nav" href={to(n.href)} onClick={link} aria-current={current(n.href)}>
             {n.icon}
             {n.label}
           </a>
@@ -122,6 +122,7 @@ export function App() {
           <span className="host">
             <LockIcon />
             {location.hostname}
+            {BASE}
           </span>
           <span className="sp" />
           <span className="pill">
@@ -134,7 +135,7 @@ export function App() {
           <span className="pill" title={ends.toLocaleString()}>
             Session ends {ends.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
           </span>
-          <button className="btn" type="button" onClick={() => void authClient.signOut().then(() => location.assign('/sign-in'))}>
+          <button className="btn" type="button" onClick={() => void authClient.signOut().then(() => location.assign(to('/sign-in')))}>
             Sign out
           </button>
         </div>

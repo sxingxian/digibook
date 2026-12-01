@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { adminApi } from '../admin-api';
-import { link } from '../router';
+import { link, to } from '../router';
 
 interface Data {
   counts: { total: number; staff: number; suspended: number; new14: number; active30: number; denied24h: number };
@@ -53,7 +53,7 @@ export function Overview() {
           <span>Sign-up</span>
           <b>{MODE[data.signupMode]}</b>
           <em>
-            <a href="/settings" onClick={link} style={{ color: 'inherit' }}>
+            <a href={to('/settings')} onClick={link} style={{ color: 'inherit' }}>
               Change in Settings
             </a>
           </em>

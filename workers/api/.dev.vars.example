@@ -3,5 +3,5 @@
 BETTER_AUTH_SECRET=dev-secret-at-least-32-characters-long
 IP_HASH_SALT=dev
 APP_URL=http://localhost:5173
-ADMIN_URL=http://localhost:5174
+ADMIN_URL=http://localhost:5174/admin
 OWNER_EMAIL=you@example.com

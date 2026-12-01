@@ -1,11 +1,12 @@
 import { passkeyClient } from '@better-auth/passkey/client';
 import { magicLinkClient } from 'better-auth/client/plugins';
 import { createAuthClient } from 'better-auth/react';
+import { BASE } from './api';
 
 /** Better Auth client for this site. Each site has its own cookies, so one client per page is all we need. */
 export const authClient = createAuthClient({
   baseURL: typeof window === 'undefined' ? 'http://localhost' : window.location.origin,
-  basePath: '/api/auth',
+  basePath: `${BASE}/api/auth`,
   plugins: [magicLinkClient(), passkeyClient()],
 });
 

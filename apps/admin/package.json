@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Admin portal at digibookadmin.midnightpoetry.studio (React + Vite), behind Cloudflare Access.",
+  "description": "Admin portal at digibook.midnightpoetry.studio/admin (React + Vite), behind Cloudflare Access.",
   "scripts": {
     "dev": "vite --port 5174",
     "build": "vite build",

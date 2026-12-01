@@ -7,7 +7,7 @@ import type { Env } from '../src/env';
 
 const url = process.env.TEST_DATABASE_URL;
 const APP = 'https://digibookapp.test';
-const ADMIN = 'https://digibookadmin.test';
+const ADMIN = 'https://digibook.test/admin';
 
 const env: Env = {
   HYPERDRIVE: { connectionString: url ?? '' } as Hyperdrive,
@@ -28,7 +28,7 @@ let ipCounter = 0;
 const realFetch = globalThis.fetch;
 
 function call(surface: 'app' | 'admin' | 'landing', path: string, init: RequestInit & { cookie?: string; access?: string; ip?: string } = {}) {
-  const origin = surface === 'admin' ? ADMIN : APP;
+  const origin = new URL(surface === 'admin' ? ADMIN : APP).origin;
   const headers = new Headers(init.headers);
   headers.set('X-Digibook-Surface', surface);
   headers.set('Origin', origin);
@@ -40,17 +40,17 @@ function call(surface: 'app' | 'admin' | 'landing', path: string, init: RequestI
 }
 
 /** Requests a magic link, follows it, and returns the session cookie. */
-async function signIn(surface: 'app' | 'admin', email: string, access?: string): Promise<{ status: number; cookie: string; error?: string }> {
+async function signIn(surface: 'app' | 'admin', email: string, access?: string): Promise<{ status: number; cookie: string; setCookie?: string; error?: string }> {
   mail = [];
   // A different address each time: the sign-in rate limit (5 links per 10 minutes per address) is tested separately.
   const ip = `198.51.100.${++ipCounter}`;
-  const res = await call(surface, '/api/auth/sign-in/magic-link', { method: 'POST', body: JSON.stringify({ email, callbackURL: '/' }), access, ip });
+  const res = await call(surface, `${surface === 'admin' ? '/admin' : ''}/api/auth/sign-in/magic-link`, { method: 'POST', body: JSON.stringify({ email, callbackURL: '/' }), access, ip });
   if (res.status !== 200) return { status: res.status, cookie: '' };
   const link = /href="([^"]+)"/.exec(mail[0]!.html)![1]!.replace(/&#38;/g, '&');
   const verify = await call(surface, new URL(link).pathname + new URL(link).search, { access, redirect: 'manual', ip });
   const cookie = verify.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
   const loc = verify.headers.get('Location') ?? '';
-  return { status: verify.status, cookie, error: new URL(loc, APP).searchParams.get('error') ?? undefined };
+  return { status: verify.status, cookie, setCookie: verify.headers.getSetCookie().join('\n'), error: new URL(loc, APP).searchParams.get('error') ?? undefined };
 }
 
 describe.skipIf(!url)('API against PostgreSQL', () => {
@@ -78,6 +78,12 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     expect(res.status).toBe(404);
   });
 
+  it('keeps each site on its own prefix', async () => {
+    expect((await call('admin', '/api/plans')).status).toBe(404);
+    expect((await call('app', '/admin/api/plans')).status).toBe(404);
+    expect((await call('landing', '/admin/api/plans')).status).toBe(404);
+  });
+
   it('serves public plans', async () => {
     const res = await call('landing', '/api/plans');
     const body = (await res.json()) as { plans: { code: string }[] };
@@ -103,7 +109,7 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
   });
 
   it('does not accept an app session on the admin site', async () => {
-    const res = await call('admin', '/api/admin/overview', { cookie: owner.replace('digibook.', 'digibook-admin.'), access: 'owner@example.com' });
+    const res = await call('admin', '/admin/api/admin/overview', { cookie: owner.replace('digibook.', 'digibook-admin.'), access: 'owner@example.com' });
     expect(res.status).toBe(401);
   });
 
@@ -116,17 +122,18 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
   it('signs the owner in to the admin site and runs admin calls', async () => {
     const r = await signIn('admin', 'owner@example.com', 'owner@example.com');
     expect(r.cookie).toContain('digibook-admin.session_token');
+    expect(r.setCookie).toMatch(/digibook-admin\.session_token=[^;]+;.*Path=\/admin(;|$)/i);
     admin = r.cookie;
-    const ov = await call('admin', '/api/admin/overview', { cookie: admin, access: 'owner@example.com' });
+    const ov = await call('admin', '/admin/api/admin/overview', { cookie: admin, access: 'owner@example.com' });
     expect(ov.status, await ov.clone().text()).toBe(200);
     // Same cookie, different Access identity: refused.
-    const wrong = await call('admin', '/api/admin/overview', { cookie: admin, access: 'x@example.com' });
+    const wrong = await call('admin', '/admin/api/admin/overview', { cookie: admin, access: 'x@example.com' });
     expect(wrong.status).toBe(403);
   });
 
   it('invites a reader, who can then sign up once', async () => {
     mail = [];
-    const inv = await call('admin', '/api/admin/invites', { method: 'POST', body: JSON.stringify({ email: 'Pal@Example.com' }), cookie: admin, access: 'owner@example.com' });
+    const inv = await call('admin', '/admin/api/admin/invites', { method: 'POST', body: JSON.stringify({ email: 'Pal@Example.com' }), cookie: admin, access: 'owner@example.com' });
     expect(inv.status).toBe(200);
     expect(mail[0]?.to).toBe('pal@example.com');
     const r = await signIn('app', 'pal@example.com');
@@ -137,7 +144,7 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
 
   it('suspends a reader and ends their sessions', async () => {
     const { id } = (await sql<{ id: string }[]>`select id from users where email = 'pal@example.com'`)[0]!;
-    const res = await call('admin', `/api/admin/users/${id}/suspend`, { method: 'POST', body: JSON.stringify({ reason: 'Testing' }), cookie: admin, access: 'owner@example.com' });
+    const res = await call('admin', `/admin/api/admin/users/${id}/suspend`, { method: 'POST', body: JSON.stringify({ reason: 'Testing' }), cookie: admin, access: 'owner@example.com' });
     expect(res.status).toBe(200);
     const { n } = (await sql<{ n: number }[]>`select count(*)::int as n from sessions where user_id = ${id}`)[0]!;
     expect(n).toBe(0);
@@ -145,11 +152,11 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
   });
 
   it('changes the sign-up mode and records it', async () => {
-    const res = await call('admin', '/api/admin/settings', { method: 'PUT', body: JSON.stringify({ signupMode: 'open', allowedDomains: 'example.com' }), cookie: admin, access: 'owner@example.com' });
+    const res = await call('admin', '/admin/api/admin/settings', { method: 'PUT', body: JSON.stringify({ signupMode: 'open', allowedDomains: 'example.com' }), cookie: admin, access: 'owner@example.com' });
     expect(res.status).toBe(200);
     expect((await signIn('app', 'new@example.com')).cookie).toContain('session_token');
     expect((await signIn('app', 'new@other.org')).cookie).not.toContain('session_token');
-    const log = await call('admin', '/api/admin/audit?kind=admin', { cookie: admin, access: 'owner@example.com' });
+    const log = await call('admin', '/admin/api/admin/audit?kind=admin', { cookie: admin, access: 'owner@example.com' });
     const actions = ((await log.json()) as { events: { action: string }[] }).events.map((e) => e.action);
     expect(actions).toEqual(expect.arrayContaining(['settings.signup', 'user.suspend', 'invite.create']));
   });

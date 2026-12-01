@@ -1,7 +1,7 @@
 import { connect } from '@digibook/db';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import { createAuth } from './auth';
+import { apiPrefix, createAuth } from './auth';
 import type { Surface } from './env';
 import { fail, type AppEnv, type SessionInfo } from './http';
 import { adminRoutes } from './routes/admin';
@@ -16,6 +16,8 @@ app.use('*', async (c, next) => {
   // Set only by the front Workers (packages/edge forwardToApi); the API has no public address.
   const surface = c.req.header('X-Digibook-Surface') as Surface | undefined;
   if (!surface || !SURFACES.includes(surface)) return c.json({ error: 'not_found' }, 404);
+  // Each site reaches the API under its own prefix only: /admin/api for the admin portal, /api for the others.
+  if (!c.req.path.startsWith(`${apiPrefix(surface)}/`)) return c.json({ error: 'not_found' }, 404);
   const { db, end } = connect(c.env.HYPERDRIVE.connectionString);
   const accessEmail = surface === 'admin' ? (c.req.header('X-Digibook-Access-Email')?.toLowerCase() ?? null) : null;
   c.set('surface', surface);
@@ -30,15 +32,18 @@ app.use('*', async (c, next) => {
   }
 });
 
-app.on(['GET', 'POST'], '/api/auth/*', (c) => {
+/** Routes shared by every site, mounted at /api and /admin/api. The prefix check above keeps each site on its own. */
+const api = new Hono<AppEnv>();
+
+api.on(['GET', 'POST'], '/auth/*', (c) => {
   const auth = c.get('auth');
   return auth ? auth.handler(c.req.raw) : c.json({ error: 'not_found' }, 404);
 });
 
 /** Loads the signed-in person for routes that need one. A session from the other site never counts. */
-app.use('/api/me/*', loadSession);
-app.use('/api/me', loadSession);
-app.use('/api/admin/*', loadSession);
+api.use('/me/*', loadSession);
+api.use('/me', loadSession);
+api.use('/admin/*', loadSession);
 
 async function loadSession(c: import('hono').Context<AppEnv>, next: () => Promise<void>) {
   const auth = c.get('auth');
@@ -49,9 +54,12 @@ async function loadSession(c: import('hono').Context<AppEnv>, next: () => Promis
   await next();
 }
 
-app.route('/api', publicRoutes);
-app.route('/api/me', meRoutes);
-app.route('/api/admin', adminRoutes);
+api.route('/', publicRoutes);
+api.route('/me', meRoutes);
+api.route('/admin', adminRoutes);
+
+app.route('/api', api);
+app.route('/admin/api', api);
 
 app.notFound((c) => c.json({ error: 'not_found', message: 'Not found.' }, 404));
 app.onError((err, c) => {

@@ -20,15 +20,21 @@ const SIGNUP_MESSAGES = {
  * name, passkey relying party, session length and rules. `accessEmail` is the Cloudflare Access identity that the admin
  * Worker verified; an admin session is only created when it matches the account.
  */
+/** Where each site's API lives on its own host. */
+export const apiPrefix = (surface: 'app' | 'admin' | 'landing') => (surface === 'admin' ? '/admin/api' : '/api');
+const authBasePath = (surface: 'app' | 'admin') => `${apiPrefix(surface)}/auth`;
+
 export function createAuth(env: Env, db: Db, surface: 'app' | 'admin', accessEmail: string | null) {
   const admin = surface === 'admin';
-  const baseURL = admin ? env.ADMIN_URL : env.APP_URL;
+  // The app has its own host; the admin portal lives under /admin on the landing host. Auth endpoints, cookies and
+  // passkeys follow the same split: /admin/api/auth with cookies scoped to /admin, and a passkey per host.
+  const baseURL = new URL(admin ? env.ADMIN_URL : env.APP_URL).origin;
   const ownerEmail = env.OWNER_EMAIL?.trim().toLowerCase() || null;
 
   return betterAuth({
     appName: 'digibook',
     baseURL,
-    basePath: '/api/auth',
+    basePath: authBasePath(surface),
     secret: env.BETTER_AUTH_SECRET,
     trustedOrigins: [baseURL],
     telemetry: { enabled: false },
@@ -58,7 +64,7 @@ export function createAuth(env: Env, db: Db, surface: 'app' | 'admin', accessEma
       database: { generateId: 'uuid' },
       useSecureCookies: true,
       cookiePrefix: admin ? 'digibook-admin' : 'digibook',
-      defaultCookieAttributes: { sameSite: admin ? 'strict' : 'lax', httpOnly: true, secure: true, path: '/' },
+      defaultCookieAttributes: { sameSite: admin ? 'strict' : 'lax', httpOnly: true, secure: true, path: admin ? '/admin' : '/' },
       ipAddress: { ipAddressHeaders: ['cf-connecting-ip'] },
     },
     rateLimit: {

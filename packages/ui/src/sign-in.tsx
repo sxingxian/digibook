@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { BASE } from './api';
 import { authClient, authErrorMessage } from './auth-client';
 import { Logo } from './components';
 import { Turnstile } from './turnstile';
@@ -38,7 +39,7 @@ export function SignIn(props: {
     setBusy('email');
     setError(null);
     const res = await authClient.signIn.magicLink(
-      { email: email.trim(), callbackURL: '/', errorCallbackURL: '/sign-in', newUserCallbackURL: '/?welcome=1' },
+      { email: email.trim(), callbackURL: `${BASE}/`, errorCallbackURL: `${BASE}/sign-in`, newUserCallbackURL: `${BASE}/?welcome=1` },
       token ? { headers: { 'x-captcha-response': token } } : undefined,
     );
     setBusy(null);

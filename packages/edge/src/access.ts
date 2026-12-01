@@ -1,5 +1,5 @@
 /**
- * Cloudflare Access check for the admin portal. Access sits in front of digibookadmin.midnightpoetry.studio and adds a
+ * Cloudflare Access check for the admin portal. Access sits in front of digibook.midnightpoetry.studio/admin and adds a
  * signed JWT (Cf-Access-Jwt-Assertion) to every request it lets through. We verify that token ourselves, so a request
  * that somehow reaches the Worker without passing Access (for example a misconfigured route) is refused.
  */
