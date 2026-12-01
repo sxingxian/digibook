@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.turbo/
+.astro/
+.wrangler/
+coverage/
+*.log
+.env
+.env.*
+!.env.example
+.dev.vars
+.DS_Store
+packages/db/.pgdata/
