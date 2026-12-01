@@ -1,0 +1,16 @@
+// digibook-admin: the admin portal at digibookadmin.midnightpoetry.studio, behind Cloudflare Access.
+// CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD are set in the dashboard (docs/DEPLOYMENT.md, section 5). Until both are set
+// the portal refuses every request.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "digibook-admin",
+  "main": "./worker/index.ts",
+  "compatibility_date": "2026-11-01",
+  "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": true },
+  "services": [{ "binding": "API", "service": "digibook-api" }],
+  "routes": [{ "pattern": "digibookadmin.midnightpoetry.studio", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  "keep_vars": true,
+  "observability": { "enabled": true }
+}

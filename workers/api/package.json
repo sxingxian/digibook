@@ -1,0 +1,27 @@
+{
+  "name": "@digibook/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "digibook API Worker (Hono). No public address: the app, admin and landing Workers reach it through service bindings.",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@better-auth/passkey": "^1.7.29",
+    "@digibook/db": "workspace:*",
+    "better-auth": "^1.7.29",
+    "drizzle-orm": "^0.45.0",
+    "hono": "^4.7.0",
+    "postgres": "^3.4.7",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261129.1",
+    "typescript": "^5.8.3",
+    "vitest": "^5.1.0",
+    "wrangler": "^4.170.0"
+  }
+}

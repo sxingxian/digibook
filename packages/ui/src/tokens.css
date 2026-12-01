@@ -1,0 +1,80 @@
+/*
+ * Midnight Ink: one design system for the landing page, the reader app and the admin portal.
+ * The idea is a book's ribbon bookmark: one vermilion ribbon marks where you are, on deep ink or clean paper.
+ * Light is the base; dark applies when the device prefers it (no data-theme) or when data-theme="dark" is set.
+ * /theme.js sets data-theme before first paint from the saved choice, so there is no flash.
+ */
+@import '@fontsource/instrument-serif/400.css';
+@import '@fontsource-variable/inter/index.css';
+@import '@fontsource-variable/literata/index.css';
+
+:root {
+  color-scheme: light dark;
+  --ribbon: #ff5533;
+  --ribbon-hover: #ff6a4d;
+  --paper: #fafaf7;
+  --serif: 'Instrument Serif', Georgia, serif;
+  --sans: 'Inter Variable', Inter, system-ui, sans-serif;
+  --read: 'Literata Variable', Literata, Georgia, serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 20px;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  --bg: #fafaf7;
+  --bg2: #ffffff;
+  --bg3: #f1f0eb;
+  --line: #e4e2da;
+  --ink: #14151b;
+  --mute: #5f6170;
+  --ribbon-ink: #c7361a;
+  --moon: #4b5bd6;
+  --ok: #15803d;
+  --warn: #b45309;
+  --bad: #b91c1c;
+  --ld1: #e9e8e2;
+  --ld3: #c9c6bd;
+  --ld4: #e7e6e1;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --bg: #0a0b10;
+    --bg2: #11131a;
+    --bg3: #181b24;
+    --line: #262a36;
+    --ink: #ecebf2;
+    --mute: #9499ab;
+    --ribbon-ink: #ff7a5c;
+    --moon: #c9d2ff;
+    --ok: #4ade80;
+    --warn: #fbbf24;
+    --bad: #f87171;
+    --ld1: #050608;
+    --ld3: #3a3f50;
+    --ld4: #07080b;
+  }
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0a0b10;
+  --bg2: #11131a;
+  --bg3: #181b24;
+  --line: #262a36;
+  --ink: #ecebf2;
+  --mute: #9499ab;
+  --ribbon-ink: #ff7a5c;
+  --moon: #c9d2ff;
+  --ok: #4ade80;
+  --warn: #fbbf24;
+  --bad: #f87171;
+  --ld1: #050608;
+  --ld3: #3a3f50;
+  --ld4: #07080b;
+}

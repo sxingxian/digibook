@@ -1,0 +1,80 @@
+/**
+ * Response headers for digibook's web front ends, applied in code by the Worker in front of each site.
+ * Every policy is first-party only: no CDNs, no third-party fonts, no trackers.
+ */
+
+/** Sent on every response from every digibook host. */
+export const COMMON_HEADERS: Record<string, string> = {
+  'Strict-Transport-Security': 'max-age=63072000; includeSubDomains; preload',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'X-Frame-Options': 'DENY',
+};
+
+const TURNSTILE = 'https://challenges.cloudflare.com';
+const BASE = [
+  "default-src 'self'",
+  "base-uri 'none'",
+  "object-src 'none'",
+  "frame-ancestors 'none'",
+  "form-action 'self'",
+  "manifest-src 'self'",
+  "worker-src 'self'",
+  "font-src 'self'",
+  'upgrade-insecure-requests',
+];
+
+/** Landing page: static, first-party scripts only (three.js, GSAP and Lenis are bundled, not loaded from a CDN). */
+export function landingCsp(): string {
+  return [...BASE, "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data:", "connect-src 'self'", "frame-src 'none'"].join('; ');
+}
+
+/** Reader app and admin portal. Turnstile is allowed only where sign-up or sign-in uses it. */
+export function appCsp(opts: { turnstile: boolean }): string {
+  const t = opts.turnstile ? ` ${TURNSTILE}` : '';
+  return [
+    ...BASE,
+    `script-src 'self'${t}`,
+    // React sets style attributes for progress bars and covers; no inline <script> is ever allowed.
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "connect-src 'self'",
+    `frame-src${opts.turnstile ? t : " 'none'"}`,
+  ].join('; ');
+}
+
+/** Copies a response with extra headers (responses from fetch() have immutable headers). */
+export function withHeaders(res: Response, headers: Record<string, string>): Response {
+  const out = new Response(res.body, res);
+  for (const [k, v] of Object.entries(headers)) out.headers.set(k, v);
+  return out;
+}
+
+export function isHtml(res: Response): boolean {
+  return (res.headers.get('Content-Type') ?? '').includes('text/html');
+}
+
+/** Long cache for hashed build files, no cache for everything else. */
+export function cacheControl(path: string): string {
+  return path.startsWith('/assets/') || path.startsWith('/_astro/') || path.startsWith('/fonts/')
+    ? 'public, max-age=31536000, immutable'
+    : 'no-cache';
+}
+
+/**
+ * Hands /api/* to the API Worker through a service binding. The API has no public address, so this is its only door.
+ * The surface header is set here and any copy sent by the browser is dropped, so the API can trust it.
+ */
+export async function forwardToApi(request: Request, api: Fetcher, surface: 'app' | 'admin' | 'landing', extra: Record<string, string> = {}): Promise<Response> {
+  const headers = new Headers(request.headers);
+  for (const h of [...headers.keys()]) if (h.toLowerCase().startsWith('x-digibook-')) headers.delete(h);
+  headers.set('X-Digibook-Surface', surface);
+  for (const [k, v] of Object.entries(extra)) headers.set(k, v);
+  const res = await api.fetch(new Request(request, { headers }));
+  return withHeaders(res, { ...COMMON_HEADERS, 'Cache-Control': res.headers.get('Cache-Control') ?? 'no-store', 'X-Robots-Tag': 'noindex' });
+}
+
+export * from './access';

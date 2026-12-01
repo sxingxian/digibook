@@ -1,0 +1,28 @@
+// digibook API Worker. It has no public address: digibook-app, digibook-admin and digibook-landing reach it through
+// service bindings, so cookies stay on each site's own origin and there is no CORS to get wrong. See docs/DEPLOYMENT.md.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "digibook-api",
+  "main": "./src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      // Replace with your Hyperdrive configuration's ID (docs/DEPLOYMENT.md, section 3).
+      "id": "00000000000000000000000000000000",
+      "localConnectionString": "postgres://digibook_app:dev@localhost:5432/digibook"
+    }
+  ],
+  "vars": {
+    "APP_URL": "https://digibookapp.midnightpoetry.studio",
+    "ADMIN_URL": "https://digibookadmin.midnightpoetry.studio",
+    "EMAIL_FROM": "digibook <noreply@midnightpoetry.studio>"
+  },
+  // Secrets (set in the dashboard, never here): BETTER_AUTH_SECRET, IP_HASH_SALT, RESEND_API_KEY, OWNER_EMAIL,
+  // TURNSTILE_SECRET_KEY (optional).
+  "keep_vars": true,
+  "observability": { "enabled": true }
+}
