@@ -1,0 +1,350 @@
+/* Shared primitives for the app and admin portal (same names as the mockups). */
+@import './tokens.css';
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  min-width: 0;
+}
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 15px/1.5 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+}
+a {
+  color: inherit;
+}
+button:disabled {
+  cursor: not-allowed;
+}
+:focus-visible {
+  outline: 2px solid var(--moon);
+  outline-offset: 2px;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+h1 {
+  font: 400 clamp(30px, 4vw, 40px) / 1.05 var(--serif);
+  letter-spacing: -0.01em;
+  margin: 0;
+}
+h2 {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0 0 12px;
+}
+.sub {
+  color: var(--mute);
+  margin: 6px 0 0;
+}
+.meta {
+  color: var(--mute);
+  font-size: 13px;
+  margin: 0;
+}
+
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font: 22px var(--serif);
+  color: inherit;
+  text-decoration: none;
+}
+.logo svg {
+  width: 14px;
+  height: 19px;
+  flex: none;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 10px;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  font-weight: 500;
+  font-size: 14px;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    transform 0.15s ease,
+    background 0.15s ease;
+}
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.btn:disabled {
+  opacity: 0.55;
+}
+.btn.pri {
+  background: var(--ribbon);
+  border-color: var(--ribbon);
+  color: #fff;
+}
+.btn.pri:hover:not(:disabled) {
+  background: var(--ribbon-hover);
+}
+.btn.danger {
+  color: var(--bad);
+}
+.btn svg {
+  width: 16px;
+  height: 16px;
+}
+.icon {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: none;
+  color: var(--mute);
+}
+.icon:hover {
+  background: var(--bg3);
+  color: var(--ink);
+}
+.icon svg {
+  width: 19px;
+  height: 19px;
+}
+.link {
+  border: 0;
+  background: none;
+  color: var(--ribbon-ink);
+  font-weight: 500;
+  font-size: 13px;
+  padding: 8px;
+  min-height: 36px;
+}
+
+.seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg3);
+  border: 1px solid var(--line);
+}
+.seg button {
+  border: 0;
+  background: none;
+  padding: 7px 12px;
+  border-radius: 7px;
+  min-height: 34px;
+  font-size: 13px;
+  color: var(--mute);
+}
+.seg button[aria-pressed='true'] {
+  background: var(--bg2);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+.panel {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--bg2);
+}
+.input,
+select {
+  min-height: 42px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  padding: 0 12px;
+  font-size: 16px;
+  width: 100%;
+}
+.field {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.field label {
+  font-size: 13px;
+  font-weight: 500;
+}
+.chip {
+  border: 1px solid var(--line);
+  background: none;
+  border-radius: 999px;
+  padding: 6px 12px;
+  min-height: 34px;
+  font-size: 13px;
+  color: var(--mute);
+}
+.chip[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--bg);
+  border-color: var(--ink);
+}
+.tag {
+  display: inline-block;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--mute);
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  display: inline-block;
+}
+.dot.ok {
+  background: var(--ok);
+}
+.dot.warn {
+  background: var(--warn);
+}
+.dot.bad {
+  background: var(--bad);
+}
+.sw2 {
+  position: relative;
+  width: 44px;
+  height: 26px;
+  border-radius: 13px;
+  background: var(--ribbon);
+  border: 0;
+  flex: none;
+}
+.sw2::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  transition: right 0.2s var(--ease-out);
+}
+.sw2[aria-checked='false'] {
+  background: var(--line);
+}
+.sw2[aria-checked='false']::after {
+  right: 21px;
+}
+.sw2:disabled {
+  opacity: 0.5;
+}
+.note {
+  display: flex;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--mute);
+  margin-top: 14px;
+}
+.note svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--moon);
+}
+.error {
+  color: var(--bad);
+  font-size: 13px;
+  margin: 8px 0 0;
+}
+.mono {
+  font: 12px var(--mono);
+  color: var(--mute);
+}
+
+/* Sign-in card, shared by the app and the admin portal. */
+.auth {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  background: var(--bg);
+}
+.auth .card {
+  width: min(400px, 100%);
+  padding: 28px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  position: relative;
+}
+.auth .card .rib {
+  position: absolute;
+  top: -1px;
+  right: 28px;
+  width: 14px;
+  height: 40px;
+  background: var(--ribbon);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%);
+}
+.auth .logo {
+  margin-bottom: 20px;
+}
+.auth h1 {
+  font-size: 32px;
+  margin-bottom: 6px;
+}
+.auth form {
+  margin-top: 20px;
+}
+.auth .btn {
+  width: 100%;
+}
+.auth .or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0;
+  color: var(--mute);
+  font-size: 12.5px;
+}
+.auth .or::before,
+.auth .or::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

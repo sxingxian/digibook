@@ -1,0 +1,29 @@
+{
+  "name": "@digibook/admin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Admin portal at digibook.midnightpoetry.studio/admin (React + Vite), behind Cloudflare Access.",
+  "scripts": {
+    "dev": "vite --port 5174",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p worker/tsconfig.json"
+  },
+  "dependencies": {
+    "@better-auth/passkey": "^1.7.29",
+    "@digibook/edge": "workspace:*",
+    "@digibook/ui": "workspace:*",
+    "better-auth": "^1.7.29",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261129.1",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "typescript": "^5.8.3",
+    "vite": "^8.4.0",
+    "wrangler": "^4.170.0"
+  }
+}

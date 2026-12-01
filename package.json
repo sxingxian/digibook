@@ -1,0 +1,25 @@
+{
+  "name": "digibook",
+  "private": true,
+  "description": "digibook: a private ebook library. Monorepo for the landing page, reader app, admin portal, API Worker and database.",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "db:migrate": "pnpm --filter @digibook/db run migrate",
+    "db:test": "bash packages/db/test/run.sh",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "prettier": "^3.5.3",
+    "turbo": "^2.5.4",
+    "typescript": "^5.8.3",
+    "vitest": "^5.1.0"
+  }
+}

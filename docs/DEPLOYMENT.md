@@ -1,0 +1,193 @@
+# Deploying digibook
+
+Everything runs on free tiers at launch: **Neon** (Postgres, Singapore) for all data including accounts, and **Cloudflare Workers** for the API and the three web front ends. Cloudflare builds and deploys from GitHub on every push to `main`, and the API's deploy step runs the database migrations. There are no GitHub Actions. Allow about an hour the first time.
+
+| Host | Serves | Cloudflare Worker | Folder |
+| --- | --- | --- | --- |
+| `digibook.midnightpoetry.studio` | Landing page | `digibook-landing` | `apps/landing` |
+| `digibook.midnightpoetry.studio/admin` | Admin portal, behind Cloudflare Access. The landing Worker hands it every `/admin` request. | `digibook-admin` | `apps/admin` |
+| `digibookapp.midnightpoetry.studio` | Reader app | `digibook-app` | `apps/app` |
+| (no public address) | API, reached by the Workers above through service bindings | `digibook-api` | `workers/api` |
+
+Both hosts are one level under `midnightpoetry.studio`, so Cloudflare's free Universal SSL certificate covers them. The API has no address of its own: the app sends `/api/*` to it and the admin portal sends `/admin/api/*`, each over a service binding, so sign-in cookies stay on their own site and there is no CORS to configure. The admin portal's cookies are scoped to the `/admin` path, so the landing page never receives them.
+
+## 1. Neon database
+
+1. Create a project at neon.tech. Choose **Region: AWS Asia Pacific 1 (Singapore)** and Postgres 17 or later.
+2. Generate the secrets once (nothing is written to disk):
+
+   ```bash
+   node scripts/generate-secrets.mjs
+   ```
+
+3. Neon → **SQL Editor** → run the `create role digibook_app …` line it printed. This is the role the API connects as. It only gets the table grants listed in `packages/db/migrations`, and cannot read the migrations table or change the audit log.
+
+   **Create this role in the SQL Editor, not on the Roles page.** Roles made on the Roles page join `neon_superuser`, which can read and write every table, and that would undo the least-privilege setup.
+
+4. Neon → **Connect** → choose the owner role (`neondb_owner`), turn **Connection pooling off**, and copy the connection string. This is `DATABASE_URL_MIGRATE` in section 2. It is only ever a build secret; the running API never sees it.
+
+## 2. Cloudflare: the API Worker (`digibook-api`)
+
+Create this Worker first: the other three bind to it, and Cloudflare refuses a binding to a Worker that doesn't exist yet.
+
+Cloudflare dashboard → **Workers & Pages → Create → Import a repository** → `sxingxian/digibook`.
+
+> **Don't use the default deploy command `npx wrangler deploy`.** `npx` runs npm, which can't read the pnpm workspace links (`workspace:*`) and fails with `EUNSUPPORTEDPROTOCOL`. Use the `pnpm --filter … exec wrangler …` commands below; Wrangler is installed with the project.
+
+- **Project name:** `digibook-api` (must match `name` in `workers/api/wrangler.jsonc`)
+- **Root directory:** `/` (repository root)
+- **Build command:** `pnpm install --frozen-lockfile && pnpm turbo run typecheck test --filter=@digibook/api...`
+- **Deploy command:** `pnpm db:migrate && pnpm --filter @digibook/api exec wrangler deploy`
+- **Non-production branch deploy command:** `pnpm --filter @digibook/api exec wrangler versions upload` (no migrations: a branch never changes the live database)
+- **Build variables and secrets:**
+  - `NODE_VERSION=22`
+  - `DATABASE_URL_MIGRATE` (**secret**): the owner connection string from section 1, step 4
+
+The build runs the type checks and tests; if they fail, nothing deploys. The deploy step then applies any new migrations before the new code goes live (see "Database changes" below).
+
+The first build will fail at the Hyperdrive step until section 3 is done. That's expected.
+
+### Runtime secrets
+
+Worker → **Settings → Variables and secrets** → add, each as type **Secret**:
+
+| Name | Value |
+| --- | --- |
+| `BETTER_AUTH_SECRET` | From `generate-secrets.mjs`. Signs sessions. Changing it signs everyone out. |
+| `IP_HASH_SALT` | From `generate-secrets.mjs`. The audit log stores a salted hash of each IP address, never the address. |
+| `RESEND_API_KEY` | Section 6. Until it is set, sign-in emails fail with an error. |
+| `OWNER_EMAIL` | Your own email. This one address can always create an account, and becomes the owner. See section 8. |
+| `TURNSTILE_SECRET_KEY` | Optional, section 7. Set it together with the site key on `digibook-app`, never one without the other. |
+
+`APP_URL`, `ADMIN_URL` and `EMAIL_FROM` are plain variables in `workers/api/wrangler.jsonc`. `keep_vars` is on, so values you add in the dashboard survive each deploy.
+
+## 3. Hyperdrive (the API's database connection)
+
+Hyperdrive keeps a warm pool of connections to Neon next to the Worker, so a request doesn't pay for a new database connection each time.
+
+1. Cloudflare → **Storage & Databases → Hyperdrive → Create configuration**.
+2. Name `digibook`, and connect with the **`digibook_app`** role and password from section 1 (not the owner), to Neon's **direct** host (pooling off; Hyperdrive does the pooling). Leave caching on.
+3. Copy the configuration's **ID** and paste it into `workers/api/wrangler.jsonc` in place of `00000000000000000000000000000000`. Commit that change to `main` (the GitHub web editor is fine). The ID is not a secret: it only works from Workers in your account.
+4. The push starts a new build of `digibook-api`. This time it migrates the database and deploys. The build log ends with `1 migration(s) applied.`
+
+## 4. Cloudflare: the three sites
+
+Create three more Workers from the same repository, the same way as section 2, in this order: `digibook-admin`, then `digibook-landing`, then `digibook-app`. Names must match `name` in each `wrangler.jsonc`. The landing Worker binds to the admin Worker, so its first deploy fails if `digibook-admin` doesn't exist yet.
+
+### `digibook-admin`
+
+- **Build command:** `pnpm install --frozen-lockfile && pnpm turbo run build --filter=@digibook/admin`
+- **Deploy command:** `pnpm --filter @digibook/admin exec wrangler deploy`
+- **Non-production branch deploy command:** `pnpm --filter @digibook/admin exec wrangler versions upload`
+- **Build variables:** `NODE_VERSION=22`
+- **Runtime variables** (Settings → Variables and secrets): `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD` from section 5. Until both are set, `/admin` shows "Admin portal is locked" and refuses every request, on purpose.
+- **No domain or route:** this Worker is only reached through the landing Worker.
+
+### `digibook-landing`
+
+- **Build command:** `pnpm install --frozen-lockfile && pnpm turbo run build --filter=@digibook/landing`
+- **Deploy command:** `pnpm --filter @digibook/landing exec wrangler deploy`
+- **Non-production branch deploy command:** `pnpm --filter @digibook/landing exec wrangler versions upload`
+- **Build variables:** `NODE_VERSION=22`, `PUBLIC_APP_URL=https://digibookapp.midnightpoetry.studio`
+
+### `digibook-app`
+
+- **Build command:** `pnpm install --frozen-lockfile && pnpm turbo run build --filter=@digibook/app`
+- **Deploy command:** `pnpm --filter @digibook/app exec wrangler deploy`
+- **Non-production branch deploy command:** `pnpm --filter @digibook/app exec wrangler versions upload`
+- **Build variables:** `NODE_VERSION=22`, and `VITE_TURNSTILE_SITE_KEY` if you use Turnstile (section 7)
+
+### Build watch paths (optional, saves build minutes)
+
+Each Worker → Settings → Build → **Build watch paths**, so a change to one app doesn't rebuild the others:
+
+| Worker | Include paths |
+| --- | --- |
+| `digibook-api` | `workers/api/*`, `packages/db/*`, `pnpm-lock.yaml` |
+| `digibook-landing` | `apps/landing/*`, `packages/edge/*`, `pnpm-lock.yaml` |
+| `digibook-app` | `apps/app/*`, `packages/ui/*`, `packages/edge/*`, `pnpm-lock.yaml` |
+| `digibook-admin` | `apps/admin/*`, `packages/ui/*`, `packages/edge/*`, `pnpm-lock.yaml` |
+
+### Custom domains
+
+The landing and app `wrangler.jsonc` files each claim their hostname as a Worker custom domain, so the first deploy creates the DNS record and certificate, provided `midnightpoetry.studio` is a zone in the same Cloudflare account. The Workers have no `workers.dev` address and no preview URLs (`workers_dev` and `preview_urls` are off), so the only way in is through the real hostnames.
+
+Keep the orange-cloud proxy on: the audit log hashes the real client IP from `CF-Connecting-IP`.
+
+## 5. Cloudflare Access (admin portal)
+
+The admin portal sits behind Cloudflare Access (free for up to 50 people). Access checks who you are before the page loads; the Worker then checks Access's signed token on every request, and the API only creates an admin session for the same email Access saw.
+
+1. Cloudflare → **Zero Trust**. If asked, choose a team name (for example `midnightpoetry`) and the **Free** plan. Your team domain is `<team>.cloudflareaccess.com`.
+2. **Access → Applications → Add an application → Self-hosted.**
+   - Name: `digibook admin`
+   - Domain: `digibook.midnightpoetry.studio`, path `admin`. This covers `/admin` and everything under it, including the portal's API at `/admin/api`. The rest of the landing page stays public.
+   - Session duration: 8 hours
+   - Identity: the default **One-time PIN** works with no setup; add Google or GitHub later if you prefer.
+3. Add a policy: **Action: Allow**, **Include: Emails** → the email of each admin. Nobody else gets past this screen.
+4. Open the application → **Overview** → copy the **Application Audience (AUD) Tag**.
+5. `digibook-admin` → Settings → Variables and secrets: `CF_ACCESS_TEAM_DOMAIN` = `<team>.cloudflareaccess.com`, `CF_ACCESS_AUD` = the tag. Deploy again (Deployments → Retry, or push a commit).
+
+Check it: open `https://digibook.midnightpoetry.studio/admin` in a private window. You should get the Access sign-in screen, and the landing page at `/` should still open without one.
+
+## 6. Email (Resend)
+
+1. Create a Resend account and add the domain `midnightpoetry.studio`. Add the DNS records it asks for (SPF, DKIM) in Cloudflare DNS, and a DMARC record if the domain has none: `_dmarc` TXT `v=DMARC1; p=quarantine; rua=mailto:<your address>`.
+2. Create an API key with **Sending access** only, for that domain → `RESEND_API_KEY` on `digibook-api`.
+3. Sign-in emails come from `EMAIL_FROM` (`digibook <noreply@midnightpoetry.studio>` in `workers/api/wrangler.jsonc`).
+
+The free tier sends 100 emails a day. Passkeys keep that low: after the first sign-in, readers are asked to add a passkey and stop needing emails.
+
+## 7. Cloudflare Turnstile (optional, recommended before opening sign-up)
+
+Cloudflare dashboard → Turnstile → **Add widget**:
+
+- Hostname: `digibookapp.midnightpoetry.studio`
+- Mode: Managed
+
+Then put the **site key** in the `digibook-app` build variable `VITE_TURNSTILE_SITE_KEY` and redeploy it, and the **secret key** in `TURNSTILE_SECRET_KEY` on `digibook-api`. Set both at the same time: with only the secret set, sign-in links are refused; with only the site key set, the check is shown but not enforced.
+
+## 8. First owner
+
+1. Make sure `OWNER_EMAIL` on `digibook-api` is your email (section 2).
+2. Open `https://digibookapp.midnightpoetry.studio`, enter that email, and open the link. Your account is created as the **owner**, even though sign-up starts as **Invite only**.
+3. Add that same email to the Access policy (section 5), open `https://digibook.midnightpoetry.studio/admin`, pass Access, and sign in with an email link.
+4. Admin → **Settings → Add a passkey**. Changes to people and settings ask for the passkey again if your sign-in is more than 15 minutes old.
+5. Optional: remove `OWNER_EMAIL` now. Your account stays the owner.
+
+To add another admin: invite them (Settings → Invites), have them sign in to the app once, add their email to the Access policy, then Users → **Make admin** (owner only).
+
+## 9. After the first deploy
+
+- [ ] Landing page: the hero book opens as you scroll, prices show in the pricing section (they come from the database), and `/admin` asks for Cloudflare Access.
+- [ ] Sign in to the app with an email link, then add a passkey in Settings, sign out, and sign back in with the passkey.
+- [ ] Theme: switch to Dark in the app, sign in on a second browser, and check it opens in Dark.
+- [ ] Admin: Overview loads, Users shows your account, Audit log shows your sign-ins.
+- [ ] Settings → Public registration: switch to Open and back to Invite only. It asks for your passkey and both changes appear in the Audit log.
+- [ ] Invite a second email; check it arrives and that address can create an account while sign-up is Invite only.
+- [ ] Suspend that test account, and check it is signed out and can't sign back in. Restore it.
+- [ ] Open `/admin` in a private window: you should see the Cloudflare Access screen, not the portal.
+- [ ] Run `https://securityheaders.com` against the landing page, the app and `/admin`. You should get an A.
+
+## Database changes
+
+Migrations are plain SQL files in `packages/db/migrations`, named `0002_what_it_does.sql` and so on. On every production deploy of `digibook-api`, `pnpm db:migrate` applies the new ones in order, each in its own transaction, before the new code goes live.
+
+- Never edit a migration that has run. The migrator stores each file's checksum and stops the deploy if an applied file changed. Add a new file instead.
+- New code goes live after the migration, while old code may still be answering for a few seconds. Keep each migration safe for the code that is already running: add columns and tables first, start using them in the same release, and drop old ones in a later release.
+- A failed migration rolls back and stops the deploy, so the old code keeps running against the old schema. Fix it in a new commit.
+- Two deploys at once can't race: the migrator holds a Postgres advisory lock while it runs.
+- To run migrations by hand (for example against a Neon branch): `DATABASE_URL_MIGRATE=… pnpm db:migrate`.
+
+## Local development
+
+See the README. `pnpm db:test` runs every migration twice on a throwaway PostgreSQL 16 and then the API's sign-in and admin tests against it (needs the PostgreSQL server binaries).
+
+## Release safety
+
+- Cloudflare only deploys a build whose type checks and tests passed.
+- Only the production deploy runs migrations. Pull request and branch builds upload a preview version without touching the database.
+- `DATABASE_URL_MIGRATE` is a build secret. The running API connects as `digibook_app` through Hyperdrive and has no rights to change the schema, the audit log, or the migrations table.
+- Workers serve only their custom domains (`workers_dev` and `preview_urls` are off). The API and the admin Worker have no route at all.
+- The admin portal shares a host with the landing page, so the landing page stays fully static with a strict CSP (`script-src 'self'`, no inline scripts, no third parties). Admin cookies are HttpOnly, SameSite=Strict and limited to `/admin`, admin sessions last 8 hours, and changes to people and settings ask for the passkey again after 15 minutes.
+- Every page is first-party only: no CDNs, no Google Fonts, no trackers. Fonts are self-hosted, and three.js, GSAP and Lenis are bundled with the landing page.

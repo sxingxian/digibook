@@ -1,0 +1,13 @@
+// digibook-app: the reader app at digibookapp.midnightpoetry.studio. See docs/DEPLOYMENT.md.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "digibook-app",
+  "main": "./worker/index.ts",
+  "compatibility_date": "2026-11-01",
+  "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": true },
+  "services": [{ "binding": "API", "service": "digibook-api" }],
+  "routes": [{ "pattern": "digibookapp.midnightpoetry.studio", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true }
+}

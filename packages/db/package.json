@@ -1,0 +1,21 @@
+{
+  "name": "@digibook/db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Neon Postgres schema: SQL migrations (run by Cloudflare's deploy step) and the Drizzle table definitions the API uses.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "migrate": "node scripts/migrate.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "drizzle-orm": "^0.45.0",
+    "postgres": "^3.4.7"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3"
+  }
+}

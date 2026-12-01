@@ -1,0 +1,7 @@
+# Copy to .dev.vars for `pnpm --filter @digibook/api dev`. Without RESEND_API_KEY, sign-in links are printed in the
+# terminal (only when APP_URL is http://localhost).
+BETTER_AUTH_SECRET=dev-secret-at-least-32-characters-long
+IP_HASH_SALT=dev
+APP_URL=http://localhost:5173
+ADMIN_URL=http://localhost:5174/admin
+OWNER_EMAIL=you@example.com
