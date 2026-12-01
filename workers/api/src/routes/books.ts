@@ -1,0 +1,319 @@
+import { appSettings, books, readingProgress, storageSources } from '@digibook/db';
+import { and, desc, eq, lt, sql } from 'drizzle-orm';
+import { Hono, type Context } from 'hono';
+import { z } from 'zod';
+import { audit } from '../audit';
+import { b64, newBookKey, openBookKey, unb64 } from '../crypto';
+import { asUser, type Tx } from '../db';
+import { fail, type AppEnv } from '../http';
+import { isStaff } from '../policy';
+import { driverFor, StorageError, type Part } from '../storage';
+
+/** Plaintext bytes per encrypted chunk; one chunk is one multipart part. Above S3's 5 MiB minimum part size. */
+export const CHUNK = 8 * 1024 * 1024;
+export const MAX_BOOK_BYTES = 500_000_000;
+const TAG = 16;
+const MAX_OPEN_UPLOADS = 10;
+
+type C = Context<AppEnv>;
+const me = (c: C) => c.get('me')!.user;
+const actor = (c: C) => ({ id: me(c).id, role: me(c).role });
+
+export const bookRoutes = new Hono<AppEnv>();
+
+bookRoutes.use('*', async (c, next) => {
+  if (c.get('surface') !== 'app') fail(404, 'not_found', 'Not found.');
+  await next();
+});
+
+async function json<T extends z.ZodType>(c: C, schema: T): Promise<z.infer<T>> {
+  const parsed = schema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) fail(400, 'invalid', 'Check the fields and try again.');
+  return parsed.data;
+}
+
+function storageFailed(err: unknown): never {
+  if (err instanceof StorageError) fail(503, 'storage_unavailable', err.message);
+  throw err;
+}
+
+const partsFor = (size: number) => Math.ceil(size / CHUNK);
+const bookId = (c: C) => z.uuid().safeParse(c.req.param('id')).data ?? fail(404, 'not_found', 'That book is not in your library.');
+
+async function loadBook(tx: Tx, id: string) {
+  const [row] = await tx
+    .select({ book: books, source: storageSources })
+    .from(books)
+    .innerJoin(storageSources, eq(storageSources.id, books.sourceId))
+    .where(eq(books.id, id))
+    .limit(1);
+  if (!row) fail(404, 'not_found', 'That book is not in your library.');
+  return row;
+}
+
+/** Whether this reader may put books on digibook's hosted storage, and if not, why. */
+export async function hostedAccess(tx: Tx, user: { id: string; role: string }) {
+  const [s] = await tx.select({ mode: appSettings.hostedStorage, cap: appSettings.hostedCapBytes }).from(appSettings).limit(1);
+  const mode = s?.mode ?? 'staff';
+  const allowed = mode === 'everyone' || (mode === 'staff' && isStaff(user.role));
+  const [totals] = await tx.execute<{ hosted_bytes: string }>(sql`select hosted_bytes from storage_totals(${user.id})`);
+  return { allowed, cap: s?.cap ?? null, used: Number(totals?.hosted_bytes ?? 0) };
+}
+
+// ===== Library =====
+
+bookRoutes.get('/', async (c) => {
+  const user = me(c);
+  const rows = await asUser(c.get('db'), user.id, (tx) =>
+    tx
+      .select({
+        id: books.id,
+        format: books.format,
+        title: books.title,
+        authors: books.authors,
+        sizeBytes: books.sizeBytes,
+        hasCover: sql<boolean>`${books.cover} is not null`,
+        createdAt: books.createdAt,
+        source: storageSources.name,
+        progress: readingProgress.progress,
+        locator: readingProgress.locator,
+        device: readingProgress.device,
+        readAt: readingProgress.updatedAt,
+      })
+      .from(books)
+      .innerJoin(storageSources, eq(storageSources.id, books.sourceId))
+      .leftJoin(readingProgress, and(eq(readingProgress.bookId, books.id), eq(readingProgress.userId, user.id)))
+      .where(eq(books.status, 'ready'))
+      .orderBy(desc(books.createdAt)),
+  );
+  c.executionCtx.waitUntil(cleanStaleUploads(c, user.id).catch(() => {}));
+  return c.json({ books: rows });
+});
+
+/** Uploads abandoned for a day (closed tab, lost connection) are aborted so storage doesn't keep orphaned parts. */
+async function cleanStaleUploads(c: C, userId: string) {
+  await asUser(c.get('db'), userId, async (tx) => {
+    const stale = await tx
+      .select({ book: books, source: storageSources })
+      .from(books)
+      .innerJoin(storageSources, eq(storageSources.id, books.sourceId))
+      .where(and(eq(books.status, 'uploading'), lt(books.createdAt, new Date(Date.now() - 86400_000))))
+      .limit(5);
+    for (const { book, source } of stale) {
+      if (book.uploadId) await (await driverFor(c.env, source)).abort(book.objectKey, book.uploadId).catch(() => {});
+      await tx.delete(books).where(eq(books.id, book.id));
+    }
+  });
+}
+
+bookRoutes.get('/:id/cover', async (c) => {
+  const id = bookId(c);
+  const { book } = await asUser(c.get('db'), me(c).id, (tx) => loadBook(tx, id));
+  if (!book.cover || !book.coverType) fail(404, 'not_found', 'No cover.');
+  return new Response(book.cover, { headers: { 'Content-Type': book.coverType, 'Cache-Control': 'private, max-age=86400' } });
+});
+
+// ===== Upload: start, parts, finish =====
+
+const startSchema = z.object({
+  format: z.enum(['epub', 'pdf']),
+  title: z.string().trim().min(1).max(500),
+  authors: z.string().trim().max(500).default(''),
+  language: z.string().trim().max(35).optional(),
+  size: z.number().int().positive().max(MAX_BOOK_BYTES),
+  sourceId: z.uuid(),
+});
+
+bookRoutes.post('/', async (c) => {
+  const input = await json(c, startSchema);
+  const user = me(c);
+  const result = await asUser(c.get('db'), user.id, async (tx) => {
+    const [source] = await tx.select().from(storageSources).where(eq(storageSources.id, input.sourceId)).limit(1);
+    if (!source) fail(404, 'no_source', 'That storage source is not available. Pick another in Settings.');
+    if (source.kind === 'r2') {
+      const hosted = await hostedAccess(tx, user);
+      if (!hosted.allowed) fail(403, 'hosted_not_allowed', 'Hosted storage is not available on your account yet. Add your own storage in Settings.');
+      if (hosted.cap !== null && hosted.used + input.size > hosted.cap) {
+        fail(409, 'hosted_full', 'This book would go over your hosted storage allowance. Delete a book or use your own storage.');
+      }
+    }
+    const [open] = await tx.select({ n: sql<number>`count(*)::int` }).from(books).where(eq(books.status, 'uploading'));
+    if ((open?.n ?? 0) >= MAX_OPEN_UPLOADS) fail(409, 'too_many_uploads', 'Finish or cancel the uploads in progress first.');
+
+    const id = crypto.randomUUID();
+    const objectKey = `books/${user.id}/${id}`;
+    const driver = await driverFor(c.env, source).catch(storageFailed);
+    const uploadId = await driver.create(objectKey).catch(storageFailed);
+    const key = await newBookKey(c.env, user.id);
+    const nonce = crypto.getRandomValues(new Uint8Array(12));
+    await tx.insert(books).values({
+      id,
+      ownerId: user.id,
+      sourceId: source.id,
+      objectKey,
+      format: input.format,
+      title: input.title,
+      authors: input.authors,
+      language: input.language || null,
+      sizeBytes: input.size,
+      chunkSize: CHUNK,
+      dekWrapped: key.wrapped,
+      nonce,
+      uploadId,
+    });
+    return { id, key: b64(key.raw), nonce: b64(nonce), chunkSize: CHUNK, parts: partsFor(input.size) };
+  });
+  return c.json(result, 201);
+});
+
+bookRoutes.put('/:id/parts/:n', async (c) => {
+  const id = bookId(c);
+  const n = Number(c.req.param('n'));
+  const user = me(c);
+  const declared = Number(c.req.header('Content-Length'));
+  if (!Number.isInteger(n) || n < 1 || !(declared > 0) || declared > CHUNK + TAG) fail(400, 'invalid_part', 'That part of the upload is not valid.');
+  const db = c.get('db');
+  const { book, source } = await asUser(db, user.id, (tx) => loadBook(tx, id));
+  if (book.status !== 'uploading' || !book.uploadId) fail(409, 'not_uploading', 'This upload has already finished.');
+  const parts = partsFor(book.sizeBytes);
+  const expected = (n < parts ? book.chunkSize : book.sizeBytes - (parts - 1) * book.chunkSize) + TAG;
+  if (n > parts || declared !== expected) fail(400, 'invalid_part', 'That part of the upload is not valid.');
+  const body = await c.req.arrayBuffer();
+  if (body.byteLength !== expected) fail(400, 'invalid_part', 'That part of the upload is not valid.');
+  // No transaction is held open while the part travels to storage.
+  const etag = await (await driverFor(c.env, source)).putPart(book.objectKey, book.uploadId, n, body).catch(storageFailed);
+  await asUser(db, user.id, (tx) =>
+    tx
+      .update(books)
+      .set({ parts: sql`${books.parts} || ${JSON.stringify([{ n, etag }])}::jsonb` })
+      .where(and(eq(books.id, id), eq(books.status, 'uploading'))),
+  );
+  return c.json({ ok: true });
+});
+
+const IMAGE_MAGIC: Record<string, (b: Uint8Array) => boolean> = {
+  'image/webp': (b) => b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45,
+  'image/jpeg': (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  'image/png': (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47,
+};
+
+bookRoutes.post('/:id/complete', async (c) => {
+  const id = bookId(c);
+  const input = await json(c, z.object({ cover: z.string().max(360_000).optional(), coverType: z.enum(['image/webp', 'image/jpeg', 'image/png']).optional() }));
+  let cover: Uint8Array | null = null;
+  if (input.cover && input.coverType) {
+    cover = unb64(input.cover);
+    if (cover.length > 262_144 || !IMAGE_MAGIC[input.coverType]!(cover)) cover = null;
+  }
+  const user = me(c);
+  const book = await asUser(c.get('db'), user.id, async (tx) => {
+    const { book, source } = await loadBook(tx, id);
+    if (book.status !== 'uploading' || !book.uploadId) fail(409, 'not_uploading', 'This upload has already finished.');
+    const latest = new Map<number, string>();
+    for (const p of book.parts) latest.set(p.n, p.etag);
+    const total = partsFor(book.sizeBytes);
+    const parts: Part[] = [];
+    for (let n = 1; n <= total; n++) {
+      const etag = latest.get(n);
+      if (!etag) fail(409, 'incomplete', 'Part of this book has not arrived yet. Try the upload again.');
+      parts.push({ n, etag });
+    }
+    await (await driverFor(c.env, source)).complete(book.objectKey, book.uploadId, parts).catch(storageFailed);
+    await tx
+      .update(books)
+      .set({ status: 'ready', uploadId: null, parts: [], cover, coverType: cover ? input.coverType! : null })
+      .where(eq(books.id, id));
+    return book;
+  });
+  await audit(c.get('db'), c.env, c.req.raw, actor(c), 'book.upload', {
+    targetType: 'book',
+    targetId: id,
+    metadata: { format: book.format, bytes: book.sizeBytes },
+  });
+  return c.json({ ok: true });
+});
+
+// ===== Reading =====
+
+/** The book key for this reader's browser, which decrypts the file it then downloads. Never cached. */
+bookRoutes.get('/:id/key', async (c) => {
+  const id = bookId(c);
+  const user = me(c);
+  const { book, source, progress } = await asUser(c.get('db'), user.id, async (tx) => {
+    const row = await loadBook(tx, id);
+    const [progress] = await tx.select().from(readingProgress).where(and(eq(readingProgress.bookId, id), eq(readingProgress.userId, user.id))).limit(1);
+    return { ...row, progress };
+  });
+  if (book.status !== 'ready') fail(409, 'not_ready', 'This book is still uploading.');
+  const key = await openBookKey(c.env, user.id, book.dekWrapped);
+  c.header('Cache-Control', 'no-store');
+  return c.json({
+    key: b64(key),
+    nonce: b64(book.nonce),
+    chunkSize: book.chunkSize,
+    size: book.sizeBytes,
+    format: book.format,
+    title: book.title,
+    authors: book.authors,
+    language: book.language,
+    hasCover: book.cover !== null,
+    source: source.name,
+    createdAt: book.createdAt,
+    locator: progress?.locator ?? null,
+    progress: progress?.progress ?? null,
+  });
+});
+
+bookRoutes.get('/:id/file', async (c) => {
+  const id = bookId(c);
+  const { book, source } = await asUser(c.get('db'), me(c).id, (tx) => loadBook(tx, id));
+  if (book.status !== 'ready') fail(409, 'not_ready', 'This book is still uploading.');
+  const obj = await (await driverFor(c.env, source)).get(book.objectKey).catch(storageFailed);
+  if (!obj) fail(404, 'file_missing', 'The file for this book is missing from its storage source.');
+  const headers: Record<string, string> = { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' };
+  if (obj.size) headers['Content-Length'] = String(obj.size);
+  return new Response(obj.body, { headers });
+});
+
+bookRoutes.put('/:id/progress', async (c) => {
+  const id = bookId(c);
+  const input = await json(c, z.object({ locator: z.string().min(1).max(2000), progress: z.number().min(0).max(1), device: z.string().trim().max(80).optional() }));
+  const user = me(c);
+  await asUser(c.get('db'), user.id, async (tx) => {
+    await loadBook(tx, id);
+    const values = { locator: input.locator, progress: input.progress, device: input.device || null, updatedAt: new Date() };
+    await tx
+      .insert(readingProgress)
+      .values({ userId: user.id, bookId: id, ...values })
+      .onConflictDoUpdate({ target: [readingProgress.userId, readingProgress.bookId], set: values });
+  });
+  return c.json({ ok: true });
+});
+
+// ===== Details =====
+
+bookRoutes.patch('/:id', async (c) => {
+  const id = bookId(c);
+  const input = await json(c, z.object({ title: z.string().trim().min(1).max(500).optional(), authors: z.string().trim().max(500).optional() }).strict());
+  await asUser(c.get('db'), me(c).id, async (tx) => {
+    await loadBook(tx, id);
+    await tx.update(books).set(input).where(eq(books.id, id));
+  });
+  return c.json({ ok: true });
+});
+
+bookRoutes.delete('/:id', async (c) => {
+  const id = bookId(c);
+  const book = await asUser(c.get('db'), me(c).id, async (tx) => {
+    const { book, source } = await loadBook(tx, id);
+    const driver = await driverFor(c.env, source).catch(storageFailed);
+    if (book.uploadId) await driver.abort(book.objectKey, book.uploadId).catch(storageFailed);
+    else await driver.remove(book.objectKey).catch(storageFailed);
+    await tx.delete(books).where(eq(books.id, id));
+    return book;
+  });
+  if (book.status === 'ready') {
+    await audit(c.get('db'), c.env, c.req.raw, actor(c), 'book.delete', { targetType: 'book', targetId: id, metadata: { format: book.format, bytes: book.sizeBytes } });
+  }
+  return c.json({ ok: true });
+});

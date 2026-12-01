@@ -14,13 +14,14 @@ Both hosts are one level under `midnightpoetry.studio`, so Cloudflare's free Uni
 ## 1. Neon database
 
 1. Create a project at neon.tech. Choose **Region: AWS Asia Pacific 1 (Singapore)** and Postgres 17 or later.
-2. Neon → **SQL Editor** → run this. It makes three random values for you; keep the result tab open, you need them in the next sections.
+2. Neon → **SQL Editor** → run this. It makes four random values for you; keep the result tab open, you need them in the next sections.
 
    ```sql
    select
      replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '') as database_password,
      replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '') as better_auth_secret,
-     replace(gen_random_uuid()::text, '-', '') as ip_hash_salt;
+     replace(gen_random_uuid()::text, '-', '') as ip_hash_salt,
+     replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '') as file_key_secret;
    ```
 
 3. Still in the SQL Editor, run this with `database_password` from step 2 pasted between the quotes. This is the role the API connects as. It only gets the table grants listed in `packages/db/migrations`, and cannot read the migrations table or change the audit log.
@@ -41,6 +42,14 @@ Hyperdrive keeps a warm pool of connections to Neon next to the Worker, so a req
 2. Name `digibook`, and connect with the **`digibook_app`** role and the `database_password` from section 1 (not the owner), to Neon's **direct** host (pooling off; Hyperdrive does the pooling). Leave caching on.
 3. Copy the configuration's **ID**. It goes in the `HYPERDRIVE_ID` build variable in section 3. The ID is not a secret: it only works from Workers in your account.
 
+### R2 bucket (hosted book storage)
+
+1. Cloudflare → **Storage & Databases → R2 Object Storage**. If R2 isn't enabled yet, enable it; Cloudflare asks for a payment method even on the free plan, and nothing is charged inside the free allowance (10 GB stored).
+2. **Create bucket** → name `digibook-books`, location **Automatic**, default storage class **Standard**. Leave public access **off** and add no custom domain: books are only ever read through the API.
+3. No R2 API token is needed: the Worker reaches the bucket through a binding. The admin Overview warns you when hosted books pass 8 GB.
+
+The API Worker binds to this bucket by name, so create it before section 3, or the deploy fails.
+
 ## 3. Cloudflare: the API Worker (`digibook-api`)
 
 Create this Worker before the others: they bind to it, and Cloudflare refuses a binding to a Worker that doesn't exist yet.
@@ -58,7 +67,7 @@ Cloudflare dashboard → **Workers & Pages → Create → Import a repository** 
   - `HYPERDRIVE_ID` = the ID from section 2
   - `DATABASE_URL_MIGRATE` (**secret**): the owner connection string from section 1, step 4
 
-The build runs the type checks and tests; if they fail, nothing deploys. The deploy step checks `HYPERDRIVE_ID`, applies any new migrations, then puts the new code live (see "Database changes" below). The first build log ends with `1 migration(s) applied.` and a successful deploy.
+The build runs the type checks and tests; if they fail, nothing deploys. The deploy step checks `HYPERDRIVE_ID`, applies any new migrations, then puts the new code live (see "Database changes" below). The first build log ends with `2 migration(s) applied.` and a successful deploy.
 
 > **Don't keep the default deploy command `npx wrangler deploy`.** It can't read this repository's workspace setup and fails with `EUNSUPPORTEDPROTOCOL`. Use the `pnpm deploy:…` and `pnpm upload:…` commands given here.
 
@@ -70,6 +79,7 @@ Worker → **Settings → Variables and secrets** → add, each as type **Secret
 | --- | --- |
 | `BETTER_AUTH_SECRET` | `better_auth_secret` from section 1. Signs sessions. Changing it signs everyone out. |
 | `IP_HASH_SALT` | `ip_hash_salt` from section 1. The audit log stores a salted hash of each IP address, never the address. |
+| `FILE_KEY_SECRET` | `file_key_secret` from section 1. Protects every book's key and every connected storage password. **Never change or lose it**: without it, no stored book can be opened again. Keep a copy in your password manager. |
 | `RESEND_API_KEY` | Section 6. Until it is set, sign-in emails fail with an error. |
 | `OWNER_EMAIL` | Your own email. This one address can always create an account, and becomes the owner. See section 8. |
 | `TURNSTILE_SECRET_KEY` | Optional, section 7. Set it together with the site key on `digibook-app`, never one without the other. |
@@ -175,7 +185,19 @@ To add another admin: invite them (Settings → Invites), have them sign in to t
 - [ ] Invite a second email; check it arrives and that address can create an account while sign-up is Invite only.
 - [ ] Suspend that test account, and check it is signed out and can't sign back in. Restore it.
 - [ ] Open `/admin` in a private window: you should see the Cloudflare Access screen, not the portal.
+- [ ] Add books: upload one EPUB and one PDF. A store-bought EPUB with DRM, or a text file, is refused with a plain reason.
+- [ ] Open each book. Try the themes and text size in the EPUB, zoom and night mode in the PDF, and Read aloud in both. Close the tab, reopen the book on another browser, and check it opens where you stopped.
+- [ ] Admin → Settings → Hosted storage: it starts as **Staff only**. Overview shows how much of the bucket is used.
 - [ ] Run `https://securityheaders.com` against the landing page, the app and `/admin`. You should get an A.
+
+## Upgrading a deployment made before book uploads
+
+If `digibook-api` was already live before this release, do these two dashboard steps **before** merging it, then merge as usual:
+
+1. Create the R2 bucket `digibook-books` (section 2, "R2 bucket").
+2. Neon → **SQL Editor** → run `select replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '') as file_key_secret;` and add the result to `digibook-api` as the secret `FILE_KEY_SECRET` (section 3). Keep a copy in your password manager.
+
+The merge then deploys as usual and its build log shows `1 migration(s) applied.`
 
 ## Database changes
 

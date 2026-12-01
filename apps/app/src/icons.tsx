@@ -29,3 +29,29 @@ export const LockIcon = () => (
     <path d="M8 10V7a4 4 0 0 1 8 0v3" />
   </svg>
 );
+const icon = (d: string) => () => (
+  <svg {...P}>
+    <path d={d} />
+  </svg>
+);
+export const BackIcon = icon('m15 18-6-6 6-6');
+export const ForwardIcon = icon('m9 18 6-6-6-6');
+export const ContentsIcon = icon('M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01');
+export const TypeIcon = icon('M3 19 8 5l5 14M4.8 14h6.4M14 19l3.5-9 3.5 9M15.2 16h4.6');
+export const PrevIcon = icon('M6 5v14M19 5 9 12l10 7z');
+export const NextIcon = icon('M18 5v14M5 5l10 7-10 7z');
+export const PlayIcon = icon('M7 4l13 8-13 8z');
+export const PauseIcon = icon('M7 4h3v16H7zM14 4h3v16h-3z');
+export const MinusIcon = icon('M5 12h14');
+export const PlusIcon = icon('M12 5v14M5 12h14');
+export const MoonIcon = icon('M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z');
+export const CloseIcon = icon('M6 6l12 12M18 6 6 18');
+export const BookIcon = icon('M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 21V5M8 7h7');
+export const InfoIcon = icon('M12 8h.01M11 12h1v5h1M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z');
+export const HeadphonesIcon = () => (
+  <svg {...P}>
+    <path d="M4 14v-2a8 8 0 0 1 16 0v2" />
+    <rect x="3" y="14" width="5" height="7" rx="2" />
+    <rect x="16" y="14" width="5" height="7" rx="2" />
+  </svg>
+);

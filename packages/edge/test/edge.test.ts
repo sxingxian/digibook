@@ -63,6 +63,14 @@ describe('policies', () => {
     }
     expect(appCsp({ turnstile: true })).toContain('script-src \'self\' https://challenges.cloudflare.com');
   });
+
+  it('lets the reader show book frames from blob: URLs but never run their scripts', () => {
+    const csp = appCsp({ turnstile: true, reader: true });
+    expect(csp).toContain("script-src 'self' https://challenges.cloudflare.com;");
+    expect(csp).toContain('frame-src https://challenges.cloudflare.com blob:');
+    expect(csp).not.toMatch(/script-src[^;]*blob:/);
+    expect(appCsp({ turnstile: false })).toContain("frame-src 'none'");
+  });
 });
 
 describe('forwardToApi', () => {

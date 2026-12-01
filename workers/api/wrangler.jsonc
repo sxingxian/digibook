@@ -16,12 +16,14 @@
       "localConnectionString": "postgres://digibook_app:dev@localhost:5432/digibook"
     }
   ],
+  // digibook's hosted storage. Create the bucket in the dashboard before the first deploy (docs/DEPLOYMENT.md).
+  "r2_buckets": [{ "binding": "BOOKS", "bucket_name": "digibook-books" }],
   "vars": {
     "APP_URL": "https://digibookapp.midnightpoetry.studio",
     "ADMIN_URL": "https://digibook.midnightpoetry.studio/admin",
     "EMAIL_FROM": "digibook <noreply@midnightpoetry.studio>"
   },
-  // Secrets (set in the dashboard, never here): BETTER_AUTH_SECRET, IP_HASH_SALT, RESEND_API_KEY, OWNER_EMAIL,
+  // Secrets (set in the dashboard, never here): BETTER_AUTH_SECRET, IP_HASH_SALT, FILE_KEY_SECRET, RESEND_API_KEY, OWNER_EMAIL,
   // TURNSTILE_SECRET_KEY (optional).
   "keep_vars": true,
   "observability": { "enabled": true }

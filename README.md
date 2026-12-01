@@ -49,4 +49,4 @@ See `docs/DEPLOYMENT.md` for Neon, Cloudflare and DNS setup. Deploys and databas
 
 ## Status
 
-Phase 1 is in progress. Done: accounts with passkeys and email links, sign-up modes (Open, Invite only, Closed) and invites, light and dark themes on every site, the admin portal's overview, users, audit log and settings, and the landing page. Next: upload with format and DRM checks, the EPUB and PDF reader, device voiceover. Plans and Stripe, hosted storage on R2, and Readium LCP follow in phases 2 and 3.
+Phase 1 is in progress. Done: accounts with passkeys and email links, sign-up modes (Open, Invite only, Closed) and invites, light and dark themes on every site, the admin portal's overview, users, audit log and settings, the landing page, book upload with format and DRM checks (each book encrypted on the device before it is stored, on hosted R2 or your own S3-compatible storage), the EPUB and PDF reader with synced progress, and device voiceover. Next: highlights, bookmarks and collections. Plans and Stripe, cloud voices and Readium LCP follow in phases 2 and 3.

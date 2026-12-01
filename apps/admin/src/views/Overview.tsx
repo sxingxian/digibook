@@ -1,3 +1,4 @@
+import { formatBytes } from '@digibook/ui';
 import { useEffect, useState } from 'react';
 import { adminApi } from '../admin-api';
 import { link, to } from '../router';
@@ -6,6 +7,7 @@ interface Data {
   counts: { total: number; staff: number; suspended: number; new14: number; active30: number; denied24h: number };
   signupsPerDay: { day: string; n: number }[];
   signupMode: 'open' | 'invite' | 'closed';
+  storage: { mode: 'off' | 'staff' | 'everyone'; books: number; hostedBytes: number; ownBytes: number };
 }
 
 const MODE = { open: 'Open', invite: 'Invite only', closed: 'Closed' } as const;
@@ -56,6 +58,13 @@ export function Overview() {
             <a href={to('/settings')} onClick={link} style={{ color: 'inherit' }}>
               Change in Settings
             </a>
+          </em>
+        </div>
+        <div className={`panel kpi${data.storage.hostedBytes > 8e9 ? ' alert' : ''}`}>
+          <span>Hosted storage</span>
+          <b>{formatBytes(data.storage.hostedBytes)}</b>
+          <em className={data.storage.hostedBytes > 8e9 ? 'bad' : ''}>
+            of the 10 GB free pool · {data.storage.books.toLocaleString()} {data.storage.books === 1 ? 'book' : 'books'}
           </em>
         </div>
         <div className={`panel kpi${c.denied24h ? ' alert' : ''}`}>

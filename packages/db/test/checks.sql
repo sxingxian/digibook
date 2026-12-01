@@ -43,3 +43,19 @@ end $$;
 do $$ begin
   if (select signup_mode from app_settings) <> 'invite' then raise exception 'default sign-up mode is not invite'; end if;
 end $$;
+
+-- Row-level security: the API role sees no books unless app.user_id names their owner.
+insert into books (owner_id, source_id, object_key, format, title, size_bytes, chunk_size, dek_wrapped, nonce)
+  select u.id, s.id, 'books/x', 'epub', 'Test', 1, 8388608, '\x00', '\x000000000000000000000000'
+  from users u, storage_sources s where u.email = 'reader@example.com' and s.owner_id is null;
+set role digibook_app;
+do $$ begin
+  if (select count(*) from books) <> 0 then raise exception 'books visible without app.user_id'; end if;
+  perform set_config('app.user_id', (select id::text from users where email = 'reader@example.com'), true);
+  if (select count(*) from books) <> 1 then raise exception 'owner cannot see their book'; end if;
+  perform set_config('app.user_id', gen_random_uuid()::text, true);
+  if (select count(*) from books) <> 0 then raise exception 'another reader can see the book'; end if;
+  if (select count(*) from storage_sources) <> 1 then raise exception 'hosted storage row not visible'; end if;
+end $$;
+reset role;
+delete from books;

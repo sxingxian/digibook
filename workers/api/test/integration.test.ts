@@ -4,6 +4,7 @@ import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import app from '../src/index';
 import type { Env } from '../src/env';
+import { memoryBucket } from './memory-bucket';
 
 const url = process.env.TEST_DATABASE_URL;
 const APP = 'https://digibookapp.test';
@@ -18,6 +19,8 @@ const env: Env = {
   APP_URL: APP,
   ADMIN_URL: ADMIN,
   OWNER_EMAIL: 'owner@example.com',
+  FILE_KEY_SECRET: 'test-file-key-secret',
+  BOOKS: memoryBucket(),
 };
 
 const pending: Promise<unknown>[] = [];
@@ -174,5 +177,90 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
   it('does not let a reader into admin calls', async () => {
     const r = await signIn('admin', 'new@example.com', 'new@example.com');
     expect(r.cookie).not.toContain('session_token');
+  });
+
+  // ===== Books =====
+
+  const json = (body: unknown) => ({ method: 'POST', body: JSON.stringify(body) });
+  async function hostedId(cookie: string) {
+    const res = await call('app', '/api/storage', { cookie });
+    const { sources } = (await res.json()) as { sources: { id: string; kind: string; usable: boolean }[] };
+    return sources.find((s) => s.kind === 'r2')!;
+  }
+
+  let bookId = '';
+  it('uploads a book to hosted storage in encrypted parts', async () => {
+    const hosted = await hostedId(owner);
+    expect(hosted.usable).toBe(true);
+    const size = 9 * 1024 * 1024; // two parts: 8 MiB and 1 MiB
+    const start = await call('app', '/api/books', { ...json({ format: 'epub', title: 'Salt and Static', authors: 'A. Writer', size, sourceId: hosted.id }), cookie: owner });
+    expect(start.status, await start.clone().text()).toBe(201);
+    const s = (await start.json()) as { id: string; key: string; nonce: string; chunkSize: number; parts: number };
+    expect(s.parts).toBe(2);
+    bookId = s.id;
+    // A part of the wrong size is refused.
+    const bad = await call('app', `/api/books/${s.id}/parts/2`, { method: 'PUT', body: new Uint8Array(10), cookie: owner, headers: { 'Content-Length': '10' } });
+    expect(bad.status).toBe(400);
+    const p1 = new Uint8Array(s.chunkSize + 16).fill(1);
+    const p2 = new Uint8Array(size - s.chunkSize + 16).fill(2);
+    for (const [n, body] of [[1, p1], [2, p2]] as const) {
+      const r = await call('app', `/api/books/${s.id}/parts/${n}`, { method: 'PUT', body, cookie: owner, headers: { 'Content-Length': String(body.length) } });
+      expect(r.status, await r.clone().text()).toBe(200);
+    }
+    const done = await call('app', `/api/books/${s.id}/complete`, { ...json({}), cookie: owner });
+    expect(done.status, await done.clone().text()).toBe(200);
+    const stored = [...(env.BOOKS as unknown as { objects: Map<string, Uint8Array> }).objects];
+    expect(stored).toHaveLength(1);
+    expect(stored[0]![0]).toMatch(new RegExp(`^books/[0-9a-f-]{36}/${s.id}$`));
+    expect(stored[0]![1].length).toBe(p1.length + p2.length);
+    // The API role sees no book rows outside a reader's own transaction.
+    expect(await sql`select id from books`).toHaveLength(0);
+
+    const list = (await (await call('app', '/api/books', { cookie: owner })).json()) as { books: { id: string; title: string }[] };
+    expect(list.books.map((b) => b.title)).toContain('Salt and Static');
+    const key = (await (await call('app', `/api/books/${s.id}/key`, { cookie: owner })).json()) as { key: string };
+    expect(key.key).toBe(s.key);
+    const file = await call('app', `/api/books/${s.id}/file`, { cookie: owner });
+    expect((await file.arrayBuffer()).byteLength).toBe(p1.length + p2.length);
+  });
+
+  it('saves reading progress', async () => {
+    const r = await call('app', `/api/books/${bookId}/progress`, { method: 'PUT', body: JSON.stringify({ locator: 'epubcfi(/6/4!/4/2)', progress: 0.25, device: 'Test' }), cookie: owner });
+    expect(r.status).toBe(200);
+    const list = (await (await call('app', '/api/books', { cookie: owner })).json()) as { books: { id: string; progress: number }[] };
+    expect(list.books.find((b) => b.id === bookId)?.progress).toBeCloseTo(0.25);
+  });
+
+  it("keeps one reader out of another reader's books and hosted storage", async () => {
+    const r = await signIn('app', 'new@example.com');
+    expect(r.cookie).toContain('session_token');
+    for (const path of [`/api/books/${bookId}/key`, `/api/books/${bookId}/file`, `/api/books/${bookId}/cover`]) {
+      expect((await call('app', path, { cookie: r.cookie })).status).toBe(404);
+    }
+    const list = (await (await call('app', '/api/books', { cookie: r.cookie })).json()) as { books: unknown[] };
+    expect(list.books).toHaveLength(0);
+    expect((await call('app', `/api/books/${bookId}`, { method: 'DELETE', cookie: r.cookie })).status).toBe(404);
+    // Sign-up mode is open, but hosted storage is still staff only.
+    const hosted = await hostedId(r.cookie);
+    expect(hosted.usable).toBe(false);
+    const start = await call('app', '/api/books', { ...json({ format: 'pdf', title: 'X', size: 100, sourceId: hosted.id }), cookie: r.cookie });
+    expect(start.status).toBe(403);
+    // Book routes are not open on the admin site.
+    expect((await call('admin', '/admin/api/books', { cookie: admin, access: 'owner@example.com' })).status).toBe(404);
+  });
+
+  it('refuses storage endpoints that are not public https hosts', async () => {
+    for (const endpoint of ['http://s3.example.com', 'https://127.0.0.1', 'https://localhost', 'https://digibook.midnightpoetry.studio', 'https://s3.example.com/path']) {
+      const r = await call('app', '/api/storage', { ...json({ name: 'NAS', endpoint, bucket: 'books', accessKeyId: 'key', secretAccessKey: 'secretsecret' }), cookie: owner });
+      expect(r.status, endpoint).toBe(400);
+    }
+  });
+
+  it('deletes a book and its file', async () => {
+    const r = await call('app', `/api/books/${bookId}`, { method: 'DELETE', cookie: owner });
+    expect(r.status).toBe(200);
+    expect((env.BOOKS as unknown as { objects: Map<string, Uint8Array> }).objects.size).toBe(0);
+    const [ev] = await sql`select count(*)::int as n from audit_events where action in ('book.upload', 'book.delete')`;
+    expect(ev!.n).toBe(2);
   });
 });

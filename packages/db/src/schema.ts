@@ -1,8 +1,13 @@
 // Drizzle table definitions matching migrations/*.sql. The SQL files are the source of truth; keep these in step.
 // JS keys use Better Auth's field names (camelCase); the SQL columns are snake_case.
-import { bigint, bigserial, boolean, customType, integer, jsonb, pgTable, smallint, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { bigint, bigserial, boolean, customType, integer, jsonb, pgTable, primaryKey, real, smallint, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
 const citext = customType<{ data: string }>({ dataType: () => 'citext' });
+const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
+  dataType: () => 'bytea',
+  // postgres.js hands back a Node Buffer; keep it a plain Uint8Array for WebCrypto and Response bodies.
+  fromDriver: (v) => new Uint8Array(v.buffer, v.byteOffset, v.byteLength),
+});
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
 
 export const users = pgTable('users', {
@@ -81,6 +86,8 @@ export const appSettings = pgTable('app_settings', {
   id: smallint('id').primaryKey().default(1),
   signupMode: text('signup_mode', { enum: ['open', 'invite', 'closed'] }).notNull().default('invite'),
   allowedDomains: text('allowed_domains').array().notNull().default([]),
+  hostedStorage: text('hosted_storage', { enum: ['off', 'staff', 'everyone'] }).notNull().default('staff'),
+  hostedCapBytes: bigint('hosted_cap_bytes', { mode: 'number' }),
   updatedBy: uuid('updated_by'),
   updatedAt: ts('updated_at').notNull().defaultNow(),
 });
@@ -124,3 +131,53 @@ export const auditEvents = pgTable('audit_events', {
   result: text('result', { enum: ['ok', 'denied', 'failed'] }).notNull().default('ok'),
   metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
 });
+
+export const storageSources = pgTable('storage_sources', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ownerId: uuid('owner_id').references(() => users.id, { onDelete: 'cascade' }),
+  kind: text('kind', { enum: ['r2', 's3'] }).notNull(),
+  name: text('name').notNull(),
+  endpoint: text('endpoint'),
+  bucket: text('bucket'),
+  region: text('region'),
+  accessKeyId: text('access_key_id'),
+  secretEnc: bytea('secret_enc'),
+  status: text('status', { enum: ['ok', 'failing'] }).notNull().default('ok'),
+  lastCheckAt: ts('last_check_at'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+export const books = pgTable('books', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  sourceId: uuid('source_id').notNull().references(() => storageSources.id),
+  objectKey: text('object_key').notNull(),
+  format: text('format', { enum: ['epub', 'pdf'] }).notNull(),
+  title: text('title').notNull(),
+  authors: text('authors').notNull().default(''),
+  language: text('language'),
+  sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
+  chunkSize: integer('chunk_size').notNull(),
+  dekWrapped: bytea('dek_wrapped').notNull(),
+  nonce: bytea('nonce').notNull(),
+  cover: bytea('cover'),
+  coverType: text('cover_type'),
+  status: text('status', { enum: ['uploading', 'ready'] }).notNull().default('uploading'),
+  uploadId: text('upload_id'),
+  parts: jsonb('parts').$type<{ n: number; etag: string }[]>().notNull().default([]),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+});
+
+export const readingProgress = pgTable(
+  'reading_progress',
+  {
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    bookId: uuid('book_id').notNull().references(() => books.id, { onDelete: 'cascade' }),
+    locator: text('locator').notNull(),
+    progress: real('progress').notNull(),
+    device: text('device'),
+    updatedAt: ts('updated_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.bookId] })],
+);

@@ -5,6 +5,8 @@ import { apiPrefix, createAuth } from './auth';
 import type { Surface } from './env';
 import { fail, type AppEnv, type SessionInfo } from './http';
 import { adminRoutes } from './routes/admin';
+import { bookRoutes } from './routes/books';
+import { storageRoutes } from './routes/storage';
 import { meRoutes } from './routes/me';
 import { publicRoutes } from './routes/public';
 
@@ -44,6 +46,7 @@ api.on(['GET', 'POST'], '/auth/*', (c) => {
 api.use('/me/*', loadSession);
 api.use('/me', loadSession);
 api.use('/admin/*', loadSession);
+for (const p of ['/books', '/books/*', '/storage', '/storage/*']) api.use(p, loadSession);
 
 async function loadSession(c: import('hono').Context<AppEnv>, next: () => Promise<void>) {
   const auth = c.get('auth');
@@ -57,6 +60,8 @@ async function loadSession(c: import('hono').Context<AppEnv>, next: () => Promis
 api.route('/', publicRoutes);
 api.route('/me', meRoutes);
 api.route('/admin', adminRoutes);
+api.route('/books', bookRoutes);
+api.route('/storage', storageRoutes);
 
 app.route('/api', api);
 app.route('/admin/api', api);

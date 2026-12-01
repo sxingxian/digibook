@@ -62,8 +62,14 @@ adminRoutes.get('/overview', async (c) => {
     .select({ n: sql<number>`count(*)::int` })
     .from(auditEvents)
     .where(and(gte(auditEvents.at, since1), ne(auditEvents.result, 'ok')));
-  const [settings] = await db.select({ signupMode: appSettings.signupMode }).from(appSettings).limit(1);
-  return c.json({ counts: { ...counts, active30: active?.n ?? 0, denied24h: denied?.n ?? 0 }, signupsPerDay: perDay, signupMode: settings?.signupMode });
+  const [settings] = await db.select({ signupMode: appSettings.signupMode, hostedStorage: appSettings.hostedStorage }).from(appSettings).limit(1);
+  const [totals] = await db.execute<{ books: string; hosted_bytes: string; own_bytes: string }>(sql`select * from storage_totals()`);
+  return c.json({
+    counts: { ...counts, active30: active?.n ?? 0, denied24h: denied?.n ?? 0 },
+    signupsPerDay: perDay,
+    signupMode: settings?.signupMode,
+    storage: { mode: settings?.hostedStorage ?? 'staff', books: Number(totals?.books ?? 0), hostedBytes: Number(totals?.hosted_bytes ?? 0), ownBytes: Number(totals?.own_bytes ?? 0) },
+  });
 });
 
 // ===== Users =====
@@ -209,7 +215,27 @@ adminRoutes.delete('/invites/:id', async (c) => {
 
 adminRoutes.get('/settings', async (c) => {
   const [s] = await c.get('db').select().from(appSettings).limit(1);
-  return c.json({ signupMode: s?.signupMode ?? 'invite', allowedDomains: s?.allowedDomains ?? [], updatedAt: s?.updatedAt });
+  return c.json({
+    signupMode: s?.signupMode ?? 'invite',
+    allowedDomains: s?.allowedDomains ?? [],
+    hostedStorage: s?.hostedStorage ?? 'staff',
+    hostedCapBytes: s?.hostedCapBytes ?? null,
+    updatedAt: s?.updatedAt,
+  });
+});
+
+adminRoutes.put('/settings/storage', async (c) => {
+  requireFresh(c);
+  const input = await body(c, z.object({ hostedStorage: z.enum(['off', 'staff', 'everyone']), hostedCapGb: z.number().positive().max(10000).nullable() }));
+  const hostedCapBytes = input.hostedCapGb === null ? null : Math.round(input.hostedCapGb * 1024 ** 3);
+  const db = c.get('db');
+  const [before] = await db.select().from(appSettings).limit(1);
+  await db.update(appSettings).set({ hostedStorage: input.hostedStorage, hostedCapBytes, updatedBy: c.get('me')!.user.id }).where(eq(appSettings.id, 1));
+  await audit(db, c.env, c.req.raw, actor(c), 'settings.storage', {
+    targetType: 'settings',
+    metadata: { from: { mode: before?.hostedStorage, cap: before?.hostedCapBytes }, to: { mode: input.hostedStorage, cap: hostedCapBytes } },
+  });
+  return c.json({ ok: true, hostedStorage: input.hostedStorage, hostedCapBytes });
 });
 
 adminRoutes.put('/settings', async (c) => {
@@ -230,7 +256,7 @@ adminRoutes.put('/settings', async (c) => {
 // ===== Audit log =====
 
 const KINDS: Record<string, ReturnType<typeof sql> | undefined> = {
-  admin: sql`${auditEvents.action} not like 'auth.%'`,
+  admin: sql`${auditEvents.action} not like 'auth.%' and ${auditEvents.action} not like 'book.%' and ${auditEvents.action} not like 'storage.%'`,
   signins: sql`${auditEvents.action} in ('auth.sign_in', 'admin.sign_in')`,
   failures: sql`${auditEvents.result} <> 'ok'`,
 };

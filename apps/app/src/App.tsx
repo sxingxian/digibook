@@ -1,9 +1,11 @@
 import { api, applyTheme, authClient, Logo, SignIn, ThemeSwitch, type Theme } from '@digibook/ui';
 import { useEffect, useState } from 'react';
-import { LibraryIcon, SettingsIcon } from './icons';
+import { LibraryIcon, SettingsIcon, UploadIcon } from './icons';
 import { go, link, usePath } from './router';
 import { Library } from './views/Library';
+import { Read } from './views/Read';
 import { Settings } from './views/Settings';
+import { Upload } from './views/Upload';
 
 export interface Me {
   id: string;
@@ -15,6 +17,7 @@ export interface Me {
 
 const NAV = [
   { href: '/', label: 'Library', icon: <LibraryIcon /> },
+  { href: '/upload', label: 'Add books', icon: <UploadIcon /> },
   { href: '/settings', label: 'Settings', icon: <SettingsIcon /> },
 ];
 
@@ -52,10 +55,11 @@ export function App() {
   }
 
   const saveTheme = (theme: Theme) => void api('/me', { method: 'PATCH', body: { theme } }).catch(() => {});
-  const current = (href: string) => (href === '/' ? path === '/' : path.startsWith(href)) ? 'page' : undefined;
+  const current = (href: string) => ((href === '/' ? path === '/' || path.startsWith('/read/') : path.startsWith(href)) ? 'page' : undefined);
+  const reading = /^\/read\/([0-9a-f-]{36})$/.exec(path)?.[1];
 
   return (
-    <div className="app">
+    <div className={`app${reading ? ' reading' : ''}`}>
       <aside className="side" aria-label="Main navigation">
         <a href="/" onClick={link} style={{ textDecoration: 'none' }}>
           <Logo />
@@ -78,7 +82,15 @@ export function App() {
         </div>
       </aside>
       <div className="main">
-        {path.startsWith('/settings') ? <Settings me={me} onTheme={saveTheme} onChanged={setMe} /> : <Library me={me} />}
+        {reading ? (
+          <Read id={reading} key={reading} />
+        ) : path.startsWith('/settings') ? (
+          <Settings me={me} onTheme={saveTheme} onChanged={setMe} />
+        ) : path.startsWith('/upload') ? (
+          <Upload />
+        ) : (
+          <Library me={me} />
+        )}
         <nav className="tabbar" aria-label="Main navigation">
           {NAV.map((n) => (
             <a key={n.href} href={n.href} onClick={link} aria-current={current(n.href)}>

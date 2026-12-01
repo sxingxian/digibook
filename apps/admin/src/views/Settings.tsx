@@ -11,6 +11,17 @@ const MODES: { mode: Mode; title: string; text: string }[] = [
   { mode: 'closed', title: 'Closed', text: 'No new accounts. Existing readers are not affected.' },
 ];
 
+type Hosted = 'off' | 'staff' | 'everyone';
+const HOSTED: { mode: Hosted; title: string; text: string }[] = [
+  { mode: 'off', title: 'Off', text: 'Nobody can add books to hosted storage. Books already there stay readable.' },
+  { mode: 'staff', title: 'Staff only', text: 'Admins and the owner can use it. Readers use their own storage.' },
+  { mode: 'everyone', title: 'Everyone', text: 'Every reader can use it, until Plus plans launch.' },
+];
+interface StorageSettings {
+  hostedStorage: Hosted;
+  hostedCapBytes: number | null;
+}
+
 interface Invite {
   id: string;
   email: string;
@@ -25,10 +36,16 @@ export function Settings({ me }: { me: Me }) {
   const [email, setEmail] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
   const [passkeys, setPasskeys] = useState<number | null>(null);
+  const [storage, setStorage] = useState<StorageSettings | null>(null);
+  const [hosted, setHosted] = useState<Hosted>('staff');
+  const [cap, setCap] = useState('');
 
   const loadInvites = () => adminApi<{ invites: Invite[] }>('/invites').then((r) => setInvites(r.invites));
   useEffect(() => {
-    adminApi<{ signupMode: Mode; allowedDomains: string[] }>('/settings').then((s) => {
+    adminApi<{ signupMode: Mode; allowedDomains: string[] } & StorageSettings>('/settings').then((s) => {
+      setStorage(s);
+      setHosted(s.hostedStorage);
+      setCap(s.hostedCapBytes ? String(+(s.hostedCapBytes / 1024 ** 3).toFixed(2)) : '');
       setSaved(s);
       setMode(s.signupMode);
       setDomains(s.allowedDomains.join(', '));
@@ -46,6 +63,22 @@ export function Settings({ me }: { me: Me }) {
       setSaved(r);
       setDomains(r.allowedDomains.join(', '));
       setMsg('Sign-up settings saved.');
+    } catch (err) {
+      setMsg((err as Error).message);
+    }
+  }
+
+  const capGb = cap.trim() ? Number(cap) : null;
+  const storageDirty =
+    storage && (hosted !== storage.hostedStorage || (capGb === null ? null : Math.round(capGb * 1024 ** 3)) !== storage.hostedCapBytes);
+
+  async function saveStorage(e: FormEvent) {
+    e.preventDefault();
+    if (capGb !== null && !(capGb > 0)) return setMsg('Enter the cap in GB, or leave it empty for no cap.');
+    try {
+      const r = await adminApi<StorageSettings>('/settings/storage', { method: 'PUT', body: { hostedStorage: hosted, hostedCapGb: capGb } });
+      setStorage(r);
+      setMsg('Hosted storage settings saved.');
     } catch (err) {
       setMsg((err as Error).message);
     }
@@ -117,6 +150,31 @@ export function Settings({ me }: { me: Me }) {
               Save
             </button>
             <span className="sync">Invites work in every mode.</span>
+          </div>
+        </form>
+
+        <form className="panel" onSubmit={saveStorage}>
+          <div className="ph">
+            <h2>Hosted storage</h2>
+            <span className="pill">{HOSTED.find((m) => m.mode === storage?.hostedStorage)?.title ?? '…'}</span>
+          </div>
+          <div className="mode" role="group" aria-label="Who can use hosted storage">
+            {HOSTED.map((m) => (
+              <button key={m.mode} type="button" aria-pressed={hosted === m.mode} onClick={() => setHosted(m.mode)}>
+                <b>{m.title}</b>
+                <span>{m.text}</span>
+              </button>
+            ))}
+          </div>
+          <div className="field">
+            <label htmlFor="cap">Cap per reader, in GB (optional)</label>
+            <input id="cap" className="input" inputMode="decimal" placeholder="No cap" value={cap} onChange={(e) => setCap(e.target.value.replace(/[^\d.]/g, ''))} />
+          </div>
+          <div className="formacts">
+            <button className="btn pri" type="submit" disabled={!storageDirty}>
+              Save
+            </button>
+            <span className="sync">The free R2 pool is 10 GB, shared by everyone.</span>
           </div>
         </form>
 

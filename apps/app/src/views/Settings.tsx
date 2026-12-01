@@ -1,6 +1,7 @@
 import { api, authClient, formatDateTime, ThemeSwitch, type Theme } from '@digibook/ui';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Me } from '../App';
+import { StoragePanel } from '../components/StoragePanel';
 
 interface Passkey {
   id: string;
@@ -25,6 +26,9 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
     setSessions(s.data?.length ?? 0);
   };
   useEffect(() => void reload(), []);
+  useEffect(() => {
+    if (location.hash === '#storage') document.getElementById('storage-panel')?.scrollIntoView();
+  }, []);
 
   async function addPasskey() {
     setBusy(true);
@@ -62,7 +66,7 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
       </div>
       <div className="scroll">
         <h1>Settings</h1>
-        <p className="sub">Appearance, account and security</p>
+        <p className="sub">Appearance, account, security and storage</p>
         <div className="sgrid">
           <section className="panel" aria-labelledby="s-look">
             <h2 id="s-look">Appearance</h2>
@@ -142,6 +146,8 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
               </button>
             </div>
           </section>
+
+          <StoragePanel say={say} />
         </div>
       </div>
       {toast && (

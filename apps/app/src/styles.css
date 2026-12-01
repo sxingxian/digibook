@@ -182,7 +182,8 @@
   align-items: start;
   margin-top: 22px;
 }
-.sgrid .panel {
+.sgrid .panel,
+.two .panel {
   padding: 18px;
 }
 .li {
