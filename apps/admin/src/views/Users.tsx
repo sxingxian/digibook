@@ -13,7 +13,10 @@ interface User {
   createdAt: string;
   lastActive: string | null;
   passkeys: number;
+  plan: string | null;
 }
+
+const PLAN: Record<string, string> = { active: 'Plus', trialing: 'Plus trial', past_due: 'Plus, payment due', canceled: 'Ended', unpaid: 'Unpaid', incomplete: 'Checkout started', incomplete_expired: 'Checkout expired', paused: 'Paused' };
 
 const FILTERS = [
   ['all', 'All'],
@@ -111,6 +114,7 @@ export function Users({ me }: { me: Me }) {
                 <th>User</th>
                 <th>Role</th>
                 <th>Status</th>
+                <th>Plan</th>
                 <th>Sign-in</th>
                 <th>Joined</th>
                 <th>Last active</th>
@@ -147,6 +151,7 @@ export function Users({ me }: { me: Me }) {
                       </span>
                     )}
                   </td>
+                  <td data-l="Plan">{u.plan && PLAN[u.plan] ? PLAN[u.plan] : 'Free'}</td>
                   <td data-l="Sign-in">{u.passkeys ? `Passkey (${u.passkeys})` : 'Email link'}</td>
                   <td data-l="Joined">{formatDateTime(u.createdAt)}</td>
                   <td data-l="Last active">{u.lastActive ? formatDateTime(u.lastActive) : 'Never'}</td>
@@ -179,7 +184,7 @@ export function Users({ me }: { me: Me }) {
               ))}
               {data && data.users.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="first" style={{ color: 'var(--mute)' }}>
+                  <td colSpan={8} className="first" style={{ color: 'var(--mute)' }}>
                     No accounts match.
                   </td>
                 </tr>

@@ -1,10 +1,12 @@
 import { api, applyTheme, authClient, BASE, Logo, SignIn, ThemeSwitch, type Theme } from '@digibook/ui';
 import { useEffect, useRef, useState } from 'react';
 import { setReauthHandler } from './admin-api';
-import { AuditIcon, LockIcon, OverviewIcon, SettingsIcon, UsersIcon } from './icons';
+import { AuditIcon, FilesIcon, LockIcon, OverviewIcon, PlansIcon, SettingsIcon, UsersIcon } from './icons';
 import { go, link, to, usePath } from './router';
 import { Audit } from './views/Audit';
+import { Files } from './views/Files';
 import { Overview } from './views/Overview';
+import { Plans } from './views/Plans';
 import { Settings } from './views/Settings';
 import { Users } from './views/Users';
 
@@ -19,6 +21,8 @@ export interface Me {
 const NAV = [
   { href: '/', label: 'Overview', icon: <OverviewIcon /> },
   { href: '/users', label: 'Users', icon: <UsersIcon /> },
+  { href: '/plans', label: 'Plans', icon: <PlansIcon /> },
+  { href: '/files', label: 'Files', icon: <FilesIcon /> },
   { href: '/audit', label: 'Audit log', icon: <AuditIcon /> },
   { href: '/settings', label: 'Settings', icon: <SettingsIcon /> },
 ];
@@ -81,7 +85,19 @@ export function App() {
 
   const saveTheme = (theme: Theme) => void api('/me', { method: 'PATCH', body: { theme } }).catch(() => {});
   const current = (href: string) => ((href === '/' ? path === '/' : path.startsWith(href)) ? 'page' : undefined);
-  const view = path.startsWith('/users') ? <Users me={me} /> : path.startsWith('/audit') ? <Audit /> : path.startsWith('/settings') ? <Settings me={me} /> : <Overview />;
+  const view = path.startsWith('/users') ? (
+    <Users me={me} />
+  ) : path.startsWith('/plans') ? (
+    <Plans />
+  ) : path.startsWith('/files') ? (
+    <Files />
+  ) : path.startsWith('/audit') ? (
+    <Audit />
+  ) : path.startsWith('/settings') ? (
+    <Settings me={me} />
+  ) : (
+    <Overview />
+  );
   const ends = new Date(session.session.expiresAt);
 
   return (
@@ -145,7 +161,7 @@ export function App() {
         <div className="scrim" role="presentation">
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="reauth-t">
             <h3 id="reauth-t">Confirm it's you</h3>
-            <p>Changes to people and settings need a sign-in from the last 15 minutes. Use your passkey to continue.</p>
+            <p>Changes to people, plans, files and settings need a sign-in from the last 15 minutes. Use your passkey to continue.</p>
             {reauth.error && (
               <p className="error" role="alert">
                 {reauth.error}
