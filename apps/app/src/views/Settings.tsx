@@ -1,7 +1,10 @@
-import { api, authClient, formatDateTime, ThemeSwitch, type Theme } from '@digibook/ui';
+import { api, ApiError, authClient, formatDateTime, ThemeSwitch, type Theme } from '@digibook/ui';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Me } from '../App';
 import { StoragePanel } from '../components/StoragePanel';
+import { describeAgent, endSession, getBilling, listSessions, notesExportUrl, openPortal, price, startCheckout, type BillingPlan, type PlanState, type SessionRow } from '../lib/library';
+import { clearOffline } from '../lib/offline';
+import { READING_DEFAULTS, THEMES, type ReadingPrefs } from './EpubReader';
 
 interface Passkey {
   id: string;
@@ -9,25 +12,36 @@ interface Passkey {
   createdAt: string | Date;
 }
 
+/** Ends this session and removes every offline copy and cached title from the device. */
+export async function signOutHere() {
+  await clearOffline();
+  localStorage.removeItem('db-me');
+  await authClient.signOut().catch(() => {});
+  location.assign('/sign-in');
+}
+
 export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Theme) => void; onChanged: (m: Me) => void }) {
   const [passkeys, setPasskeys] = useState<Passkey[]>([]);
-  const [sessions, setSessions] = useState(0);
+  const [sessions, setSessions] = useState<SessionRow[]>([]);
   const [name, setName] = useState(me.name);
   const [toast, setToast] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const say = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 3000);
+    setTimeout(() => setToast(null), 3500);
   };
   const reload = async () => {
-    const [p, s] = await Promise.all([authClient.passkey.listUserPasskeys(), authClient.listSessions()]);
+    const [p, s] = await Promise.all([authClient.passkey.listUserPasskeys(), listSessions().catch(() => [])]);
     setPasskeys((p.data as Passkey[] | null) ?? []);
-    setSessions(s.data?.length ?? 0);
+    setSessions(s);
   };
   useEffect(() => void reload(), []);
   useEffect(() => {
-    if (location.hash === '#storage') document.getElementById('storage-panel')?.scrollIntoView();
+    const id = location.hash.slice(1);
+    if (id) document.getElementById(id)?.scrollIntoView();
+    if (new URLSearchParams(location.search).get('billing') === 'done') say('Thanks. Plus turns on as soon as Stripe confirms the payment.');
   }, []);
 
   async function addPasskey() {
@@ -66,8 +80,10 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
       </div>
       <div className="scroll">
         <h1>Settings</h1>
-        <p className="sub">Appearance, account, security and storage</p>
+        <p className="sub">Plan, appearance, reading, account, security and storage</p>
         <div className="sgrid">
+          <PlanPanel plan={me.plan} say={say} />
+
           <section className="panel" aria-labelledby="s-look">
             <h2 id="s-look">Appearance</h2>
             <div className="li">
@@ -78,6 +94,8 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
               <ThemeSwitch label="App theme" onChange={onTheme} key={me.theme} />
             </div>
           </section>
+
+          <ReadingPanel me={me} onChanged={onChanged} say={say} />
 
           <section className="panel" aria-labelledby="s-acc">
             <h2 id="s-acc">Account</h2>
@@ -117,45 +135,256 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
                 </div>
               </div>
             )}
-            <div className="li">
-              <div className="tx">
-                <p>Active sessions</p>
-                <span>
-                  {sessions} {sessions === 1 ? 'device' : 'devices'}
-                </span>
+            <h3 className="sh">Signed-in devices</h3>
+            {sessions.map((s) => (
+              <div className="li" key={s.id}>
+                <div className="tx">
+                  <p>{describeAgent(s.userAgent)}</p>
+                  <span>
+                    {s.current ? 'This device · ' : ''}Active {formatDateTime(s.updatedAt)}
+                  </span>
+                </div>
+                {!s.current && (
+                  <button
+                    className="link"
+                    type="button"
+                    onClick={async () => {
+                      await endSession(s.id).catch(() => {});
+                      await reload();
+                      say('Signed out of that device');
+                    }}
+                  >
+                    Sign out
+                  </button>
+                )}
               </div>
-              <button
-                className="link"
-                type="button"
-                disabled={sessions < 2}
-                onClick={async () => {
-                  await authClient.revokeOtherSessions();
-                  await reload();
-                  say('Signed out of your other devices');
-                }}
-              >
-                Sign out others
-              </button>
-            </div>
+            ))}
             <div className="acts">
               <button className="btn pri" type="button" onClick={addPasskey} disabled={busy}>
                 {busy ? 'Waiting for your device…' : 'Add a passkey'}
               </button>
-              <button className="btn" type="button" onClick={() => void authClient.signOut().then(() => location.assign('/sign-in'))}>
+              <button className="btn" type="button" onClick={() => void signOutHere()}>
                 Sign out
               </button>
             </div>
           </section>
 
           <StoragePanel say={say} />
+
+          <section className="panel" aria-labelledby="s-data" id="data">
+            <h2 id="s-data">Your data</h2>
+            <div className="li">
+              <div className="tx">
+                <p>Highlights and notes</p>
+                <span>Every highlight, note and bookmark, grouped by book.</span>
+              </div>
+              <span className="acts tight">
+                <a className="btn" href={notesExportUrl('md')} download>
+                  Markdown
+                </a>
+                <a className="btn" href={notesExportUrl('json')} download>
+                  JSON
+                </a>
+              </span>
+            </div>
+            <div className="li">
+              <div className="tx">
+                <p>Account export</p>
+                <span>Your account, books list, reading positions, highlights and collections as JSON. Download book files from each book's details.</span>
+              </div>
+              <a className="btn" href="/api/me/export" download>
+                Export
+              </a>
+            </div>
+            <div className="li">
+              <div className="tx">
+                <p>Delete account</p>
+                <span>Removes your books, files, highlights and plan. This can't be undone.</span>
+              </div>
+              <button className="btn danger" type="button" onClick={() => setDeleting(true)} disabled={me.role === 'owner'} title={me.role === 'owner' ? 'The owner account cannot be deleted here.' : undefined}>
+                Delete…
+              </button>
+            </div>
+          </section>
         </div>
       </div>
+      {deleting && <DeleteAccount email={me.email} onClose={() => setDeleting(false)} />}
       {toast && (
         <div className="toast" role="status">
           {toast}
         </div>
       )}
     </>
+  );
+}
+
+function PlanPanel({ plan: initial, say }: { plan: PlanState | null; say: (m: string) => void }) {
+  const [data, setData] = useState<{ plan: PlanState; enabled: boolean; plans: BillingPlan[] } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  useEffect(() => void getBilling().then(setData, () => {}), []);
+  const plan = data?.plan ?? initial;
+
+  async function go(fn: () => Promise<{ url: string }>, key: string) {
+    setBusy(key);
+    try {
+      location.assign((await fn()).url);
+    } catch (err) {
+      say(err instanceof ApiError ? err.message : 'Payments are not available right now.');
+      setBusy(null);
+    }
+  }
+
+  const paid = plan?.planName;
+  return (
+    <section className="panel" aria-labelledby="s-plan" id="plan">
+      <h2 id="s-plan">Plan</h2>
+      <div className="li">
+        <div className="tx">
+          <p>{paid ? plan!.planName : plan?.plus ? 'Staff (Plus features included)' : 'Free'}</p>
+          <span>
+            {paid
+              ? plan!.cancelAt
+                ? `Ends on ${new Date(plan!.cancelAt).toLocaleDateString()}.`
+                : plan!.status === 'past_due'
+                  ? 'The last payment failed. Update your card to keep Plus.'
+                  : plan!.currentPeriodEnd
+                    ? `Renews on ${new Date(plan!.currentPeriodEnd).toLocaleDateString()}.`
+                    : 'Active.'
+              : 'Read DRM-free EPUB and PDF from your own storage, with device voices.'}
+          </span>
+        </div>
+        {plan?.hasCustomer && (
+          <button className="btn" type="button" disabled={busy !== null} onClick={() => void go(openPortal, 'portal')}>
+            {busy === 'portal' ? 'Opening…' : 'Manage billing'}
+          </button>
+        )}
+      </div>
+      {!paid && (
+        <>
+          <p className="meta">Plus adds hosted storage (fair use, when it's open on this site) and natural cloud voices for reading aloud.</p>
+          {data && !data.enabled && <p className="meta">Plus is not on sale yet.</p>}
+          <div className="plans">
+            {data?.enabled &&
+              data.plans
+                .filter((p) => p.available)
+                .map((p) => (
+                  <button key={p.id} type="button" className="plancard" disabled={busy !== null} onClick={() => void go(() => startCheckout(p.id), p.id)}>
+                    <b>{price(p.priceMinor, p.currency)}</b>
+                    <span>{p.interval === 'year' ? 'a year' : 'a month'}</span>
+                    <small>{busy === p.id ? 'Opening Stripe…' : `Get ${p.name}`}</small>
+                  </button>
+                ))}
+          </div>
+          {data?.enabled && <p className="meta">Payments are handled by Stripe. Your card details never reach digibook. Cancel any time.</p>}
+        </>
+      )}
+    </section>
+  );
+}
+
+function ReadingPanel({ me, onChanged, say }: { me: Me; onChanged: (m: Me) => void; say: (m: string) => void }) {
+  const prefs: ReadingPrefs = { ...READING_DEFAULTS, ...(me.readingPrefs as Partial<ReadingPrefs>) };
+  const set = async (p: Partial<ReadingPrefs>) => {
+    const next = { ...prefs, ...p };
+    onChanged({ ...me, readingPrefs: next });
+    await api('/me', { method: 'PATCH', body: { readingPrefs: next } }).catch(() => say('Not saved. Try again.'));
+  };
+  return (
+    <section className="panel" aria-labelledby="s-read">
+      <h2 id="s-read">Reading defaults</h2>
+      <p className="meta" style={{ marginTop: 0 }}>
+        Used for every EPUB on every device. Changes made in a book are saved here too.
+      </p>
+      <div className="field">
+        <span className="lbl">Page theme</span>
+        <div className="sw">
+          {THEMES.map(([id, label, bg, ink]) => (
+            <button key={id} type="button" aria-pressed={prefs.theme === id} style={{ background: bg, color: ink }} onClick={() => void set({ theme: id })}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="field">
+        <label htmlFor="rd-size">Text size: {prefs.size}px</label>
+        <input id="rd-size" type="range" min={14} max={30} step={1} value={prefs.size} onChange={(e) => void set({ size: Number(e.target.value) })} />
+      </div>
+      <div className="field">
+        <span className="lbl">Font</span>
+        <div className="seg" role="group" aria-label="Font">
+          {(['book', 'literata', 'inter'] as const).map((f) => (
+            <button key={f} type="button" aria-pressed={prefs.font === f} onClick={() => void set({ font: f })}>
+              {f === 'book' ? "Book's own" : f === 'literata' ? 'Literata' : 'Inter'}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="field">
+        <span className="lbl">Layout</span>
+        <div className="seg" role="group" aria-label="Layout">
+          <button type="button" aria-pressed={prefs.flow === 'paginated'} onClick={() => void set({ flow: 'paginated' })}>
+            Pages
+          </button>
+          <button type="button" aria-pressed={prefs.flow === 'scrolled'} onClick={() => void set({ flow: 'scrolled' })}>
+            Scroll
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function DeleteAccount({ email, onClose }: { email: string; onClose: () => void }) {
+  const [typed, setTyped] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [reauth, setReauth] = useState(false);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api<{ leftOnOwnStorage: number }>('/me/delete', { method: 'POST', body: { email: typed } });
+      await clearOffline();
+      localStorage.clear();
+      location.assign(`/sign-in?deleted=${r.leftOnOwnStorage}`);
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'reauth_required') setReauth(true);
+      setError(err instanceof ApiError ? err.message : 'Not deleted. Try again.');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="dialog" role="presentation" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <form className="panel" role="dialog" aria-modal="true" aria-labelledby="da-h" onSubmit={submit}>
+        <h2 id="da-h">Delete your account</h2>
+        <p className="meta">
+          This deletes every book and its file, your highlights, collections and reading positions, and cancels Plus. Files on your own storage are removed too, as far as one
+          request allows; any left there can't be opened without your account. Download anything you want to keep first.
+        </p>
+        <div className="field">
+          <label htmlFor="da-e">Type your email address to confirm</label>
+          <input id="da-e" className="input" autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={email} />
+        </div>
+        {error && <p className="error">{error}</p>}
+        <div className="book-actions">
+          {reauth ? (
+            <button className="btn pri" type="button" onClick={() => void signOutHere()}>
+              Sign in again
+            </button>
+          ) : (
+            <button className="btn danger" type="submit" disabled={busy || typed.trim().toLowerCase() !== email.toLowerCase()}>
+              {busy ? 'Deleting…' : 'Delete everything'}
+            </button>
+          )}
+          <button className="btn" type="button" onClick={onClose}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    </div>
   );
 }
 

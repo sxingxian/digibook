@@ -1,13 +1,14 @@
 import { ApiError } from '@digibook/ui';
 import { useEffect, useState } from 'react';
+import type { Me } from '../App';
 import { BookDialog } from '../components/BookDialog';
 import { openBook, type OpenedBook } from '../lib/books';
 import { link } from '../router';
-import { EpubReader } from './EpubReader';
+import { EpubReader, type ReadingPrefs } from './EpubReader';
 import { PdfReader } from './PdfReader';
 
-/** Downloads the book, decrypts it on this device, then opens the reader for its format. */
-export function Read({ id }: { id: string }) {
+/** Opens the book (from this device's offline copy, or a download), decrypts it here, then the reader for its format. */
+export function Read({ id, me, onMe }: { id: string; me: Me; onMe: (m: Me) => void }) {
   const [book, setBook] = useState<OpenedBook | null>(null);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -17,14 +18,14 @@ export function Read({ id }: { id: string }) {
     let live = true;
     setBook(null);
     setError(null);
-    openBook(id, (f) => live && setProgress(f)).then(
+    openBook(id, me.id, (f) => live && setProgress(f)).then(
       (b) => live && setBook(b),
       (err) => live && setError(err instanceof ApiError ? err.message : "This book couldn't be opened. Check your connection and try again."),
     );
     return () => {
       live = false;
     };
-  }, [id]);
+  }, [id, me.id]);
 
   if (!book) {
     return (
@@ -51,8 +52,12 @@ export function Read({ id }: { id: string }) {
   }
   return (
     <>
-      {book.format === 'epub' ? <EpubReader book={book} onInfo={() => setInfo(true)} /> : <PdfReader book={book} onInfo={() => setInfo(true)} />}
-      {info && <BookDialog book={book} onClose={() => setInfo(false)} onSaved={(p) => setBook({ ...book, ...p })} />}
+      {book.format === 'epub' ? (
+        <EpubReader book={book} onInfo={() => setInfo(true)} prefs={me.readingPrefs as Partial<ReadingPrefs>} onPrefs={(p) => onMe({ ...me, readingPrefs: { ...p } })} />
+      ) : (
+        <PdfReader book={book} onInfo={() => setInfo(true)} />
+      )}
+      {info && <BookDialog book={book} userId={me.id} onClose={() => setInfo(false)} onSaved={(p) => setBook({ ...book, ...p })} />}
     </>
   );
 }

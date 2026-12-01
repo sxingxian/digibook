@@ -1,39 +1,34 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { api } from '@digibook/ui';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import literata from '@fontsource-variable/literata/files/literata-latin-wght-normal.woff2?url';
 import inter from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url';
+import { ColorDots, NoteEditor, NotesList, SearchPanel, type SearchHit } from '../components/ReaderPanels';
 import { Voicebar } from '../components/Voicebar';
-import { BackIcon, ContentsIcon, HeadphonesIcon, InfoIcon, TypeIcon } from '../icons';
+import { BackIcon, BookmarkIcon, ContentsIcon, HeadphonesIcon, InfoIcon, SearchIcon, TypeIcon } from '../icons';
 import type { OpenedBook } from '../lib/books';
+import { addNote, deleteNote, listNotes, NOTE_COLORS, updateNote, type Note, type NoteColor } from '../lib/library';
 import { useProgressSaver } from '../lib/progress';
 import { stripScripts } from '../lib/sanitize';
 import { sentences, type Sentence, type SpeechSource } from '../lib/voice';
 import { link } from '../router';
 
 type Theme = 'paper' | 'sepia' | 'night' | 'black';
-interface Prefs {
+export interface ReadingPrefs {
   theme: Theme;
   size: number;
   spacing: number;
   font: 'book' | 'literata' | 'inter';
   flow: 'paginated' | 'scrolled';
 }
-const DEFAULTS: Prefs = { theme: 'paper', size: 19, spacing: 1.6, font: 'book', flow: 'paginated' };
-const THEMES: [Theme, string, string, string][] = [
+export const READING_DEFAULTS: ReadingPrefs = { theme: 'paper', size: 19, spacing: 1.6, font: 'book', flow: 'paginated' };
+export const THEMES: [Theme, string, string, string][] = [
   ['paper', 'Paper', '#FAFAF7', '#1d1d22'],
   ['sepia', 'Sepia', '#F3EAD8', '#3b2f22'],
   ['night', 'Night', '#14161D', '#D9D8E0'],
   ['black', 'Black', '#000000', '#C9C8D0'],
 ];
 
-function loadPrefs(): Prefs {
-  try {
-    return { ...DEFAULTS, ...(JSON.parse(localStorage.getItem('db-reader') ?? '{}') as Partial<Prefs>) };
-  } catch {
-    return DEFAULTS;
-  }
-}
-
-function bookCss(p: Prefs): string {
+function bookCss(p: ReadingPrefs): string {
   const [, , bg, ink] = THEMES.find((t) => t[0] === p.theme)!;
   const dark = p.theme === 'night' || p.theme === 'black';
   const family = p.font === 'literata' ? 'Literata, Georgia, serif' : p.font === 'inter' ? 'Inter, system-ui, sans-serif' : '';
@@ -62,6 +57,11 @@ interface View extends HTMLElement {
   goLeft(): Promise<void>;
   goRight(): Promise<void>;
   initTTS(granularity?: string): Promise<void>;
+  getCFI(index: number, range: Range): string;
+  addAnnotation(a: { value: string; color?: NoteColor | null }, remove?: boolean): Promise<unknown>;
+  deleteAnnotation(a: { value: string }): Promise<unknown>;
+  search(opts: { query: string }): AsyncGenerator<'done' | { progress?: number; label?: string; subitems?: { cfi: string; excerpt: { pre: string; match: string; post: string } }[] }>;
+  clearSearch(): void;
   close(): void;
 }
 interface Relocate {
@@ -73,6 +73,9 @@ interface Relocate {
   location?: { current: number; total: number };
   time?: { section: number; total: number };
 }
+
+/** A pop-up anchored over the text: a new selection, or a highlight that was tapped. */
+type Pop = { x: number; y: number; below: boolean } & ({ kind: 'select'; cfi: string; text: string; doc: Document } | { kind: 'note'; note: Note });
 
 /** Turns foliate's SSML (one block, with a <mark> before each sentence) into sentences that mark their place. */
 function ssmlSentences(ssml: string | undefined, view: View, lang: string | null): Sentence[] | null {
@@ -104,22 +107,49 @@ function ssmlSentences(ssml: string | undefined, view: View, lang: string | null
   return out;
 }
 
-export function EpubReader({ book, onInfo }: { book: OpenedBook; onInfo: () => void }) {
+export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: OpenedBook; onInfo: () => void; prefs: Partial<ReadingPrefs>; onPrefs: (p: ReadingPrefs) => void }) {
+  const root = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const viewRef = useRef<View | null>(null);
-  const [prefs, setPrefs] = useState(loadPrefs);
+  const [prefs, setPrefs] = useState<ReadingPrefs>(() => ({ ...READING_DEFAULTS, ...saved }));
   const [loc, setLoc] = useState<Relocate | null>(null);
   const [toc, setToc] = useState<FoliateTocItem[]>([]);
-  const [panel, setPanel] = useState<'toc' | 'type' | null>(null);
+  const [panel, setPanel] = useState<'toc' | 'notes' | 'search' | 'type' | null>(null);
   const [voice, setVoice] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [pop, setPop] = useState<Pop | null>(null);
+  const [editing, setEditing] = useState<{ quote: string; note: string; save: (text: string) => void } | null>(null);
+  const [cfiLib, setCfiLib] = useState<typeof import('foliate-js/epubcfi.js') | null>(null);
+  const notesRef = useRef<Note[]>([]);
+  notesRef.current = notes;
   const save = useProgressSaver(book.id);
+
+  /** Where a range sits on screen, relative to the reader, for the pop-up. */
+  const placeOver = useCallback((range: Range, doc: Document) => {
+    const frame = doc.defaultView?.frameElement as HTMLElement | null;
+    const box = root.current?.getBoundingClientRect();
+    const rects = [...range.getClientRects()].filter((r) => r.width > 0);
+    const r = rects[0] ?? range.getBoundingClientRect();
+    if (!frame || !box) return null;
+    const f = frame.getBoundingClientRect();
+    const x = Math.min(Math.max(f.left + r.left + r.width / 2 - box.left, 120), box.width - 120);
+    const top = f.top + r.top - box.top;
+    return top < 90 ? { x, y: f.top + r.bottom - box.top + 10, below: true } : { x, y: top - 10, below: false };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     let view: View | null = null;
     (async () => {
-      const { makeBook } = await import('foliate-js/view.js');
+      const [{ makeBook }, { Overlayer }, cfi, list] = await Promise.all([
+        import('foliate-js/view.js'),
+        import('foliate-js/overlayer.js'),
+        import('foliate-js/epubcfi.js'),
+        listNotes(book.id).catch(() => [] as Note[]),
+      ]);
+      setCfiLib(cfi);
+      setNotes(list);
       const parsed = await makeBook(book.file);
       parsed.transformTarget?.addEventListener('data', (e) => {
         const d = (e as CustomEvent<{ data: unknown; type: string }>).detail;
@@ -137,18 +167,50 @@ export function EpubReader({ book, onInfo }: { book: OpenedBook; onInfo: () => v
       view.addEventListener('relocate', (e) => {
         const d = (e as CustomEvent<Relocate>).detail;
         setLoc(d);
+        setPop(null);
         save(d.cfi, d.fraction);
       });
+      // Highlights: drawn on each section's overlay as it loads, and tappable.
+      view.addEventListener('create-overlay', () => {
+        for (const n of notesRef.current) if (n.kind === 'highlight') void view!.addAnnotation({ value: n.locator, color: n.color });
+      });
+      view.addEventListener('draw-annotation', (e) => {
+        const { draw, annotation } = (e as CustomEvent<{ draw: (f: unknown, o: unknown) => void; annotation: { color?: NoteColor } }>).detail;
+        draw(Overlayer.highlight, { color: NOTE_COLORS[annotation.color ?? 'yellow'] });
+      });
+      view.addEventListener('show-annotation', (e) => {
+        const { value, range } = (e as CustomEvent<{ value: string; range: Range }>).detail;
+        const note = notesRef.current.find((n) => n.locator === value);
+        const at = note && range.startContainer.ownerDocument ? placeOver(range, range.startContainer.ownerDocument) : null;
+        if (note && at) setPop({ kind: 'note', note, ...at });
+      });
       view.addEventListener('load', (e) => {
-        const { doc } = (e as CustomEvent<{ doc: Document }>).detail;
+        const { doc, index } = (e as CustomEvent<{ doc: Document; index: number }>).detail;
         doc.addEventListener('keydown', onKey);
+        // A finished selection offers highlight colours and a note.
+        const onSelect = () =>
+          setTimeout(() => {
+            const sel = doc.getSelection();
+            if (!sel || sel.isCollapsed || !sel.rangeCount) return;
+            const range = sel.getRangeAt(0);
+            const text = sel.toString().trim();
+            const at = placeOver(range, doc);
+            if (!text || !at || !viewRef.current) return;
+            setPop({ kind: 'select', cfi: viewRef.current.getCFI(index, range), text: text.slice(0, 4000), doc, ...at });
+          }, 10);
+        doc.addEventListener('pointerup', onSelect);
+        doc.addEventListener('keyup', (k) => k.shiftKey && onSelect());
       });
       setToc(parsed.toc ?? []);
       await view.init({ lastLocation: book.locator, showTextStart: !book.locator });
     })().catch(() => !cancelled && setError("This book couldn't be opened. The file may be damaged."));
     const onKey = (e: KeyboardEvent) => {
       const v = viewRef.current;
-      if (e.key === 'Escape') return setPanel(null);
+      if (e.key === 'Escape') {
+        setPanel(null);
+        setPop(null);
+        return;
+      }
       if (!v || (e.target as HTMLElement)?.closest?.('input, select, textarea')) return;
       if (e.key === 'ArrowLeft' || e.key === 'PageUp') void v.goLeft();
       if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') void v.goRight();
@@ -165,12 +227,24 @@ export function EpubReader({ book, onInfo }: { book: OpenedBook; onInfo: () => v
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [book]);
 
+  // Preferences apply at once and are saved to the account a moment later, so they follow the reader to other devices.
+  const first = useRef(true);
   useEffect(() => {
-    localStorage.setItem('db-reader', JSON.stringify(prefs));
     const v = viewRef.current;
-    if (!v?.renderer) return;
-    v.renderer.setAttribute('flow', prefs.flow);
-    v.renderer.setStyles(bookCss(prefs));
+    if (v?.renderer) {
+      v.renderer.setAttribute('flow', prefs.flow);
+      v.renderer.setStyles(bookCss(prefs));
+    }
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    const t = setTimeout(() => {
+      onPrefs(prefs);
+      void api('/me', { method: 'PATCH', body: { readingPrefs: prefs } }).catch(() => {});
+    }, 1200);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefs]);
 
   const lang = useMemo(() => {
@@ -203,50 +277,176 @@ export function EpubReader({ book, onInfo }: { book: OpenedBook; onInfo: () => v
     [lang],
   );
 
-  const set = (p: Partial<Prefs>) => setPrefs((x) => ({ ...x, ...p }));
+  // ===== Bookmarks and highlights =====
+
+  const sorted = useMemo(() => {
+    if (!cfiLib) return notes;
+    return [...notes].sort((a, b) => {
+      try {
+        return cfiLib.compare(a.locator, b.locator);
+      } catch {
+        return (a.progress ?? 0) - (b.progress ?? 0);
+      }
+    });
+  }, [notes, cfiLib]);
+
+  /** The bookmark on the page being read, if there is one. */
+  const bookmark = useMemo(() => {
+    if (!loc?.cfi || !cfiLib) return null;
+    try {
+      const start = cfiLib.collapse(loc.cfi);
+      const end = cfiLib.collapse(loc.cfi, true);
+      return notes.find((n) => n.kind === 'bookmark' && cfiLib.compare(n.locator, start) >= 0 && cfiLib.compare(n.locator, end) <= 0) ?? null;
+    } catch {
+      return null;
+    }
+  }, [loc, notes, cfiLib]);
+
+  async function toggleBookmark() {
+    if (!loc?.cfi || !cfiLib) return;
+    if (bookmark) {
+      setNotes((x) => x.filter((n) => n.id !== bookmark.id));
+      await deleteNote(bookmark.id).catch(() => setNotes((x) => [...x, bookmark]));
+      return;
+    }
+    const created = await addNote({ bookId: book.id, kind: 'bookmark', locator: cfiLib.collapse(loc.cfi), quote: '', note: '', label: loc.tocItem?.label?.trim() ?? '', progress: loc.fraction }).catch(() => null);
+    if (created) setNotes((x) => [...x, created]);
+  }
+
+  async function highlight(color: NoteColor, withNote?: string) {
+    if (pop?.kind !== 'select') return;
+    const { cfi, text, doc } = pop;
+    setPop(null);
+    doc.getSelection()?.removeAllRanges();
+    const created = await addNote({ bookId: book.id, kind: 'highlight', locator: cfi, color, quote: text, note: withNote ?? '', label: loc?.tocItem?.label?.trim() ?? '', progress: loc?.fraction ?? null }).catch(() => null);
+    if (!created) return;
+    setNotes((x) => [...x, created]);
+    void viewRef.current?.addAnnotation({ value: created.locator, color: created.color });
+  }
+
+  async function recolor(n: Note, color: NoteColor) {
+    setPop(null);
+    setNotes((x) => x.map((y) => (y.id === n.id ? { ...y, color } : y)));
+    void viewRef.current?.addAnnotation({ value: n.locator, color });
+    await updateNote(n.id, { color }).catch(() => {});
+  }
+
+  async function remove(n: Note) {
+    setPop(null);
+    setNotes((x) => x.filter((y) => y.id !== n.id));
+    if (n.kind === 'highlight') void viewRef.current?.deleteAnnotation({ value: n.locator });
+    await deleteNote(n.id).catch(() => setNotes((x) => [...x, n]));
+  }
+
+  const editNote = (n: Note) =>
+    setEditing({
+      quote: n.quote,
+      note: n.note,
+      save: (text) => {
+        setEditing(null);
+        setNotes((x) => x.map((y) => (y.id === n.id ? { ...y, note: text } : y)));
+        void updateNote(n.id, { note: text }).catch(() => {});
+      },
+    });
+
+  const runSearch = useCallback(async (q: string, onHit: (h: SearchHit[]) => void, onProgress: (f: number) => void, signal: AbortSignal) => {
+    const v = viewRef.current;
+    if (!v) return;
+    for await (const r of v.search({ query: q })) {
+      if (signal.aborted || r === 'done') break;
+      if (r.progress !== undefined) onProgress(r.progress);
+      if (r.subitems) onHit(r.subitems.map((s) => ({ key: s.cfi, label: r.label ?? '', ...s.excerpt, target: s.cfi })));
+    }
+  }, []);
+
+  const openPanel = (p: typeof panel) => {
+    if (panel === 'search' && p !== 'search') viewRef.current?.clearSearch();
+    setPop(null);
+    setPanel(panel === p ? null : p);
+  };
+  const set = (p: Partial<ReadingPrefs>) => setPrefs((x) => ({ ...x, ...p }));
   const pct = Math.round((loc?.fraction ?? book.progress ?? 0) * 100);
   const minutesLeft = loc?.time ? Math.round(loc.time.section) : null;
 
   return (
-    <div className="reader" data-t={prefs.theme}>
+    <div className="reader" data-t={prefs.theme} ref={root}>
       <div className="rtop">
         <a className="icon" href="/" onClick={link} aria-label="Back to library">
           <BackIcon />
         </a>
-        <button className="icon" type="button" aria-label="Contents" aria-expanded={panel === 'toc'} onClick={() => setPanel(panel === 'toc' ? null : 'toc')}>
+        <button className="icon" type="button" aria-label="Contents and notes" aria-expanded={panel === 'toc' || panel === 'notes'} onClick={() => openPanel(panel === 'notes' ? 'notes' : 'toc')}>
           <ContentsIcon />
+        </button>
+        <button className="icon" type="button" aria-label="Search in book" aria-expanded={panel === 'search'} onClick={() => openPanel('search')}>
+          <SearchIcon />
         </button>
         <div className="mid">
           <b>{book.title}</b>
           {loc?.tocItem?.label ?? ''}
         </div>
+        <button className="icon" type="button" aria-label={bookmark ? 'Remove bookmark' : 'Bookmark this page'} aria-pressed={Boolean(bookmark)} onClick={() => void toggleBookmark()}>
+          <BookmarkIcon filled={Boolean(bookmark)} />
+        </button>
         <button className="icon" type="button" aria-label="Read aloud" aria-pressed={voice} onClick={() => setVoice(!voice)}>
           <HeadphonesIcon />
         </button>
-        <button className="icon" type="button" aria-label="Text and theme" aria-expanded={panel === 'type'} onClick={() => setPanel(panel === 'type' ? null : 'type')}>
+        <button className="icon" type="button" aria-label="Text and theme" aria-expanded={panel === 'type'} onClick={() => openPanel('type')}>
           <TypeIcon />
         </button>
-        <button className="icon" type="button" aria-label="Book details" onClick={onInfo}>
+        <button className="icon hidexs" type="button" aria-label="Book details" onClick={onInfo}>
           <InfoIcon />
         </button>
       </div>
+      {bookmark && <span className="rbm" aria-hidden="true" />}
 
       <div className="stage" ref={stage} onClick={() => panel && setPanel(null)}>
         {error && <div className="status">{error}</div>}
       </div>
 
-      {panel === 'toc' && (
-        <nav className="pop left toc" aria-label="Contents">
-          {toc.length === 0 && <p className="meta" style={{ padding: 10 }}>This book has no table of contents.</p>}
-          <TocList
-            items={toc}
-            current={loc?.tocItem?.href}
-            go={(href) => {
-              void viewRef.current?.goTo(href);
-              setPanel(null);
-            }}
-          />
+      {(panel === 'toc' || panel === 'notes') && (
+        <nav className="pop left toc" aria-label={panel === 'toc' ? 'Contents' : 'Bookmarks and highlights'}>
+          <div className="seg tabs" role="group" aria-label="Show">
+            <button type="button" aria-pressed={panel === 'toc'} onClick={() => setPanel('toc')}>
+              Contents
+            </button>
+            <button type="button" aria-pressed={panel === 'notes'} onClick={() => setPanel('notes')}>
+              Notes{notes.length ? ` (${notes.length})` : ''}
+            </button>
+            <button type="button" className="icon sm onlyxs" aria-label="Book details" onClick={onInfo}>
+              <InfoIcon />
+            </button>
+          </div>
+          {panel === 'toc' ? (
+            <>
+              {toc.length === 0 && <p className="meta pad">This book has no table of contents.</p>}
+              <TocList
+                items={toc}
+                current={loc?.tocItem?.href}
+                go={(href) => {
+                  void viewRef.current?.goTo(href);
+                  setPanel(null);
+                }}
+              />
+            </>
+          ) : (
+            <NotesList
+              notes={sorted}
+              bookId={book.id}
+              canHighlight
+              go={(n) => {
+                void viewRef.current?.goTo(n.locator);
+                setPanel(null);
+              }}
+              onDelete={(n) => void remove(n)}
+              onEdit={editNote}
+            />
+          )}
         </nav>
+      )}
+      {panel === 'search' && (
+        <div className="pop left wide">
+          <SearchPanel run={runSearch} onClear={() => viewRef.current?.clearSearch()} go={(h) => void viewRef.current?.goTo(String(h.target))} />
+        </div>
       )}
       {panel === 'type' && (
         <div className="pop right" role="dialog" aria-label="Text and theme">
@@ -296,7 +496,38 @@ export function EpubReader({ book, onInfo }: { book: OpenedBook; onInfo: () => v
         </div>
       )}
 
-      {voice && <Voicebar source={speech} lang={lang} chapters />}
+      {pop && (
+        <div className={`hlpop${pop.below ? ' below' : ''}`} role="dialog" aria-label={pop.kind === 'select' ? 'Highlight' : 'Highlight options'} style={{ left: pop.x, top: pop.y }}>
+          {pop.kind === 'select' ? (
+            <>
+              <ColorDots onPick={(c) => void highlight(c)} />
+              <button
+                type="button"
+                className="link"
+                onClick={() => {
+                  const text = pop.text;
+                  setEditing({ quote: text, note: '', save: (t) => (setEditing(null), void highlight('yellow', t)) });
+                }}
+              >
+                Note
+              </button>
+            </>
+          ) : (
+            <>
+              <ColorDots value={pop.note.color} onPick={(c) => void recolor(pop.note, c)} />
+              <button type="button" className="link" onClick={() => (setPop(null), editNote(pop.note))}>
+                {pop.note.note ? 'Edit note' : 'Note'}
+              </button>
+              <button type="button" className="link" onClick={() => void remove(pop.note)}>
+                Remove
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {editing && <NoteEditor note={editing} onSave={editing.save} onClose={() => setEditing(null)} />}
+
+      {voice && <Voicebar source={speech} lang={lang} chapters bookId={book.id} />}
       <div className="rfoot">
         <span>{pct}%</span>
         <input

@@ -1,13 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { NotesList, SearchPanel, type SearchHit } from '../components/ReaderPanels';
 import { Voicebar } from '../components/Voicebar';
-import { BackIcon, ForwardIcon, HeadphonesIcon, InfoIcon, MinusIcon, MoonIcon, PlusIcon } from '../icons';
+import { BackIcon, BookmarkIcon, ContentsIcon, ForwardIcon, HeadphonesIcon, InfoIcon, MinusIcon, MoonIcon, PlusIcon, SearchIcon } from '../icons';
 import type { OpenedBook } from '../lib/books';
+import { addNote, deleteNote, listNotes, type Note } from '../lib/library';
 import { loadPdf, type PdfDoc } from '../lib/pdf';
 import { useProgressSaver } from '../lib/progress';
 import { sentences, type SpeechSource } from '../lib/voice';
 import { link } from '../router';
 
 const ZOOMS = [0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+
+interface OutlineItem {
+  title: string;
+  page: number | null;
+  items: OutlineItem[];
+}
 
 /** One page at a time, drawn to a canvas. Fit width by default; zoom steps; night mode inverts the page. */
 export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => void }) {
@@ -19,14 +27,19 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
   const [shown, setShown] = useState(1);
   const [night, setNight] = useState(() => localStorage.getItem('db-pdf-night') === '1');
   const [voice, setVoice] = useState(false);
+  const [panel, setPanel] = useState<'outline' | 'pages' | 'notes' | 'search' | null>(null);
+  const [outline, setOutline] = useState<OutlineItem[] | null>(null);
+  const [notes, setNotes] = useState<Note[]>([]);
   const sheet = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const pageRef = useRef(page);
+  const texts = useRef(new Map<number, string>());
   const save = useProgressSaver(book.id);
 
   useEffect(() => {
     let doc: PdfDoc | null = null;
     let cancelled = false;
+    void listNotes(book.id).then((n) => !cancelled && setNotes(n), () => {});
     book.file
       .arrayBuffer()
       .then(loadPdf)
@@ -57,6 +70,7 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
       setShown(scale);
       const vp = p.getViewport({ scale: scale * devicePixelRatio });
       const c = canvas.current!;
+      task?.cancel();
       c.width = Math.floor(vp.width);
       c.height = Math.floor(vp.height);
       c.style.width = `${Math.floor(vp.width / devicePixelRatio)}px`;
@@ -83,11 +97,31 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
 
   useEffect(() => localStorage.setItem('db-pdf-night', night ? '1' : '0'), [night]);
 
+  // The outline (the PDF's own bookmarks), resolved to page numbers once.
+  useEffect(() => {
+    if (!pdf || panel !== 'outline' || outline) return;
+    const resolve = async (items: { title: string; dest: unknown; items: unknown[] }[], depth: number): Promise<OutlineItem[]> =>
+      Promise.all(
+        items.slice(0, 500).map(async (it) => {
+          let target: number | null = null;
+          try {
+            const dest = typeof it.dest === 'string' ? await pdf.getDestination(it.dest) : (it.dest as unknown[] | null);
+            if (dest?.[0]) target = (await pdf.getPageIndex(dest[0] as Parameters<PdfDoc['getPageIndex']>[0])) + 1;
+          } catch {
+            /* an outline entry with a broken link stays, without a page */
+          }
+          return { title: it.title, page: target, items: depth < 2 ? await resolve((it.items ?? []) as typeof items, depth + 1) : [] };
+        }),
+      );
+    void pdf.getOutline().then((o) => resolve((o ?? []) as never, 0).then(setOutline), () => setOutline([]));
+  }, [pdf, panel, outline]);
+
   const total = pdf?.numPages ?? 0;
   const go = (n: number) => total && setPage(Math.min(total, Math.max(1, n)));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') return setPanel(null);
       if ((e.target as HTMLElement)?.closest?.('input, select, textarea')) return;
       if (e.key === 'ArrowLeft' || e.key === 'PageUp') go(pageRef.current - 1);
       if (e.key === 'ArrowRight' || e.key === 'PageDown') go(pageRef.current + 1);
@@ -102,15 +136,26 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
     if (next) setZoom(next);
   };
 
+  const pageText = useCallback(
+    async (n: number) => {
+      if (!pdf) return '';
+      const hit = texts.current.get(n);
+      if (hit !== undefined) return hit;
+      const content = await (await pdf.getPage(n)).getTextContent();
+      const text = content.items.map((i) => ('str' in i ? i.str + (i.hasEOL ? ' ' : '') : '')).join('');
+      texts.current.set(n, text);
+      return text;
+    },
+    [pdf],
+  );
+
   const speech = useMemo<SpeechSource>(() => {
     let at = 0;
     const read = async (n: number) => {
       if (!pdf || n > pdf.numPages) return null;
       at = n;
       if (n !== pageRef.current) setPage(n);
-      const content = await (await pdf.getPage(n)).getTextContent();
-      const text = content.items.map((i) => ('str' in i ? i.str + (i.hasEOL ? ' ' : '') : '')).join('');
-      return sentences(text, book.language).map((t) => ({ text: t }));
+      return sentences(await pageText(n), book.language).map((t) => ({ text: t }));
     };
     return {
       start: () => read(pageRef.current),
@@ -123,7 +168,38 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
         return null;
       },
     };
-  }, [pdf, book.language]);
+  }, [pdf, book.language, pageText]);
+
+  const runSearch = useCallback(
+    async (q: string, onHit: (h: SearchHit[]) => void, onProgress: (f: number) => void, signal: AbortSignal) => {
+      if (!pdf) return;
+      const needle = q.toLocaleLowerCase();
+      for (let n = 1; n <= pdf.numPages && !signal.aborted; n++) {
+        const text = (await pageText(n)).replace(/\s+/g, ' ');
+        const lower = text.toLocaleLowerCase();
+        const hits: SearchHit[] = [];
+        for (let i = lower.indexOf(needle); i >= 0 && hits.length < 50; i = lower.indexOf(needle, i + needle.length)) {
+          hits.push({ key: `${n}-${i}`, label: `Page ${n}`, pre: text.slice(Math.max(0, i - 40), i), match: text.slice(i, i + q.length), post: text.slice(i + q.length, i + q.length + 40), target: n });
+        }
+        if (hits.length) onHit(hits);
+        onProgress(n / pdf.numPages);
+      }
+    },
+    [pdf, pageText],
+  );
+
+  const bookmark = notes.find((n) => n.kind === 'bookmark' && n.locator === String(page)) ?? null;
+  async function toggleBookmark() {
+    if (bookmark) {
+      setNotes((x) => x.filter((n) => n.id !== bookmark.id));
+      await deleteNote(bookmark.id).catch(() => setNotes((x) => [...x, bookmark]));
+      return;
+    }
+    const created = await addNote({ bookId: book.id, kind: 'bookmark', locator: String(page), quote: '', note: '', label: `Page ${page}`, progress: total > 1 ? (page - 1) / (total - 1) : 1 }).catch(() => null);
+    if (created) setNotes((x) => [...x, created]);
+  }
+  const sortedNotes = [...notes].sort((a, b) => Number(a.locator) - Number(b.locator));
+  const toggle = (p: typeof panel) => setPanel(panel === p ? null : p);
 
   return (
     <div className="pdfv" data-night={night}>
@@ -131,6 +207,12 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
         <a className="icon" href="/" onClick={link} aria-label="Back to library">
           <BackIcon />
         </a>
+        <button className="icon" type="button" aria-label="Outline, pages and bookmarks" aria-expanded={panel === 'outline' || panel === 'pages' || panel === 'notes'} onClick={() => toggle(panel === 'pages' || panel === 'notes' ? panel : 'outline')}>
+          <ContentsIcon />
+        </button>
+        <button className="icon" type="button" aria-label="Search in book" aria-expanded={panel === 'search'} onClick={() => toggle('search')}>
+          <SearchIcon />
+        </button>
         <span className="ttl2">{book.title}</span>
         <span className="sp" />
         <button className="icon" type="button" aria-label="Previous page" disabled={page <= 1} onClick={() => go(page - 1)}>
@@ -164,6 +246,9 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
         <button className="btn hide" type="button" aria-pressed={zoom === 'fit'} onClick={() => setZoom('fit')}>
           Fit width
         </button>
+        <button className="icon" type="button" aria-label={bookmark ? 'Remove bookmark' : 'Bookmark this page'} aria-pressed={Boolean(bookmark)} onClick={() => void toggleBookmark()}>
+          <BookmarkIcon filled={Boolean(bookmark)} />
+        </button>
         <button className="icon" type="button" aria-label="Night mode" aria-pressed={night} onClick={() => setNight(!night)}>
           <MoonIcon />
         </button>
@@ -174,12 +259,106 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
           <InfoIcon />
         </button>
       </div>
-      <div className="sheet" ref={sheet}>
-        {error ? <p className="meta">{error}</p> : <canvas ref={canvas} aria-label={`Page ${page} of ${total}`} role="img" />}
+      <div className="pbody">
+        {panel && (
+          <aside className="pside" aria-label="Book navigation">
+            {panel === 'search' ? (
+              <SearchPanel
+                run={runSearch}
+                go={(h) => {
+                  go(Number(h.target));
+                  if (matchMedia('(max-width: 720px)').matches) setPanel(null);
+                }}
+              />
+            ) : (
+              <>
+                <div className="seg tabs" role="group" aria-label="Show">
+                  <button type="button" aria-pressed={panel === 'outline'} onClick={() => setPanel('outline')}>
+                    Outline
+                  </button>
+                  <button type="button" aria-pressed={panel === 'pages'} onClick={() => setPanel('pages')}>
+                    Pages
+                  </button>
+                  <button type="button" aria-pressed={panel === 'notes'} onClick={() => setPanel('notes')}>
+                    Bookmarks
+                  </button>
+                </div>
+                {panel === 'outline' && (outline === null ? <p className="meta pad">Loading…</p> : outline.length ? <Outline items={outline} go={go} current={page} /> : <p className="meta pad">This PDF has no outline. Use Pages instead.</p>)}
+                {panel === 'pages' && pdf && <Thumbs pdf={pdf} current={page} go={go} />}
+                {panel === 'notes' && <NotesList notes={sortedNotes} bookId={book.id} canHighlight={false} go={(n) => go(Number(n.locator))} onEdit={() => {}} onDelete={(n) => void deleteNote(n.id).then(() => setNotes((x) => x.filter((y) => y.id !== n.id)))} />}
+              </>
+            )}
+          </aside>
+        )}
+        <div className="sheet" ref={sheet}>
+          {error ? <p className="meta">{error}</p> : <canvas ref={canvas} aria-label={`Page ${page} of ${total}`} role="img" />}
+        </div>
       </div>
-      <div>
-        {voice && <Voicebar source={speech} lang={book.language} chapters={false} />}
-      </div>
+      <div>{voice && <Voicebar source={speech} lang={book.language} chapters={false} bookId={book.id} />}</div>
+    </div>
+  );
+}
+
+function Outline({ items, go, current, depth = 0 }: { items: OutlineItem[]; go: (n: number) => void; current: number; depth?: number }) {
+  return (
+    <div className="toc">
+      {items.map((it, i) => (
+        <div key={i}>
+          <button type="button" className={depth ? `sub${Math.min(depth, 2)}` : undefined} disabled={it.page === null} aria-current={it.page === current} onClick={() => it.page && go(it.page)}>
+            <span>{it.title}</span>
+            {it.page && <span className="meta">{it.page}</span>}
+          </button>
+          {it.items.length > 0 && <Outline items={it.items} go={go} current={current} depth={depth + 1} />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Page thumbnails, drawn only when they scroll into view, one at a time. */
+function Thumbs({ pdf, current, go }: { pdf: PdfDoc; current: number; go: (n: number) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const queue: HTMLCanvasElement[] = [];
+    let busy = false;
+    let live = true;
+    const pump = async () => {
+      if (busy) return;
+      busy = true;
+      while (live && queue.length) {
+        const c = queue.shift()!;
+        const p = await pdf.getPage(Number(c.dataset.page));
+        const vp = p.getViewport({ scale: (110 / p.getViewport({ scale: 1 }).width) * devicePixelRatio });
+        c.width = Math.floor(vp.width);
+        c.height = Math.floor(vp.height);
+        await p.render({ canvas: c, viewport: vp }).promise.catch(() => {});
+      }
+      busy = false;
+    };
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        io.unobserve(e.target);
+        queue.push(e.target as HTMLCanvasElement);
+      }
+      void pump();
+    }, { root: box.current, rootMargin: '200px' });
+    box.current?.querySelectorAll('canvas').forEach((c) => io.observe(c));
+    box.current?.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'center' });
+    return () => {
+      live = false;
+      io.disconnect();
+    };
+  }, [pdf]);
+  const pages = Array.from({ length: Math.min(pdf.numPages, 2000) }, (_, i) => i + 1);
+  return (
+    <div className="thumbs" ref={box}>
+      {pages.map((n) => (
+        <button key={n} type="button" aria-label={`Page ${n}`} aria-current={n === current} onClick={() => go(n)}>
+          <canvas data-page={n} width={110} height={150} />
+          <span>{n}</span>
+        </button>
+      ))}
     </div>
   );
 }

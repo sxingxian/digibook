@@ -1,6 +1,8 @@
 import { api, applyTheme, authClient, Logo, SignIn, ThemeSwitch, type Theme } from '@digibook/ui';
 import { useEffect, useState } from 'react';
 import { LibraryIcon, SettingsIcon, UploadIcon } from './icons';
+import type { PlanState } from './lib/library';
+import { flushProgress } from './lib/offline';
 import { go, link, usePath } from './router';
 import { Library } from './views/Library';
 import { Read } from './views/Read';
@@ -13,6 +15,32 @@ export interface Me {
   name: string;
   role: string;
   theme: Theme;
+  readingPrefs: Record<string, unknown>;
+  plan: PlanState | null;
+}
+
+/** The signed-in reader, kept so the library and offline books still open with no connection. */
+const cachedMe = (): Me | null => {
+  try {
+    return JSON.parse(localStorage.getItem('db-me') ?? 'null') as Me | null;
+  } catch {
+    return null;
+  }
+};
+
+/** True while the browser has no connection. */
+function useOnline() {
+  const [online, setOnline] = useState(navigator.onLine);
+  useEffect(() => {
+    const on = () => setOnline(navigator.onLine);
+    addEventListener('online', on);
+    addEventListener('offline', on);
+    return () => {
+      removeEventListener('online', on);
+      removeEventListener('offline', on);
+    };
+  }, []);
+  return online;
 }
 
 const NAV = [
@@ -24,26 +52,38 @@ const NAV = [
 export function App() {
   const path = usePath();
   const { data: session, isPending, refetch } = authClient.useSession();
-  const [me, setMe] = useState<Me | null>(null);
+  const [me, setMeState] = useState<Me | null>(null);
+  const online = useOnline();
+  const offlineMe = !online && !session && !isPending ? cachedMe() : null;
+  const setMe = (m: Me | null) => {
+    setMeState(m);
+    if (m) localStorage.setItem('db-me', JSON.stringify(m));
+  };
 
   useEffect(() => {
-    if (!session) return setMe(null);
-    api<{ user: Me }>('/me')
-      .then(({ user }) => {
-        setMe(user);
+    if (!session) return setMeState(null);
+    api<{ user: Omit<Me, 'plan'>; plan: PlanState | null }>('/me')
+      .then(({ user, plan }) => {
+        setMe({ ...user, plan });
         applyTheme(user.theme); // The account's choice follows the reader to every device.
       })
-      .catch(() => setMe(null));
+      .catch(() => setMeState(cachedMe()));
   }, [session?.session.id]);
 
+  // Reading positions saved while offline go up when the connection is back.
   useEffect(() => {
-    if (isPending) return;
+    if (online && session) void flushProgress();
+  }, [online, session?.session.id]);
+
+  useEffect(() => {
+    if (isPending || offlineMe) return;
     if (!session && path !== '/sign-in') go(`/sign-in${location.search}`, true);
     if (session && path === '/sign-in') go('/', true);
-  }, [isPending, session, path]);
+  }, [isPending, session, path, offlineMe]);
 
+  const user = me ?? offlineMe;
   if (isPending || (session && !me)) return <div className="loading">Opening your library…</div>;
-  if (!session || !me) {
+  if (!user) {
     return (
       <SignIn
         title="Sign in to digibook"
@@ -71,25 +111,26 @@ export function App() {
           </a>
         ))}
         <div className="grow" />
-        <ThemeSwitch label="App theme" onChange={saveTheme} key={me.theme} />
+        <ThemeSwitch label="App theme" onChange={saveTheme} key={user.theme} />
         <div className="me">
           <span className="av" aria-hidden="true" />
           <div>
-            {me.name || me.email}
+            {user.name || user.email}
             <br />
-            <span style={{ color: 'var(--mute)', fontSize: 12 }}>Reader</span>
+            <span style={{ color: 'var(--mute)', fontSize: 12 }}>{user.plan?.plus && user.plan.planName ? 'Plus' : user.role === 'reader' ? 'Reader' : 'Staff'}</span>
           </div>
         </div>
       </aside>
       <div className="main">
+        {!online && <div className="offline-bar" role="status">You're offline. Books kept on this device still open.</div>}
         {reading ? (
-          <Read id={reading} key={reading} />
+          <Read id={reading} key={reading} me={user} onMe={setMe} />
         ) : path.startsWith('/settings') ? (
-          <Settings me={me} onTheme={saveTheme} onChanged={setMe} />
+          <Settings me={user} onTheme={saveTheme} onChanged={setMe} />
         ) : path.startsWith('/upload') ? (
           <Upload />
         ) : (
-          <Library me={me} />
+          <Library me={user} />
         )}
         <nav className="tabbar" aria-label="Main navigation">
           {NAV.map((n) => (

@@ -1,5 +1,6 @@
 import { api, ApiError } from '@digibook/ui';
 import { chunkCount, importBookKey, openFile, sealChunk, toB64 } from './bookcrypto';
+import { getOffline, pendingProgress, queueProgress, saveOffline } from './offline';
 
 export interface Book {
   id: string;
@@ -29,7 +30,19 @@ export interface Source {
   usable: boolean;
 }
 
-export const listBooks = () => api<{ books: Book[] }>('/books').then((r) => r.books);
+/** The library, and a copy kept for when the device is offline (titles only; files stay encrypted). */
+export const listBooks = () =>
+  api<{ books: Book[] }>('/books').then(
+    (r) => {
+      localStorage.setItem('db-books-cache', JSON.stringify(r.books));
+      return r.books;
+    },
+    (err) => {
+      const cached = err instanceof ApiError && err.status === 0 ? localStorage.getItem('db-books-cache') : null;
+      if (cached) return JSON.parse(cached) as Book[];
+      throw err;
+    },
+  );
 export const listSources = () => api<{ sources: Source[]; hosted: { allowed: boolean; cap: number | null; used: number } }>('/storage');
 
 /** A short, non-identifying name for this device, shown as "synced from …". */
@@ -99,16 +112,19 @@ export interface OpenedBook {
   size: number;
   locator: string | null;
   progress: number | null;
+  /** Opened from the copy kept on this device. */
+  offline?: boolean;
 }
 
-export async function openBook(id: string, onProgress?: (fraction: number) => void): Promise<OpenedBook> {
-  const meta = await api<Omit<OpenedBook, 'id' | 'file'> & { key: string; nonce: string; chunkSize: number }>(`/books/${id}/key`);
-  const res = await fetch(`/api/books/${id}/file`, { credentials: 'same-origin' });
+type KeyMeta = Omit<OpenedBook, 'id' | 'file' | 'offline'> & { key: string; nonce: string; chunkSize: number };
+
+async function downloadCipher(id: string, expected: number, onProgress?: (fraction: number) => void): Promise<ArrayBuffer> {
+  const res = await fetch(`/api/books/${id}/file`, { credentials: 'same-origin' }).catch(() => null);
+  if (!res) throw new ApiError(0, 'offline', "You're offline, and this book isn't kept on this device.");
   if (!res.ok || !res.body) {
     const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
     throw new ApiError(res.status, data.error ?? 'error', data.message ?? "We couldn't download this book. Try again in a moment.");
   }
-  const expected = meta.size + chunkCount(meta.size, meta.chunkSize) * 16;
   const buf = new Uint8Array(expected);
   let at = 0;
   const reader = res.body.getReader();
@@ -120,20 +136,52 @@ export async function openBook(id: string, onProgress?: (fraction: number) => vo
     at += value.length;
     onProgress?.(at / expected);
   }
+  return buf.buffer.slice(0, at);
+}
+
+/**
+ * Opens a book: the offline copy on this device when there is one (no download), otherwise a download. Decrypted in
+ * this browser either way. Works with no connection when the book is kept offline.
+ */
+export async function openBook(id: string, userId: string, onProgress?: (fraction: number) => void): Promise<OpenedBook> {
+  const copy = await getOffline(id, userId).catch(() => null);
+  let meta: KeyMeta | null = null;
+  try {
+    meta = await api<KeyMeta>(`/books/${id}/key`);
+  } catch (err) {
+    // Offline (or the API is unreachable): read the kept copy. Any answer from the API, like "not found", wins.
+    if (!copy || !(err instanceof ApiError) || err.status !== 0) throw err;
+  }
+  const info = meta ?? copy!.meta;
+  const pending = pendingProgress(id);
+  const key = copy ? copy.key : await importBookKey(meta!.key, meta!.nonce, meta!.chunkSize, 'decrypt');
+  const cipher = copy ? copy.cipher : await downloadCipher(id, meta!.size + chunkCount(meta!.size, meta!.chunkSize) * 16, onProgress);
+  const blob = await openFile(key, id, info.size, cipher);
+  const type = info.format === 'epub' ? 'application/epub+zip' : 'application/pdf';
+  const { key: _k, nonce: _n, chunkSize: _c, ...rest } = (meta ?? { ...copy!.meta, key: '', nonce: '', chunkSize: 0 }) as KeyMeta;
+  return { ...rest, ...(pending && !meta ? { locator: pending.locator, progress: pending.progress } : {}), id, file: new File([blob], `book.${info.format}`, { type }), offline: Boolean(copy) };
+}
+
+/** Keeps the encrypted file and a non-extractable key on this device for 30 days. */
+export async function keepOffline(id: string, userId: string, onProgress?: (fraction: number) => void): Promise<void> {
+  const meta = await api<KeyMeta>(`/books/${id}/key`);
   const key = await importBookKey(meta.key, meta.nonce, meta.chunkSize, 'decrypt');
-  const blob = await openFile(key, id, meta.size, buf.buffer.slice(0, at));
-  const type = meta.format === 'epub' ? 'application/epub+zip' : 'application/pdf';
-  const { key: _k, nonce: _n, chunkSize: _c, ...rest } = meta;
-  return { ...rest, id, file: new File([blob], `book.${meta.format}`, { type }) };
+  const cipher = await downloadCipher(id, meta.size + chunkCount(meta.size, meta.chunkSize) * 16, onProgress);
+  await openFile(key, id, meta.size, cipher); // Only keep a copy that opens.
+  const { key: _k, nonce: _n, chunkSize: _c, ...info } = meta;
+  await saveOffline({ id, userId, meta: info, key, cipher });
 }
 
 /** Saves where the reader is. Called on page turns (debounced) and when the page is hidden. */
 export function saveProgress(id: string, locator: string, progress: number, keepalive = false): Promise<unknown> {
+  const p = Math.min(1, Math.max(0, progress));
+  // Offline: keep it here and send it when the connection is back (lib/offline flushProgress).
+  if (!navigator.onLine) return Promise.resolve(queueProgress(id, locator, p, deviceName()));
   return fetch(`/api/books/${id}/progress`, {
     method: 'PUT',
     credentials: 'same-origin',
     keepalive,
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ locator, progress: Math.min(1, Math.max(0, progress)), device: deviceName() }),
-  }).catch(() => {});
+    body: JSON.stringify({ locator, progress: p, device: deviceName() }),
+  }).catch(() => queueProgress(id, locator, p, deviceName()));
 }

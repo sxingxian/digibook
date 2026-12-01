@@ -2,8 +2,11 @@ import { authClient, formatBytes } from '@digibook/ui';
 import { useEffect, useMemo, useState } from 'react';
 import type { Me } from '../App';
 import { Cover } from '../components/Cover';
-import { SearchIcon, UploadIcon } from '../icons';
+import { CollectionsDialog } from '../components/CollectionsDialog';
+import { OfflineIcon, SearchIcon, UploadIcon } from '../icons';
 import { listBooks, type Book } from '../lib/books';
+import { listCollections, type Collection } from '../lib/library';
+import { listOffline } from '../lib/offline';
 import { link } from '../router';
 
 type Filter = 'all' | 'epub' | 'pdf' | 'reading' | 'finished';
@@ -29,20 +32,28 @@ export function Library({ me }: { me: Me }) {
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
+  const [collections, setCollections] = useState<Collection[]>([]);
+  const [col, setCol] = useState<string | null>(null);
+  const [editCols, setEditCols] = useState(false);
+  const [offline, setOffline] = useState<Map<string, number>>(new Map());
   const [view, setView] = useState<'grid' | 'list'>(() => (localStorage.getItem('db-shelf') === 'list' ? 'list' : 'grid'));
   const [hasPasskey, setHasPasskey] = useState(true);
   const welcome = new URLSearchParams(location.search).has('welcome');
 
   useEffect(() => {
     listBooks().then(setBooks, (e: Error) => setError(e.message));
-    void authClient.passkey.listUserPasskeys().then((r) => setHasPasskey(Boolean(r.data?.length)));
-  }, []);
+    void listCollections().then(setCollections, () => {});
+    void listOffline(me.id).then(setOffline, () => {});
+    if (navigator.onLine) void authClient.passkey.listUserPasskeys().then((r) => setHasPasskey(Boolean(r.data?.length)), () => {});
+  }, [me.id]);
   useEffect(() => localStorage.setItem('db-shelf', view), [view]);
 
   const shown = useMemo(() => {
     const needle = q.trim().toLowerCase();
+    const inCol = col ? new Set(collections.find((c) => c.id === col)?.bookIds ?? []) : null;
     return (books ?? []).filter(
       (b) =>
+        (!inCol || inCol.has(b.id)) &&
         (!needle || b.title.toLowerCase().includes(needle) || b.authors.toLowerCase().includes(needle)) &&
         (filter === 'all' ||
           (filter === 'epub' && b.format === 'epub') ||
@@ -50,7 +61,7 @@ export function Library({ me }: { me: Me }) {
           (filter === 'reading' && (b.progress ?? 0) > 0 && !finished(b)) ||
           (filter === 'finished' && finished(b))),
     );
-  }, [books, q, filter]);
+  }, [books, q, filter, col, collections]);
 
   const current = useMemo(
     () => (books ?? []).filter((b) => b.readAt && !finished(b)).sort((a, b) => b.readAt!.localeCompare(a.readAt!))[0],
@@ -126,6 +137,15 @@ export function Library({ me }: { me: Me }) {
                     {label}
                   </button>
                 ))}
+                {collections.length > 0 && <span className="chipsep" aria-hidden="true" />}
+                {collections.map((c) => (
+                  <button key={c.id} type="button" className="chip" aria-pressed={col === c.id} onClick={() => setCol(col === c.id ? null : c.id)}>
+                    {c.name} <span className="cnt">{c.bookIds.length}</span>
+                  </button>
+                ))}
+                <button type="button" className="chip ghost" onClick={() => setEditCols(true)}>
+                  {collections.length ? 'Edit collections' : 'New collection'}
+                </button>
               </div>
               <div className="seg" role="group" aria-label="Layout">
                 <button type="button" aria-pressed={view === 'grid'} onClick={() => setView('grid')}>
@@ -139,7 +159,15 @@ export function Library({ me }: { me: Me }) {
             <div className={`grid${view === 'list' ? ' list' : ''}`}>
               {shown.map((b) => (
                 <a key={b.id} className="book" href={`/read/${b.id}`} onClick={link}>
-                  <Cover book={b} />
+                  <span className="cw">
+                    <Cover book={b} />
+                    {offline.has(b.id) && (
+                      <span className="onbadge" title="Kept on this device">
+                        <OfflineIcon />
+                        <span className="sr">Kept on this device</span>
+                      </span>
+                    )}
+                  </span>
                   <div>
                     <div className="t">{b.title}</div>
                     {b.authors && <div className="a">{b.authors}</div>}
@@ -160,8 +188,18 @@ export function Library({ me }: { me: Me }) {
                 </a>
               ))}
             </div>
-            {shown.length === 0 && <p className="meta">No books match.</p>}
+            {shown.length === 0 && <p className="meta">{col ? 'No books in this collection yet. Add them from a book\'s details.' : 'No books match.'}</p>}
           </>
+        )}
+        {editCols && (
+          <CollectionsDialog
+            collections={collections}
+            onChange={(next) => {
+              setCollections(next);
+              if (col && !next.some((c) => c.id === col)) setCol(null);
+            }}
+            onClose={() => setEditCols(false)}
+          />
         )}
       </div>
     </>

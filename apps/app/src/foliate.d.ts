@@ -39,3 +39,13 @@ interface FoliateBook {
   getCover?(): Promise<Blob | null>;
   transformTarget?: EventTarget;
 }
+declare module 'foliate-js/overlayer.js' {
+  export class Overlayer {
+    static highlight: unknown;
+    static underline: unknown;
+  }
+}
+declare module 'foliate-js/epubcfi.js' {
+  export function collapse(cfi: string, toEnd?: boolean): string;
+  export function compare(a: string, b: string): number;
+}

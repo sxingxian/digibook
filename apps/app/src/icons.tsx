@@ -55,3 +55,13 @@ export const HeadphonesIcon = () => (
     <rect x="16" y="14" width="5" height="7" rx="2" />
   </svg>
 );
+export const BookmarkIcon = ({ filled = false }: { filled?: boolean }) => (
+  <svg {...P} fill={filled ? 'currentColor' : 'none'}>
+    <path d="M6 3h12v18l-6-4.5L6 21z" />
+  </svg>
+);
+export const HighlightIcon = icon('m9 11-5 5v3h3l5-5M9 11l5-5 4 4-5 5M9 11l4 4M14 21h7');
+export const DownloadIcon = icon('M12 4v12m0 0-5-5m5 5 5-5M4 20h16');
+export const PagesIcon = icon('M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z');
+export const OfflineIcon = icon('M12 3v12m0 0-4-4m4 4 4-4M5 21h14M5 17v4M19 17v4');
+export const TrashIcon = icon('M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3');
