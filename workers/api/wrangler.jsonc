@@ -11,7 +11,7 @@
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
-      // Replace with your Hyperdrive configuration's ID (docs/DEPLOYMENT.md, section 3).
+      // Leave as is. Deploys swap in the HYPERDRIVE_ID build variable set in the dashboard (scripts/hyperdrive-config.mjs).
       "id": "00000000000000000000000000000000",
       "localConnectionString": "postgres://digibook_app:dev@localhost:5432/digibook"
     }

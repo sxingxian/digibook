@@ -11,3 +11,4 @@ coverage/
 .dev.vars
 .DS_Store
 packages/db/.pgdata/
+wrangler.deploy.jsonc

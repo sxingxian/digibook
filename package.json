@@ -13,7 +13,15 @@
     "test": "turbo run test",
     "db:migrate": "pnpm --filter @digibook/db run migrate",
     "db:test": "bash packages/db/test/run.sh",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "deploy:api": "node workers/api/scripts/hyperdrive-config.mjs && pnpm db:migrate && pnpm --filter @digibook/api exec wrangler deploy -c wrangler.deploy.jsonc",
+    "upload:api": "node workers/api/scripts/hyperdrive-config.mjs && pnpm --filter @digibook/api exec wrangler versions upload -c wrangler.deploy.jsonc",
+    "deploy:landing": "pnpm --filter @digibook/landing exec wrangler deploy",
+    "upload:landing": "pnpm --filter @digibook/landing exec wrangler versions upload",
+    "deploy:app": "pnpm --filter @digibook/app exec wrangler deploy",
+    "upload:app": "pnpm --filter @digibook/app exec wrangler versions upload",
+    "deploy:admin": "pnpm --filter @digibook/admin exec wrangler deploy",
+    "upload:admin": "pnpm --filter @digibook/admin exec wrangler versions upload"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
