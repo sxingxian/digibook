@@ -16,7 +16,7 @@ export default {
     const res = await env.ASSETS.fetch(request);
     return withHeaders(res, {
       ...COMMON_HEADERS,
-      'Content-Security-Policy': appCsp({ turnstile: true }),
+      'Content-Security-Policy': appCsp({ turnstile: true, reader: true }),
       // Passkeys need the WebAuthn API in this page.
       'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), publickey-credentials-get=(self), publickey-credentials-create=(self)',
       'Cache-Control': cacheControl(path),

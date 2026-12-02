@@ -168,7 +168,7 @@ h2 {
 /* Overview */
 .kpis {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 12px;
   margin-bottom: 16px;
 }
@@ -599,5 +599,64 @@ th.num {
   }
   table.stack td.first::before {
     display: none;
+  }
+}
+
+/* Plans, Files, Settings additions */
+td.first small {
+  display: block;
+  color: var(--mute);
+  font-size: 12px;
+  margin-top: 2px;
+}
+.banner {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  font-size: 14px;
+}
+.banner.warn {
+  border-color: color-mix(in oklab, var(--warn) 45%, var(--line));
+  background: color-mix(in oklab, var(--warn) 10%, transparent);
+}
+.grid2 {
+  display: grid;
+  grid-template-columns: 1fr 110px;
+  gap: 12px;
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+}
+.check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--ribbon);
+}
+.kv {
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+}
+.kv div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.kv span {
+  color: var(--mute);
+}
+.panel.off {
+  opacity: 0.72;
+}
+.mode.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (max-width: 760px) {
+  .mode.two {
+    grid-template-columns: 1fr;
   }
 }

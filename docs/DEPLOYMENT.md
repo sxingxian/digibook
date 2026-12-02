@@ -14,13 +14,14 @@ Both hosts are one level under `midnightpoetry.studio`, so Cloudflare's free Uni
 ## 1. Neon database
 
 1. Create a project at neon.tech. Choose **Region: AWS Asia Pacific 1 (Singapore)** and Postgres 17 or later.
-2. Neon → **SQL Editor** → run this. It makes three random values for you; keep the result tab open, you need them in the next sections.
+2. Neon → **SQL Editor** → run this. It makes four random values for you; keep the result tab open, you need them in the next sections.
 
    ```sql
    select
      replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '') as database_password,
      replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '') as better_auth_secret,
-     replace(gen_random_uuid()::text, '-', '') as ip_hash_salt;
+     replace(gen_random_uuid()::text, '-', '') as ip_hash_salt,
+     replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '') as file_key_secret;
    ```
 
 3. Still in the SQL Editor, run this with `database_password` from step 2 pasted between the quotes. This is the role the API connects as. It only gets the table grants listed in `packages/db/migrations`, and cannot read the migrations table or change the audit log.
@@ -41,6 +42,14 @@ Hyperdrive keeps a warm pool of connections to Neon next to the Worker, so a req
 2. Name `digibook`, and connect with the **`digibook_app`** role and the `database_password` from section 1 (not the owner), to Neon's **direct** host (pooling off; Hyperdrive does the pooling). Leave caching on.
 3. Copy the configuration's **ID**. It goes in the `HYPERDRIVE_ID` build variable in section 3. The ID is not a secret: it only works from Workers in your account.
 
+### R2 bucket (hosted book storage)
+
+1. Cloudflare → **Storage & Databases → R2 Object Storage**. If R2 isn't enabled yet, enable it; Cloudflare asks for a payment method even on the free plan, and nothing is charged inside the free allowance (10 GB stored).
+2. **Create bucket** → name `digibook-books`, location **Automatic**, default storage class **Standard**. Leave public access **off** and add no custom domain: books are only ever read through the API.
+3. No R2 API token is needed: the Worker reaches the bucket through a binding. The admin Overview warns you when hosted books pass 8 GB.
+
+The API Worker binds to this bucket by name, so create it before section 3, or the deploy fails.
+
 ## 3. Cloudflare: the API Worker (`digibook-api`)
 
 Create this Worker before the others: they bind to it, and Cloudflare refuses a binding to a Worker that doesn't exist yet.
@@ -58,7 +67,7 @@ Cloudflare dashboard → **Workers & Pages → Create → Import a repository** 
   - `HYPERDRIVE_ID` = the ID from section 2
   - `DATABASE_URL_MIGRATE` (**secret**): the owner connection string from section 1, step 4
 
-The build runs the type checks and tests; if they fail, nothing deploys. The deploy step checks `HYPERDRIVE_ID`, applies any new migrations, then puts the new code live (see "Database changes" below). The first build log ends with `1 migration(s) applied.` and a successful deploy.
+The build runs the type checks and tests; if they fail, nothing deploys. The deploy step checks `HYPERDRIVE_ID`, applies any new migrations, then puts the new code live (see "Database changes" below). The first build log ends with `3 migration(s) applied.` and a successful deploy.
 
 > **Don't keep the default deploy command `npx wrangler deploy`.** It can't read this repository's workspace setup and fails with `EUNSUPPORTEDPROTOCOL`. Use the `pnpm deploy:…` and `pnpm upload:…` commands given here.
 
@@ -70,9 +79,15 @@ Worker → **Settings → Variables and secrets** → add, each as type **Secret
 | --- | --- |
 | `BETTER_AUTH_SECRET` | `better_auth_secret` from section 1. Signs sessions. Changing it signs everyone out. |
 | `IP_HASH_SALT` | `ip_hash_salt` from section 1. The audit log stores a salted hash of each IP address, never the address. |
+| `FILE_KEY_SECRET` | `file_key_secret` from section 1. Protects every book's key and every connected storage password. **Never change or lose it**: without it, no stored book can be opened again. Keep a copy in your password manager. |
 | `RESEND_API_KEY` | Section 6. Until it is set, sign-in emails fail with an error. |
 | `OWNER_EMAIL` | Your own email. This one address can always create an account, and becomes the owner. See section 8. |
 | `TURNSTILE_SECRET_KEY` | Optional, section 7. Set it together with the site key on `digibook-app`, never one without the other. |
+| `STRIPE_SECRET_KEY` | Optional, section 10. Until it is set, Plus can't be bought and the app says so. |
+| `STRIPE_WEBHOOK_SECRET` | Optional, section 10. Set it together with `STRIPE_SECRET_KEY`. |
+| `AZURE_SPEECH_KEY` | Optional, section 11. Needed only for cloud voices. |
+
+The daily job (section 12) needs no secret and no setup: its schedule is in `workers/api/wrangler.jsonc` and goes live with each deploy.
 
 Then **Deployments → Retry** the latest build (or push any commit) so the Worker starts with its secrets. You can now close the Neon result tab from section 1; every value is stored where it belongs.
 
@@ -175,7 +190,52 @@ To add another admin: invite them (Settings → Invites), have them sign in to t
 - [ ] Invite a second email; check it arrives and that address can create an account while sign-up is Invite only.
 - [ ] Suspend that test account, and check it is signed out and can't sign back in. Restore it.
 - [ ] Open `/admin` in a private window: you should see the Cloudflare Access screen, not the portal.
+- [ ] Add books: upload one EPUB and one PDF. A store-bought EPUB with DRM, or a text file, is refused with a plain reason.
+- [ ] Open each book. Try the themes and text size in the EPUB, zoom and night mode in the PDF, and Read aloud in both. Close the tab, reopen the book on another browser, and check it opens where you stopped.
+- [ ] Admin → Settings → Hosted storage: it starts as **Staff only**. Overview shows how much of the bucket is used.
+- [ ] In a book: select text and pick a colour, add a note, bookmark a page, search for a word. Open the same book on another browser: the highlights and bookmarks are there.
+- [ ] Library: make a collection from a book's details, filter by it, and tap **Keep offline**. Turn off the network and open that book.
+- [ ] Settings → Your data: download your highlights as Markdown.
+- [ ] Admin → Files lists both books without titles; Admin → Plans lists the three plans.
 - [ ] Run `https://securityheaders.com` against the landing page, the app and `/admin`. You should get an A.
+
+## 10. Stripe: Plus plans (optional)
+
+Prices are set in the admin portal and pushed to Stripe from there. You never create products or prices in Stripe yourself. Start in Stripe's **test mode** (the toggle at the top of the Stripe dashboard), try a purchase with the card `4242 4242 4242 4242`, then repeat these steps in live mode.
+
+1. **API key.** Stripe → **Developers → API keys → Create restricted key** → "Building your own integration". Give it **Write** on: Customers, Checkout Sessions, Customer portal, Prices, Products, Subscriptions. Leave everything else at None. Copy the key (it starts `rk_`) into `digibook-api` as the secret `STRIPE_SECRET_KEY`.
+2. **Webhook.** Stripe → **Developers → Webhooks → Add destination** → "Your account", API version `2025-03-31.basil` or newer → events `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted` → endpoint URL `https://digibookapp.midnightpoetry.studio/api/billing/webhook`. Open the destination, reveal the **Signing secret** (it starts `whsec_`) and add it to `digibook-api` as `STRIPE_WEBHOOK_SECRET`. Then **Deployments → Retry** on `digibook-api`.
+3. **Prices.** Admin → **Plans**. Edit Plus monthly and Plus yearly (name, price, currency, cloud voice characters), then **Push to Stripe**. Each plan shows **Synced** when Stripe matches. A changed price makes a new Stripe price and archives the old one; people already subscribed keep what they bought.
+4. **Customer portal.** Stripe → **Settings → Billing → Customer portal**. Turn on: update payment method, view invoices, cancel subscriptions (at the end of the period), and switch plans with the product **digibook Plus** and both its prices. Save. Readers reach this page from the app under Settings → Plan → Manage billing.
+5. **Who gets hosted storage.** Admin → **Settings → Hosted storage** → **Plus**. Plus readers and staff can then store books on digibook; everyone else uses their own storage.
+
+A payment that fails keeps Plus working for 7 days while Stripe retries, then it stops. Books already stored stay readable; only new uploads to hosted storage stop.
+
+## 11. Cloud voices: Microsoft Azure (optional)
+
+Device voices are free and always on. Cloud voices are a Plus extra: the text being read is sent to Azure to make the audio, and the app asks each reader once per book before it does.
+
+1. `portal.azure.com` → **Create a resource** → search **Speech** → Create. Pricing tier **Free F0** (500,000 characters a month at no cost). Region: **Southeast Asia** (or the one nearest your readers).
+2. Open the resource → **Keys and Endpoint** → copy **KEY 1** into `digibook-api` as the secret `AZURE_SPEECH_KEY`, then **Deployments → Retry**.
+3. Admin → **Settings → Cloud voices** → **Microsoft Azure**, type the region exactly as Azure shows it without spaces (for example `southeastasia`), Save.
+4. Admin → **Plans** sets how many characters a month each Plus reader gets. Keep the total under the free 500,000 unless you move the resource to a paid tier.
+
+## 12. Daily checks
+
+Every day at 03:17 UTC (11:17 AM Singapore) the API Worker cleans up unfinished uploads, tests up to five readers' own storage connections and emails a reader when theirs starts failing, and emails staff once a week while hosted storage is above 8 GB of the 10 GB free pool. Each run is written to the audit log as `job.daily`. Worker → **Settings → Triggers** shows the schedule.
+
+## Readium LCP books
+
+Not available yet, by design. Reading LCP-protected EPUBs needs a production certificate and the LCP library from EDRLab (edrlab.org), licensed per app, plus a security review on their side. Until then digibook refuses LCP books at upload with a plain message, and it never removes or bypasses DRM. Admin → Settings shows this as **Not available**. When the licence is in hand, it is a separate piece of work.
+
+## Upgrading a deployment made before book uploads
+
+If `digibook-api` was already live before book uploads (the release that added `0002_books.sql`), do these two dashboard steps **before** merging, then merge as usual:
+
+1. Create the R2 bucket `digibook-books` (section 2, "R2 bucket").
+2. Neon → **SQL Editor** → run `select replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '') as file_key_secret;` and add the result to `digibook-api` as the secret `FILE_KEY_SECRET` (section 3). Keep a copy in your password manager.
+
+The merge then deploys as usual. Its build log shows `2 migration(s) applied.` (books, then reading and plans). Stripe, cloud voices and the daily job need nothing before the merge: set them up afterwards with sections 10 to 12, in any order.
 
 ## Database changes
 

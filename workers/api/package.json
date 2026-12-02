@@ -12,6 +12,7 @@
   "dependencies": {
     "@better-auth/passkey": "^1.7.29",
     "@digibook/db": "workspace:*",
+    "aws4fetch": "1.0.20",
     "better-auth": "^1.7.29",
     "drizzle-orm": "^0.45.0",
     "hono": "^4.7.0",

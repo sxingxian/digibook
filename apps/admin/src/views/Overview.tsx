@@ -1,11 +1,15 @@
+import { formatBytes } from '@digibook/ui';
 import { useEffect, useState } from 'react';
 import { adminApi } from '../admin-api';
 import { link, to } from '../router';
 
 interface Data {
+  plus: number;
+  failingSources: number;
   counts: { total: number; staff: number; suspended: number; new14: number; active30: number; denied24h: number };
   signupsPerDay: { day: string; n: number }[];
   signupMode: 'open' | 'invite' | 'closed';
+  storage: { mode: 'off' | 'staff' | 'plus' | 'everyone'; books: number; hostedBytes: number; ownBytes: number };
 }
 
 const MODE = { open: 'Open', invite: 'Invite only', closed: 'Closed' } as const;
@@ -58,6 +62,22 @@ export function Overview() {
             </a>
           </em>
         </div>
+        <div className={`panel kpi${data.storage.hostedBytes > 8e9 ? ' alert' : ''}`}>
+          <span>Hosted storage</span>
+          <b>{formatBytes(data.storage.hostedBytes)}</b>
+          <em className={data.storage.hostedBytes > 8e9 ? 'bad' : ''}>
+            of the 10 GB free pool · {data.storage.books.toLocaleString()} {data.storage.books === 1 ? 'book' : 'books'}
+          </em>
+        </div>
+        <div className="panel kpi">
+          <span>Plus subscribers</span>
+          <b>{data.plus.toLocaleString()}</b>
+          <em>
+            <a href={to('/plans')} onClick={link} style={{ color: 'inherit' }}>
+              Plans and prices
+            </a>
+          </em>
+        </div>
         <div className={`panel kpi${c.denied24h ? ' alert' : ''}`}>
           <span>Refused or failed, 24 h</span>
           <b>{c.denied24h}</b>
@@ -97,6 +117,17 @@ export function Overview() {
             <div>
               <p>{c.staff} staff</p>
               <span>Admins and the owner</span>
+            </div>
+          </div>
+          <div className="al">
+            <span className={`dot ${data.failingSources ? 'bad' : 'ok'}`} />
+            <div>
+              <p>
+                <a href={to('/files')} onClick={link} style={{ color: 'inherit' }}>
+                  {data.failingSources} storage {data.failingSources === 1 ? 'connection' : 'connections'} failing
+                </a>
+              </p>
+              <span>Readers' own storage, checked each night</span>
             </div>
           </div>
           <div className="al">

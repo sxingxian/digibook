@@ -32,17 +32,25 @@ export function landingCsp(): string {
   return [...BASE, "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data:", "connect-src 'self'", "frame-src 'none'"].join('; ');
 }
 
-/** Reader app and admin portal. Turnstile is allowed only where sign-up or sign-in uses it. */
-export function appCsp(opts: { turnstile: boolean }): string {
+/**
+ * Reader app and admin portal. Turnstile is allowed only where sign-up or sign-in uses it.
+ * `reader` adds what the book reader needs: book pages, their styles, fonts and images are decrypted on the device and
+ * shown from blob: URLs in frames. Scripts are still 'self' only, and that policy also covers the book frames, so
+ * nothing inside a book can run.
+ */
+export function appCsp(opts: { turnstile: boolean; reader?: boolean }): string {
   const t = opts.turnstile ? ` ${TURNSTILE}` : '';
+  const blob = opts.reader ? ' blob:' : '';
+  const frames = [opts.turnstile ? TURNSTILE : '', opts.reader ? 'blob:' : ''].filter(Boolean).join(' ');
   return [
-    ...BASE,
+    ...BASE.map((d) => (opts.reader && d === "font-src 'self'" ? "font-src 'self' blob: data:" : d)),
     `script-src 'self'${t}`,
     // React sets style attributes for progress bars and covers; no inline <script> is ever allowed.
-    "style-src 'self' 'unsafe-inline'",
+    `style-src 'self' 'unsafe-inline'${blob}`,
     "img-src 'self' data: blob:",
+    `media-src 'self'${blob}`,
     "connect-src 'self'",
-    `frame-src${opts.turnstile ? t : " 'none'"}`,
+    `frame-src ${frames || "'none'"}`,
   ].join('; ');
 }
 

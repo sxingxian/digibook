@@ -2,6 +2,7 @@
 # terminal (only when APP_URL is http://localhost).
 BETTER_AUTH_SECRET=dev-secret-at-least-32-characters-long
 IP_HASH_SALT=dev
+FILE_KEY_SECRET=dev-file-key-secret-change-me-0000000000
 APP_URL=http://localhost:5173
 ADMIN_URL=http://localhost:5174/admin
 OWNER_EMAIL=you@example.com

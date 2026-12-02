@@ -11,6 +11,23 @@ const MODES: { mode: Mode; title: string; text: string }[] = [
   { mode: 'closed', title: 'Closed', text: 'No new accounts. Existing readers are not affected.' },
 ];
 
+type Hosted = 'off' | 'staff' | 'plus' | 'everyone';
+const HOSTED: { mode: Hosted; title: string; text: string }[] = [
+  { mode: 'off', title: 'Off', text: 'Nobody can add books to hosted storage. Books already there stay readable.' },
+  { mode: 'staff', title: 'Staff only', text: 'Admins and the owner can use it. Readers use their own storage.' },
+  { mode: 'plus', title: 'Plus', text: 'Plus subscribers and staff can use it. Free readers use their own storage.' },
+  { mode: 'everyone', title: 'Everyone', text: 'Every reader can use it. Mind the shared 10 GB pool.' },
+];
+interface StorageSettings {
+  hostedStorage: Hosted;
+  hostedCapBytes: number | null;
+}
+interface VoiceSettings {
+  ttsProvider: 'off' | 'azure';
+  ttsRegion: string | null;
+  secrets: { stripe: boolean; stripeWebhook: boolean; azureSpeech: boolean };
+}
+
 interface Invite {
   id: string;
   email: string;
@@ -25,10 +42,22 @@ export function Settings({ me }: { me: Me }) {
   const [email, setEmail] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
   const [passkeys, setPasskeys] = useState<number | null>(null);
+  const [storage, setStorage] = useState<StorageSettings | null>(null);
+  const [hosted, setHosted] = useState<Hosted>('staff');
+  const [cap, setCap] = useState('');
+  const [voice, setVoice] = useState<VoiceSettings | null>(null);
+  const [provider, setProvider] = useState<'off' | 'azure'>('off');
+  const [region, setRegion] = useState('');
 
   const loadInvites = () => adminApi<{ invites: Invite[] }>('/invites').then((r) => setInvites(r.invites));
   useEffect(() => {
-    adminApi<{ signupMode: Mode; allowedDomains: string[] }>('/settings').then((s) => {
+    adminApi<{ signupMode: Mode; allowedDomains: string[] } & StorageSettings & VoiceSettings>('/settings').then((s) => {
+      setStorage(s);
+      setVoice(s);
+      setProvider(s.ttsProvider);
+      setRegion(s.ttsRegion ?? '');
+      setHosted(s.hostedStorage);
+      setCap(s.hostedCapBytes ? String(+(s.hostedCapBytes / 1024 ** 3).toFixed(2)) : '');
       setSaved(s);
       setMode(s.signupMode);
       setDomains(s.allowedDomains.join(', '));
@@ -46,6 +75,36 @@ export function Settings({ me }: { me: Me }) {
       setSaved(r);
       setDomains(r.allowedDomains.join(', '));
       setMsg('Sign-up settings saved.');
+    } catch (err) {
+      setMsg((err as Error).message);
+    }
+  }
+
+  const capGb = cap.trim() ? Number(cap) : null;
+  const storageDirty =
+    storage && (hosted !== storage.hostedStorage || (capGb === null ? null : Math.round(capGb * 1024 ** 3)) !== storage.hostedCapBytes);
+
+  async function saveStorage(e: FormEvent) {
+    e.preventDefault();
+    if (capGb !== null && !(capGb > 0)) return setMsg('Enter the cap in GB, or leave it empty for no cap.');
+    try {
+      const r = await adminApi<StorageSettings>('/settings/storage', { method: 'PUT', body: { hostedStorage: hosted, hostedCapGb: capGb } });
+      setStorage(r);
+      setMsg('Hosted storage settings saved.');
+    } catch (err) {
+      setMsg((err as Error).message);
+    }
+  }
+
+  const voiceDirty = voice && (provider !== voice.ttsProvider || (region.trim() || null) !== voice.ttsRegion);
+
+  async function saveVoices(e: FormEvent) {
+    e.preventDefault();
+    try {
+      const r = region.trim().toLowerCase() || null;
+      await adminApi('/settings/voices', { method: 'PUT', body: { provider, region: r } });
+      setVoice((v) => v && { ...v, ttsProvider: provider, ttsRegion: r });
+      setMsg(provider === 'off' ? 'Cloud voices are off. Readers keep their device voices.' : 'Cloud voices saved.');
     } catch (err) {
       setMsg((err as Error).message);
     }
@@ -120,6 +179,62 @@ export function Settings({ me }: { me: Me }) {
           </div>
         </form>
 
+        <form className="panel" onSubmit={saveStorage}>
+          <div className="ph">
+            <h2>Hosted storage</h2>
+            <span className="pill">{HOSTED.find((m) => m.mode === storage?.hostedStorage)?.title ?? '…'}</span>
+          </div>
+          <div className="mode two" role="group" aria-label="Who can use hosted storage">
+            {HOSTED.map((m) => (
+              <button key={m.mode} type="button" aria-pressed={hosted === m.mode} onClick={() => setHosted(m.mode)}>
+                <b>{m.title}</b>
+                <span>{m.text}</span>
+              </button>
+            ))}
+          </div>
+          <div className="field">
+            <label htmlFor="cap">Cap per reader, in GB (optional)</label>
+            <input id="cap" className="input" inputMode="decimal" placeholder="No cap" value={cap} onChange={(e) => setCap(e.target.value.replace(/[^\d.]/g, ''))} />
+          </div>
+          <div className="formacts">
+            <button className="btn pri" type="submit" disabled={!storageDirty}>
+              Save
+            </button>
+            <span className="sync">The free R2 pool is 10 GB, shared by everyone.</span>
+          </div>
+        </form>
+
+        <form className="panel" onSubmit={saveVoices}>
+          <div className="ph">
+            <h2>Cloud voices</h2>
+            <span className="pill">{voice ? (voice.ttsProvider === 'azure' ? 'Microsoft Azure' : 'Off') : '…'}</span>
+          </div>
+          <div className="mode two" role="group" aria-label="Cloud voice provider">
+            <button type="button" aria-pressed={provider === 'off'} onClick={() => setProvider('off')}>
+              <b>Off</b>
+              <span>Everyone reads with the voices on their device. Free and private.</span>
+            </button>
+            <button type="button" aria-pressed={provider === 'azure'} onClick={() => setProvider('azure')}>
+              <b>Microsoft Azure</b>
+              <span>Plus readers can pick natural voices. The text being read is sent to Azure. 500,000 characters a month are free.</span>
+            </button>
+          </div>
+          {provider === 'azure' && (
+            <div className="field">
+              <label htmlFor="reg">Azure region of your Speech resource</label>
+              <input id="reg" className="input" placeholder="e.g. southeastasia" maxLength={30} value={region} onChange={(e) => setRegion(e.target.value.replace(/[^a-zA-Z0-9]/g, ''))} />
+            </div>
+          )}
+          <div className="formacts">
+            <button className="btn pri" type="submit" disabled={!voiceDirty || (provider === 'azure' && !region.trim())}>
+              Save
+            </button>
+            <span className="sync">
+              {voice?.secrets.azureSpeech ? 'AZURE_SPEECH_KEY is set.' : 'Add the AZURE_SPEECH_KEY secret to the API Worker before turning this on.'}
+            </span>
+          </div>
+        </form>
+
         <div className="panel">
           <div className="ph">
             <h2>Invites</h2>
@@ -179,6 +294,43 @@ export function Settings({ me }: { me: Me }) {
             <span>
               Signed in as {me.email}. Admin sessions last 8 hours. Staff see account details only, never book content.
             </span>
+          </div>
+        </div>
+
+        <div className="panel">
+          <div className="ph">
+            <h2>Connected services</h2>
+          </div>
+          <div className="pb kv">
+            <div>
+              <span>Stripe key</span>
+              <b>{voice ? (voice.secrets.stripe ? 'Set' : 'Missing') : '…'}</b>
+            </div>
+            <div>
+              <span>Stripe webhook secret</span>
+              <b>{voice ? (voice.secrets.stripeWebhook ? 'Set' : 'Missing') : '…'}</b>
+            </div>
+            <div>
+              <span>Azure Speech key</span>
+              <b>{voice ? (voice.secrets.azureSpeech ? 'Set' : 'Missing') : '…'}</b>
+            </div>
+          </div>
+          <div className="note">
+            <LockIcon size={16} />
+            <span>Keys live as encrypted secrets on the API Worker in Cloudflare. They are never shown here or sent to the browser.</span>
+          </div>
+        </div>
+
+        <div className="panel off" aria-disabled="true">
+          <div className="ph">
+            <h2>Readium LCP books</h2>
+            <span className="pill">Not available</span>
+          </div>
+          <div className="pb">
+            <p className="meta">
+              Opening LCP-protected EPUBs needs a production certificate and the LCP library from EDRLab, which they license per app. Until digibook has
+              that licence, LCP books are refused at upload with a clear message, and no other DRM is removed or bypassed.
+            </p>
           </div>
         </div>
       </div>

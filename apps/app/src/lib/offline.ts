@@ -1,0 +1,142 @@
+import type { BookKey } from './bookcrypto';
+
+/**
+ * Offline copies: the encrypted file and its book key, kept in this browser's IndexedDB for 30 days. The key is stored
+ * as a non-extractable CryptoKey, so it can decrypt this one book but can't be read out as bytes. Signing out clears
+ * every copy on the device.
+ */
+export const OFFLINE_DAYS = 30;
+const DB = 'digibook-offline';
+const STORE = 'books';
+
+export interface OfflineMeta {
+  format: 'epub' | 'pdf';
+  title: string;
+  authors: string;
+  language: string | null;
+  hasCover: boolean;
+  source: string;
+  createdAt: string;
+  size: number;
+  locator: string | null;
+  progress: number | null;
+}
+export interface OfflineRecord {
+  id: string;
+  userId: string;
+  meta: OfflineMeta;
+  key: BookKey;
+  cipher: ArrayBuffer;
+  savedAt: number;
+  expiresAt: number;
+}
+
+function open(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: 'id' }).createIndex('user', 'userId');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  const db = await open();
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const tx = db.transaction(STORE, mode);
+      const req = fn(tx.objectStore(STORE));
+      tx.oncomplete = () => resolve(req.result);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export const offlineSupported = () => typeof indexedDB !== 'undefined';
+
+export async function saveOffline(rec: Omit<OfflineRecord, 'savedAt' | 'expiresAt'>): Promise<void> {
+  const now = Date.now();
+  await run('readwrite', (s) => s.put({ ...rec, savedAt: now, expiresAt: now + OFFLINE_DAYS * 86400_000 }));
+  // Ask the browser not to evict these copies under storage pressure. It may still say no.
+  void navigator.storage?.persist?.().catch(() => false);
+}
+
+/** The copy for this book and reader, unless it has expired (expired copies are removed). */
+export async function getOffline(id: string, userId: string): Promise<OfflineRecord | null> {
+  const rec = (await run('readonly', (s) => s.get(id)).catch(() => undefined)) as OfflineRecord | undefined;
+  if (!rec || rec.userId !== userId) return null;
+  if (rec.expiresAt < Date.now()) {
+    await removeOffline(id);
+    return null;
+  }
+  return rec;
+}
+
+/** Ids and expiry of this reader's offline books, without loading the files. */
+export async function listOffline(userId: string): Promise<Map<string, number>> {
+  if (!offlineSupported()) return new Map();
+  const db = await open().catch(() => null);
+  if (!db) return new Map();
+  const out = new Map<string, number>();
+  await new Promise<void>((resolve) => {
+    const req = db.transaction(STORE).objectStore(STORE).index('user').openCursor(IDBKeyRange.only(userId));
+    req.onsuccess = () => {
+      const c = req.result;
+      if (!c) return resolve();
+      const v = c.value as OfflineRecord;
+      if (v.expiresAt > Date.now()) out.set(v.id, v.expiresAt);
+      c.continue();
+    };
+    req.onerror = () => resolve();
+  });
+  db.close();
+  return out;
+}
+
+export const removeOffline = (id: string) => run('readwrite', (s) => s.delete(id)).then(() => undefined);
+
+/** Sign-out: no copy of any book stays on the device. */
+export async function clearOffline(): Promise<void> {
+  if (!offlineSupported()) return;
+  await new Promise<void>((resolve) => {
+    const req = indexedDB.deleteDatabase(DB);
+    req.onsuccess = req.onerror = req.onblocked = () => resolve();
+  });
+  localStorage.removeItem('db-books-cache');
+  localStorage.removeItem('db-pending-progress');
+}
+
+// ===== Reading position saved while offline =====
+
+type Pending = Record<string, { locator: string; progress: number; device: string; at: number }>;
+const PENDING = 'db-pending-progress';
+
+export function queueProgress(id: string, locator: string, progress: number, device: string) {
+  const all = JSON.parse(localStorage.getItem(PENDING) ?? '{}') as Pending;
+  all[id] = { locator, progress, device, at: Date.now() };
+  localStorage.setItem(PENDING, JSON.stringify(all));
+}
+
+export function pendingProgress(id: string) {
+  return (JSON.parse(localStorage.getItem(PENDING) ?? '{}') as Pending)[id] ?? null;
+}
+
+/** Sends positions saved while offline, once the connection is back. */
+export async function flushProgress(): Promise<void> {
+  const all = JSON.parse(localStorage.getItem(PENDING) ?? '{}') as Pending;
+  for (const [id, p] of Object.entries(all)) {
+    const res = await fetch(`/api/books/${id}/progress`, {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ locator: p.locator, progress: p.progress, device: p.device }),
+    }).catch(() => null);
+    if (!res) return; // still offline
+    const now = JSON.parse(localStorage.getItem(PENDING) ?? '{}') as Pending;
+    if (now[id]?.at === p.at) delete now[id];
+    localStorage.setItem(PENDING, JSON.stringify(now));
+  }
+}

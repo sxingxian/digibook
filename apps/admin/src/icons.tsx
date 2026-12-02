@@ -33,3 +33,15 @@ export const LockIcon = ({ size }: { size?: number }) => (
     <path d="M8 10V7a4 4 0 0 1 8 0v3" />
   </svg>
 );
+export const PlansIcon = () => (
+  <svg {...P}>
+    <rect x="3" y="5" width="18" height="14" rx="2" />
+    <path d="M3 10h18M7 15h4" />
+  </svg>
+);
+export const FilesIcon = () => (
+  <svg {...P}>
+    <path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z" />
+    <path d="m4 7.5 8 4.5 8-4.5M12 12v9" />
+  </svg>
+);
