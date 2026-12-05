@@ -4,7 +4,7 @@ import { HTTPException } from 'hono/http-exception';
 import { apiPrefix, createAuth } from './auth';
 import type { Env, Surface } from './env';
 import { fail, type AppEnv, type SessionInfo } from './http';
-import { dailyIfDue } from './jobs';
+import { daily } from './jobs';
 import { adminRoutes } from './routes/admin';
 import { billingRoutes } from './routes/billing';
 import { collectionRoutes, noteRoutes } from './routes/library';
@@ -35,7 +35,6 @@ app.use('*', async (c, next) => {
     await next();
   } finally {
     c.executionCtx.waitUntil(end());
-    c.executionCtx.waitUntil(dailyIfDue(c.env));
   }
 });
 
@@ -84,4 +83,9 @@ app.onError((err, c) => {
   return c.json({ error: 'server_error', message: 'Something went wrong on our side. Try again in a moment.' }, 500);
 });
 
-export default { fetch: app.fetch } satisfies ExportedHandler<Env>;
+export default {
+  fetch: app.fetch,
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil(daily(env));
+  },
+} satisfies ExportedHandler<Env>;

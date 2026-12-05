@@ -222,9 +222,7 @@ Device voices are free and always on. Cloud voices are a Plus extra: the text be
 
 ## 12. Daily checks
 
-Once a day the API Worker cleans up unfinished uploads, tests up to three readers' own storage connections and emails a reader when theirs starts failing, and emails staff once a week while hosted storage is above 8 GB of the 10 GB free pool. There is no cron trigger (Workers Free allows only 5 per account): the first API request more than a day after the last run starts the job in the background, and the database makes sure only one request runs it. If nobody uses digibook for a few days, the job simply waits for the next visit. Each run is written to the audit log as `job.daily`.
-
-Deploys set `"triggers": { "crons": [] }`, which also removes any schedule an older deploy registered, so nothing needs deleting under Worker → **Settings → Triggers**.
+Every day at 03:17 UTC (11:17 AM Singapore) the API Worker cleans up unfinished uploads, tests up to five readers' own storage connections and emails a reader when theirs starts failing, and emails staff once a week while hosted storage is above 8 GB of the 10 GB free pool. Each run is written to the audit log as `job.daily`. Worker → **Settings → Triggers** shows the schedule.
 
 ## Readium LCP books
 

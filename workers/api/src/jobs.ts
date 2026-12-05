@@ -8,41 +8,13 @@ import { driverFor, StorageError, testDriver } from './storage';
 
 /** Staff get an email when hosted books pass this (the free R2 allowance is 10 GB). */
 export const HOSTED_ALERT_BYTES = 8 * 1000 ** 3;
-// Workers Free allows 50 outbound requests per request, and the job shares them with the request it rides on.
-const STALE_LIMIT = 10;
-const CHECK_LIMIT = 3;
-const DAY_MS = 86400_000;
-// Each Worker instance asks the database at most this often whether the job is due.
-const LOOK_EVERY_MS = 15 * 60_000;
-let nextLook = 0;
+// Workers allow 50 outbound requests per run: stay well under it.
+const STALE_LIMIT = 20;
+const CHECK_LIMIT = 5;
 
 const SYSTEM = new Request('https://digibook.internal/daily-job', { headers: { 'User-Agent': 'digibook daily job' } });
 
-/**
- * Runs the daily job when a day has passed since the last run. Called after API requests (no cron triggers on Workers Free).
- * The update claims the run atomically, so concurrent requests never start it twice. Never throws.
- */
-export async function dailyIfDue(env: Env): Promise<void> {
-  if (Date.now() < nextLook) return;
-  nextLook = Date.now() + LOOK_EVERY_MS;
-  try {
-    const { db, end } = connect(env.HYPERDRIVE.connectionString);
-    let claimed = false;
-    try {
-      const rows = await db.execute(
-        sql`update app_settings set daily_job_at = now() where id = 1 and (daily_job_at is null or daily_job_at < now() - interval '1 day') returning id`,
-      );
-      claimed = rows.length > 0;
-    } finally {
-      await end();
-    }
-    if (claimed) await daily(env);
-  } catch (err) {
-    console.error(JSON.stringify({ msg: 'daily_job_failed', error: String(err) }));
-  }
-}
-
-/** The daily job: tidy abandoned uploads, check readers' storage, warn about hosted space. */
+/** The daily job (cron in wrangler.jsonc): tidy abandoned uploads, check readers' storage, warn about hosted space. */
 export async function daily(env: Env): Promise<void> {
   const { db, end } = connect(env.HYPERDRIVE.connectionString);
   const log: Record<string, unknown> = {};
@@ -53,7 +25,7 @@ export async function daily(env: Env): Promise<void> {
         .select({ book: books, source: storageSources })
         .from(books)
         .innerJoin(storageSources, eq(storageSources.id, books.sourceId))
-        .where(and(eq(books.status, 'uploading'), lt(books.createdAt, new Date(Date.now() - DAY_MS))))
+        .where(and(eq(books.status, 'uploading'), lt(books.createdAt, new Date(Date.now() - 86400_000))))
         .limit(STALE_LIMIT),
     );
     for (const { book, source } of stale) {
