@@ -4,11 +4,14 @@ import { applyTheme, readTheme, THEMES, type Theme } from './theme';
 const LABELS: Record<Theme, string> = { system: 'Auto', light: 'Light', dark: 'Dark' };
 
 /** The ribbon bookmark mark plus the word. */
-export function Logo({ size = 14 }: { size?: number }) {
+export function Logo({ size = 22 }: { size?: number }) {
   return (
     <span className="logo">
-      <svg viewBox="0 0 18 24" aria-hidden="true" style={{ width: size, height: (size * 24) / 18 }}>
-        <path d="M2 0h14v24l-7-5-7 5z" fill="#FF5533" />
+      <svg viewBox="0 0 512 512" aria-hidden="true" style={{ width: size, height: size }}>
+        <rect width="512" height="512" rx="112" fill="#0A0B10"/><g transform="translate(256 256) scale(1.18) translate(-256 -256)"><rect x="120" y="150" width="72" height="236" rx="10" fill="#FAFAF7"/>
+<rect x="206" y="112" width="72" height="274" rx="10" fill="#C9D2FF"/>
+<g transform="rotate(14 330 386)"><rect x="294" y="140" width="72" height="246" rx="10" fill="#FF5533"/></g>
+<rect x="104" y="392" width="304" height="14" rx="7" fill="#C9CAD1"/></g>
       </svg>
       digibook
     </span>
