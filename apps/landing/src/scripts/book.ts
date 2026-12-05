@@ -56,10 +56,10 @@ export function mountBook(canvas: HTMLCanvasElement, reduce: boolean) {
     g.lineWidth = 2;
     g.strokeRect(28, 28, w - 56, h - 56);
     g.fillStyle = '#ECEBF2';
-    g.font = '84px "Instrument Serif", Georgia, serif';
+    g.font = '84px "Newsreader Variable", Georgia, serif';
     g.fillText('digibook', 56, h - 150);
     g.fillStyle = '#9499AB';
-    g.font = '22px "Inter Variable", Inter, sans-serif';
+    g.font = '22px "Geist Variable", system-ui, sans-serif';
     g.fillText('Your library, everywhere', 58, h - 104);
   };
   const coverTex = tex(drawCover, 512, 725);
