@@ -171,6 +171,23 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     expect(actions).toEqual(expect.arrayContaining(['settings.signup', 'user.suspend', 'invite.create']));
   });
 
+  it('edits the pricing page words, checks them, logs them and serves only those', async () => {
+    const put = (copy: unknown) => call('admin', '/admin/api/admin/plans/copy', { method: 'PUT', body: JSON.stringify({ copy }), cookie: admin, access: 'owner@example.com' });
+    const pub = async () => ((await (await call('landing', '/api/plans')).json()) as { copy: { heading: string; free: Record<string, unknown> } }).copy;
+    expect((await pub()).heading).toBe('Free with your storage. Plus when you want us to hold it.');
+    const base = (await pub()) as unknown as Record<string, unknown>;
+    expect((await put({ ...base, heading: '<b>hi</b>' })).status).toBe(400);
+    expect((await call('landing', '/api/admin/plans/copy', { method: 'PUT', body: JSON.stringify({ copy: base }) })).status).toBe(404);
+    expect((await put({ ...base, heading: '  Read anywhere.  ', extra: 'x' })).status).toBe(200);
+    const now = await pub();
+    expect(now.heading).toBe('Read anywhere.');
+    expect('extra' in now).toBe(false);
+    const log = await call('admin', '/admin/api/admin/audit?kind=admin', { cookie: admin, access: 'owner@example.com' });
+    expect(((await log.json()) as { events: { action: string }[] }).events.map((e) => e.action)).toContain('pricing.copy');
+    expect((await put(null)).status).toBe(200);
+    expect((await pub()).heading).toBe('Free with your storage. Plus when you want us to hold it.');
+  });
+
   it('rate-limits magic links per address', async () => {
     const codes = [];
     for (let i = 0; i < 7; i++) {

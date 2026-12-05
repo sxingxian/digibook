@@ -134,13 +134,13 @@ const app = (import.meta.env.PUBLIC_APP_URL ?? 'https://digibookapp.midnightpoet
 
 <section class="band" id="pricing" style="padding-top:0">
   <div class="wrap">
-    <h2>Free with your storage. Plus when you want us to hold it.</h2>
+    <h2 id="pricing-h">Free with your storage. Plus when you want us to hold it.</h2>
     <div class="billing" role="group" aria-label="Billing period"><button data-b="month" aria-pressed="false">Monthly</button><button data-b="year" aria-pressed="true">Yearly<em id="save" hidden></em></button></div>
     <div class="plans">
-      <div class="plan"><h3>Free</h3><div class="price" id="free-price">S$0<small>forever</small></div><ul><li>Your own NAS or S3-compatible bucket</li><li>DRM-free EPUB and PDF</li><li>Voiceover with your device's voices</li><li>Sync, highlights, light and dark themes</li></ul><a class="btn ghost" href={`${app}/sign-in`}>Start free</a></div>
-      <div class="plan plus"><span class="rib" aria-hidden="true"></span><h3>Plus</h3><div class="price" id="price" aria-live="polite"><span id="amount">&nbsp;</span><small id="per"></small></div><ul><li>Everything in Free</li><li>Hosted storage on Cloudflare R2, nothing to set up</li><li>Protected EPUB with Readium LCP</li><li id="tts">Natural cloud voices</li></ul><a class="btn primary" href={`${app}/sign-in?plan=plus`}>Choose Plus</a></div>
+      <div class="plan"><h3 id="free-title">Free</h3><div class="price" id="free-price">S$0<small id="free-note">forever</small></div><ul id="free-features"><li>Your own NAS or S3-compatible bucket</li><li>DRM-free EPUB and PDF</li><li>Voiceover with your device's voices</li><li>Sync, highlights, light and dark themes</li></ul><a class="btn ghost" id="free-cta" href={`${app}/sign-in`}>Start free</a></div>
+      <div class="plan plus"><span class="rib" aria-hidden="true"></span><h3 id="plus-title">Plus</h3><div class="price" id="price" aria-live="polite"><span id="amount">&nbsp;</span><small id="per"></small></div><ul id="plus-features"><li>Everything in Free</li><li>Hosted storage on Cloudflare R2, nothing to set up</li><li>Protected EPUB with Readium LCP</li><li>Natural cloud voices</li></ul><a class="btn primary" id="plus-cta" href={`${app}/sign-in?plan=plus`}>Choose Plus</a></div>
     </div>
-    <p class="fine">Hosted storage is shared fairly across readers, and your account shows how much you use. Cancel any time; hosted books stay readable for 30 days so you can move them.</p>
+    <p class="fine" id="pricing-fine">Hosted storage is shared fairly across readers, and your account shows how much you use. Cancel any time; hosted books stay readable for 30 days so you can move them.</p>
   </div>
 </section>
 

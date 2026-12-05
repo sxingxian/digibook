@@ -94,6 +94,8 @@ export const appSettings = pgTable('app_settings', {
   ttsRegion: text('tts_region'),
   storageAlertAt: ts('storage_alert_at'),
   dailyJobAt: ts('daily_job_at'),
+  /** Landing pricing words, checked by the API (workers/api/src/pricing.ts). Null: the built-in words. */
+  pricingCopy: jsonb('pricing_copy').$type<Record<string, unknown>>(),
   updatedBy: uuid('updated_by'),
   updatedAt: ts('updated_at').notNull().defaultNow(),
 });
