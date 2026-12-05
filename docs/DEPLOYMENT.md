@@ -87,7 +87,7 @@ Worker → **Settings → Variables and secrets** → add, each as type **Secret
 | `STRIPE_WEBHOOK_SECRET` | Optional, section 10. Set it together with `STRIPE_SECRET_KEY`. |
 | `AZURE_SPEECH_KEY` | Optional, section 11. Needed only for cloud voices. |
 
-The daily job (section 12) needs no secret and no setup: its schedule is in `workers/api/wrangler.jsonc` and goes live with each deploy.
+The daily job (section 12) needs no secret, no setup and no Cloudflare cron trigger.
 
 Then **Deployments → Retry** the latest build (or push any commit) so the Worker starts with its secrets. You can now close the Neon result tab from section 1; every value is stored where it belongs.
 
@@ -222,7 +222,9 @@ Device voices are free and always on. Cloud voices are a Plus extra: the text be
 
 ## 12. Daily checks
 
-Every day at 03:17 UTC (11:17 AM Singapore) the API Worker cleans up unfinished uploads, tests up to five readers' own storage connections and emails a reader when theirs starts failing, and emails staff once a week while hosted storage is above 8 GB of the 10 GB free pool. Each run is written to the audit log as `job.daily`. Worker → **Settings → Triggers** shows the schedule.
+Once a day the API Worker cleans up unfinished uploads, tests up to three readers' own storage connections and emails a reader when theirs starts failing, and emails staff once a week while hosted storage is above 8 GB of the 10 GB free pool. Each run is written to the audit log as `job.daily`.
+
+digibook uses no Cloudflare cron triggers (Workers Free allows only 5 per account). Instead, the first visit to the app, admin portal or landing page after 24 hours starts the run in the background, after that visitor's page has loaded. With no visitors for a day, the run waits for the next one, which is fine: nothing in it is urgent. `digibook-api` → **Settings → Triggers** should list no cron schedules.
 
 ## Readium LCP books
 

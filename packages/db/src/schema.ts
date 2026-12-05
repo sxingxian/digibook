@@ -93,6 +93,7 @@ export const appSettings = pgTable('app_settings', {
   ttsProvider: text('tts_provider', { enum: ['off', 'azure'] }).notNull().default('off'),
   ttsRegion: text('tts_region'),
   storageAlertAt: ts('storage_alert_at'),
+  dailyJobAt: ts('daily_job_at'),
   updatedBy: uuid('updated_by'),
   updatedAt: ts('updated_at').notNull().defaultNow(),
 });
