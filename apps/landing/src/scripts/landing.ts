@@ -56,13 +56,20 @@ tb.addEventListener('click', () => {
   label();
 });
 
-// Pricing, from the plans set in the admin portal
+// Pricing: plans and words set in the admin portal. The page ships with the default words, so if the API is
+// unreachable the section still reads correctly; only the Plus price falls back to a link to the app.
 interface Plan {
   code: 'free' | 'plus';
   interval: 'month' | 'year' | null;
   priceMinor: number;
   currency: string;
   ttsCharsMonth: number;
+}
+interface PricingCopy {
+  heading: string;
+  free: { title: string; priceNote: string; features: string[]; cta: string };
+  plus: { title: string; features: string[]; cta: string };
+  footnote: string;
 }
 // "S$69", "US$6.90": the dollar sign alone is ambiguous for a Singapore business.
 const SYMBOLS: Record<string, string> = { SGD: 'S$', USD: 'US$', AUD: 'A$' };
@@ -72,27 +79,53 @@ const money = (p: Plan) => {
   const sym = SYMBOLS[p.currency];
   return sym ? `${sym}${n}` : new Intl.NumberFormat('en-SG', { style: 'currency', currency: p.currency, minimumFractionDigits: digits }).format(p.priceMinor / 100);
 };
+const byId = (id: string) => document.getElementById(id)!;
+const setText = (id: string, value: string) => {
+  byId(id).textContent = value;
+};
+// textContent only: admin words never become HTML.
+const setList = (id: string, items: string[]) =>
+  byId(id).replaceChildren(
+    ...items.map((t) => {
+      const li = document.createElement('li');
+      li.textContent = t;
+      return li;
+    }),
+  );
+
+function applyCopy(copy: PricingCopy, tts: number | undefined) {
+  setText('pricing-h', copy.heading);
+  setText('free-title', copy.free.title);
+  setText('free-note', copy.free.priceNote);
+  setList('free-features', copy.free.features);
+  setText('free-cta', copy.free.cta);
+  setText('plus-title', copy.plus.title);
+  // {voice} is the monthly cloud voice quota. With no quota the bullet would promise nothing, so it is left out.
+  setList('plus-features', copy.plus.features.flatMap((f) => (!f.includes('{voice}') ? [f] : tts ? [f.replaceAll('{voice}', tts.toLocaleString('en-SG'))] : [])));
+  setText('plus-cta', copy.plus.cta);
+  setText('pricing-fine', copy.footnote);
+}
 
 async function loadPrices() {
-  const amount = document.getElementById('amount')!;
-  const per = document.getElementById('per')!;
+  const amount = byId('amount');
+  const per = byId('per');
   let plans: Plan[] = [];
+  let copy: PricingCopy | undefined;
   try {
     const res = await fetch('/api/plans', { headers: { Accept: 'application/json' } });
-    if (res.ok) plans = ((await res.json()) as { plans: Plan[] }).plans;
+    if (res.ok) ({ plans, copy } = (await res.json()) as { plans: Plan[]; copy?: PricingCopy });
   } catch {
-    // Offline or API down: fall through to the message below.
+    // Offline or API down: keep the words the page shipped with.
   }
   const month = plans.find((p) => p.code === 'plus' && p.interval === 'month');
   const year = plans.find((p) => p.code === 'plus' && p.interval === 'year');
   const free = plans.find((p) => p.code === 'free');
-  if (free) document.getElementById('free-price')!.firstChild!.textContent = money(free);
-  const tts = (year ?? month)?.ttsCharsMonth;
-  if (tts) document.getElementById('tts')!.textContent = `Natural cloud voices, ${tts.toLocaleString('en-SG')} characters a month`;
+  if (free) byId('free-price').firstChild!.textContent = money(free);
+  if (copy) applyCopy(copy, (year ?? month)?.ttsCharsMonth);
   if (month && year) {
     const saved = Math.round(12 - year.priceMinor / month.priceMinor);
     if (saved > 0) {
-      const save = document.getElementById('save')!;
+      const save = byId('save');
       save.textContent = `${saved} month${saved === 1 ? '' : 's'} free`;
       save.hidden = false;
     }

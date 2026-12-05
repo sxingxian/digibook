@@ -7,6 +7,7 @@ import { asSystem } from '../db';
 import { linkEmail, sendEmail } from '../email';
 import { fail, type AppEnv } from '../http';
 import { isFresh, isStaff, parseDomains } from '../policy';
+import { pricingCopySchema, resolvePricingCopy } from '../pricing';
 import { stripe, StripeError } from '../stripe';
 import { driverFor, StorageError, testDriver } from '../storage';
 
@@ -316,10 +317,22 @@ adminRoutes.put('/settings/voices', async (c) => {
 // ===== Plans and Stripe =====
 
 adminRoutes.get('/plans', async (c) => {
-  const [s] = await c.get('db').select({ product: appSettings.stripeProductId }).from(appSettings).limit(1);
+  const [s] = await c.get('db').select({ product: appSettings.stripeProductId, pricingCopy: appSettings.pricingCopy }).from(appSettings).limit(1);
   const rows = await c.get('db').select().from(plans).orderBy(asc(plans.sort));
   const [subs] = await c.get('db').select({ n: sql<number>`count(*)::int` }).from(subscriptions).where(sql`${subscriptions.status} in ('active','trialing','past_due')`);
-  return c.json({ plans: rows, stripeProductId: s?.product ?? null, stripeReady: Boolean(c.env.STRIPE_SECRET_KEY), subscribers: subs?.n ?? 0 });
+  const { copy, isDefault } = resolvePricingCopy(s?.pricingCopy);
+  return c.json({ plans: rows, stripeProductId: s?.product ?? null, stripeReady: Boolean(c.env.STRIPE_SECRET_KEY), subscribers: subs?.n ?? 0, copy, copyIsDefault: isDefault });
+});
+
+/** The words on the landing page pricing section. null puts back the built-in words. */
+adminRoutes.put('/plans/copy', async (c) => {
+  requireFresh(c);
+  const input = await body(c, z.object({ copy: pricingCopySchema.nullable() }));
+  const db = c.get('db');
+  const [before] = await db.select({ pricingCopy: appSettings.pricingCopy }).from(appSettings).limit(1);
+  await db.update(appSettings).set({ pricingCopy: input.copy, updatedBy: c.get('me')!.user.id }).where(eq(appSettings.id, 1));
+  await audit(db, c.env, c.req.raw, actor(c), 'pricing.copy', { targetType: 'settings', metadata: { from: before?.pricingCopy ?? null, to: input.copy } });
+  return c.json({ ok: true, ...resolvePricingCopy(input.copy) });
 });
 
 adminRoutes.put('/plans/:id', async (c) => {

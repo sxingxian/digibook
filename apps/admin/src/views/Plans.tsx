@@ -15,11 +15,19 @@ interface Plan {
   stripePriceId: string | null;
   stripeSyncedAt: string | null;
 }
+interface PricingCopy {
+  heading: string;
+  free: { title: string; priceNote: string; features: string[]; cta: string };
+  plus: { title: string; features: string[]; cta: string };
+  footnote: string;
+}
 interface Data {
   plans: Plan[];
   stripeProductId: string | null;
   stripeReady: boolean;
   subscribers: number;
+  copy: PricingCopy;
+  copyIsDefault: boolean;
 }
 
 const money = (p: Pick<Plan, 'priceMinor' | 'currency'>) => new Intl.NumberFormat(undefined, { style: 'currency', currency: p.currency }).format(p.priceMinor / 100);
@@ -127,6 +135,13 @@ export function Plans() {
           <span>Stripe prices can't change. A new price is made and the old one archived, and current subscribers keep the price they bought until they change plan.</span>
         </div>
       </div>
+      {data && (
+        <PricingPanel key={JSON.stringify(data.copy)} saved={data.copy} isDefault={data.copyIsDefault} plans={data.plans} onSaved={(m) => {
+            setMsg(m);
+            void load();
+          }}
+        />
+      )}
       {editing && (
         <PlanEditor
           plan={editing}
@@ -217,6 +232,177 @@ function PlanEditor({ plan, onClose, onSaved }: { plan: Plan; onClose: () => voi
           </button>
         </div>
       </form>
+    </div>
+  );
+}
+
+// Same limits as the API (workers/api/src/pricing.ts), so mistakes show here before the save.
+const MAX_FEATURES = 8;
+const LIMITS = { heading: 120, title: 40, priceNote: 40, feature: 120, cta: 30, footnote: 400 };
+const PLAIN = /^[^\u0000-\u001f\u007f<>]*$/;
+
+function copyProblem(c: PricingCopy): string | null {
+  const fields: [string, string, number][] = [
+    ['Heading', c.heading, LIMITS.heading],
+    ['Free card title', c.free.title, LIMITS.title],
+    ['Words after the price', c.free.priceNote, LIMITS.priceNote],
+    ['Free button label', c.free.cta, LIMITS.cta],
+    ['Plus card title', c.plus.title, LIMITS.title],
+    ['Plus button label', c.plus.cta, LIMITS.cta],
+    ['Small print', c.footnote, LIMITS.footnote],
+    ...c.free.features.map((f, i): [string, string, number] => [`Free feature ${i + 1}`, f, LIMITS.feature]),
+    ...c.plus.features.map((f, i): [string, string, number] => [`Plus feature ${i + 1}`, f, LIMITS.feature]),
+  ];
+  for (const [label, value, max] of fields) {
+    if (!value.trim()) return `${label} is empty.`;
+    if (value.trim().length > max) return `${label} is longer than ${max} characters.`;
+    if (!PLAIN.test(value)) return `${label} can't hold < or > or line breaks.`;
+  }
+  if (!c.free.features.length || !c.plus.features.length) return 'Each card needs at least one feature.';
+  return null;
+}
+
+const trimCopy = (c: PricingCopy): PricingCopy => ({
+  heading: c.heading.trim(),
+  free: { title: c.free.title.trim(), priceNote: c.free.priceNote.trim(), features: c.free.features.map((f) => f.trim()), cta: c.free.cta.trim() },
+  plus: { title: c.plus.title.trim(), features: c.plus.features.map((f) => f.trim()), cta: c.plus.cta.trim() },
+  footnote: c.footnote.trim(),
+});
+
+/** The words on the landing page pricing section. Prices and the voice quota stay in the plans above. */
+function PricingPanel({ saved, isDefault, plans, onSaved }: { saved: PricingCopy; isDefault: boolean; plans: Plan[]; onSaved: (msg: string) => void }) {
+  const [copy, setCopy] = useState<PricingCopy>(saved);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const dirty = JSON.stringify(copy) !== JSON.stringify(saved);
+
+  const month = plans.find((p) => p.code === 'plus' && p.interval === 'month' && p.active && p.showOnPricing);
+  const year = plans.find((p) => p.code === 'plus' && p.interval === 'year' && p.active && p.showOnPricing);
+  const monthsFree = month && year ? Math.round(12 - year.priceMinor / month.priceMinor) : 0;
+
+  async function send(body: PricingCopy | null, done: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await adminApi('/plans/copy', { method: 'PUT', body: { copy: body } });
+      onSaved(done);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function save(e: FormEvent) {
+    e.preventDefault();
+    const problem = copyProblem(copy);
+    if (problem) return setError(problem);
+    void send(trimCopy(copy), 'Pricing page saved. It shows on the landing page within a minute.');
+  }
+
+  return (
+    <form className="panel" onSubmit={save} style={{ marginTop: 16 }} aria-labelledby="h-pp">
+      <div className="ph">
+        <div>
+          <h2 id="h-pp">Pricing page</h2>
+          <p className="meta" style={{ margin: '2px 0 0' }}>
+            The words on the landing page pricing section. Prices, currency, the yearly saving and the voice quota come from the plans above.
+          </p>
+        </div>
+        <span className="pill">{isDefault ? 'Default words' : 'Edited'}</span>
+      </div>
+      <div className="pb" style={{ display: 'grid', gap: 16 }}>
+        <div className="field" style={{ padding: 0, margin: 0 }}>
+          <label htmlFor="pp-h">Heading</label>
+          <input id="pp-h" className="input" maxLength={LIMITS.heading} value={copy.heading} onChange={(e) => setCopy({ ...copy, heading: e.target.value })} />
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16, alignItems: 'start' }}>
+          <fieldset className="panel" style={{ margin: 0, padding: 14, display: 'grid', gap: 12 }}>
+            <legend style={{ padding: '0 6px', fontWeight: 600 }}>Free card</legend>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
+              <div className="field" style={{ padding: 0, margin: 0 }}>
+                <label htmlFor="pp-ft">Card title</label>
+                <input id="pp-ft" className="input" maxLength={LIMITS.title} value={copy.free.title} onChange={(e) => setCopy({ ...copy, free: { ...copy.free, title: e.target.value } })} />
+              </div>
+              <div className="field" style={{ padding: 0, margin: 0 }}>
+                <label htmlFor="pp-fn">Words after the price</label>
+                <input id="pp-fn" className="input" maxLength={LIMITS.priceNote} value={copy.free.priceNote} onChange={(e) => setCopy({ ...copy, free: { ...copy.free, priceNote: e.target.value } })} />
+              </div>
+            </div>
+            <Features label="Free" hint={`Features (up to ${MAX_FEATURES})`} items={copy.free.features} onChange={(features) => setCopy({ ...copy, free: { ...copy.free, features } })} />
+            <div className="field" style={{ padding: 0, margin: 0 }}>
+              <label htmlFor="pp-fc">Button label</label>
+              <input id="pp-fc" className="input" maxLength={LIMITS.cta} value={copy.free.cta} onChange={(e) => setCopy({ ...copy, free: { ...copy.free, cta: e.target.value } })} />
+            </div>
+          </fieldset>
+          <fieldset className="panel" style={{ margin: 0, padding: 14, display: 'grid', gap: 12 }}>
+            <legend style={{ padding: '0 6px', fontWeight: 600 }}>Plus card</legend>
+            <div className="field" style={{ padding: 0, margin: 0 }}>
+              <label htmlFor="pp-pt">Card title</label>
+              <input id="pp-pt" className="input" maxLength={LIMITS.title} value={copy.plus.title} onChange={(e) => setCopy({ ...copy, plus: { ...copy.plus, title: e.target.value } })} />
+            </div>
+            <Features
+              label="Plus"
+              hint={`Features (up to ${MAX_FEATURES}). Write {voice} where the monthly voice quota goes; that line hides when the quota is 0.`}
+              items={copy.plus.features}
+              onChange={(features) => setCopy({ ...copy, plus: { ...copy.plus, features } })}
+            />
+            <div className="field" style={{ padding: 0, margin: 0 }}>
+              <label htmlFor="pp-pc">Button label</label>
+              <input id="pp-pc" className="input" maxLength={LIMITS.cta} value={copy.plus.cta} onChange={(e) => setCopy({ ...copy, plus: { ...copy.plus, cta: e.target.value } })} />
+            </div>
+            <p className="meta" style={{ margin: 0 }}>
+              Yearly badge, worked out from the prices: <b>{monthsFree > 0 ? `${monthsFree} month${monthsFree === 1 ? '' : 's'} free` : 'hidden, yearly saves nothing'}</b>
+            </p>
+          </fieldset>
+        </div>
+        <div className="field" style={{ padding: 0, margin: 0 }}>
+          <label htmlFor="pp-fine">Small print under the cards</label>
+          <textarea id="pp-fine" className="input" rows={2} maxLength={LIMITS.footnote} style={{ paddingBlock: 10, resize: 'vertical' }} value={copy.footnote} onChange={(e) => setCopy({ ...copy, footnote: e.target.value.replace(/\s*\n\s*/g, ' ') })} />
+        </div>
+        {error && (
+          <p className="error" role="alert" style={{ margin: 0 }}>
+            {error}
+          </p>
+        )}
+      </div>
+      <div className="formacts">
+        <button className="btn pri" type="submit" disabled={!dirty || busy}>
+          {busy ? 'Saving…' : 'Save pricing page'}
+        </button>
+        <button className="btn" type="button" disabled={isDefault || busy} onClick={() => void send(null, 'Pricing page is back to the default words.')}>
+          Reset to default words
+        </button>
+        <span className="sync">Asks for your passkey. Every save goes in the audit log.</span>
+      </div>
+    </form>
+  );
+}
+
+function Features({ label, hint, items, onChange }: { label: string; hint: string; items: string[]; onChange: (items: string[]) => void }) {
+  const set = (i: number, v: string) => onChange(items.map((x, j) => (j === i ? v : x)));
+  const move = (i: number) => onChange(items.map((x, j) => (j === i - 1 ? items[i]! : j === i ? items[i - 1]! : x)));
+  return (
+    <div style={{ display: 'grid', gap: 6 }}>
+      <span className="meta">{hint}</span>
+      <ol style={{ margin: 0, padding: 0, listStyle: 'none', display: 'grid', gap: 6 }}>
+        {items.map((f, i) => (
+          <li key={i} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <input className="input" style={{ flex: 1, minWidth: 0 }} aria-label={`${label} feature ${i + 1}`} maxLength={LIMITS.feature} value={f} onChange={(e) => set(i, e.target.value)} />
+            <button className="btn" type="button" aria-label={`Move ${label} feature ${i + 1} up`} disabled={i === 0} onClick={() => move(i)}>
+              ↑
+            </button>
+            <button className="btn" type="button" aria-label={`Remove ${label} feature ${i + 1}`} disabled={items.length === 1} onClick={() => onChange(items.filter((_, j) => j !== i))}>
+              ×
+            </button>
+          </li>
+        ))}
+      </ol>
+      {items.length < MAX_FEATURES && (
+        <button className="btn" type="button" style={{ justifySelf: 'start' }} onClick={() => onChange([...items, ''])}>
+          Add a feature
+        </button>
+      )}
     </div>
   );
 }
