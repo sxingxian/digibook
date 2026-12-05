@@ -4,8 +4,8 @@
  * Light is the base; dark applies when the device prefers it (no data-theme) or when data-theme="dark" is set.
  * /theme.js sets data-theme before first paint from the saved choice, so there is no flash.
  */
-@import '@fontsource/instrument-serif/400.css';
-@import '@fontsource-variable/inter/index.css';
+@import '@fontsource-variable/newsreader/opsz.css';
+@import '@fontsource-variable/geist/index.css';
 @import '@fontsource-variable/literata/index.css';
 
 :root {
@@ -13,8 +13,8 @@
   --ribbon: #ff5533;
   --ribbon-hover: #ff6a4d;
   --paper: #fafaf7;
-  --serif: 'Instrument Serif', Georgia, serif;
-  --sans: 'Inter Variable', Inter, system-ui, sans-serif;
+  --serif: 'Newsreader Variable', Newsreader, Georgia, serif;
+  --sans: 'Geist Variable', Geist, system-ui, sans-serif;
   --read: 'Literata Variable', Literata, Georgia, serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --r-sm: 8px;
