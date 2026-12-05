@@ -18,7 +18,7 @@ Plan and mockups: the digibook Product and Technical Plan (Claude Docs) and the 
 apps/landing     Landing page (static) and its Worker: security headers, /api/plans, hands /admin to the admin Worker
 apps/app         Reader app and its Worker: /api/* to the API, strict CSP
 apps/admin       Admin portal (served under /admin) and its Worker: verifies Cloudflare Access on every request
-workers/api      API Worker: sign-in (passkeys, email links), account, admin endpoints, audit log
+workers/api      API Worker: sign-in (6-digit email codes, passkeys), account, admin endpoints, audit log
 packages/db      SQL migrations (run on Cloudflare's deploy step), Drizzle table definitions, migration runner
 packages/ui      Design tokens (light and dark), base styles, Auto/Light/Dark switch, shared sign-in screen
 packages/edge    Security headers, Content-Security-Policy, Cloudflare Access token check, API forwarding

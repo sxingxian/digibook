@@ -27,7 +27,7 @@ const env: Env = {
 const pending: Promise<unknown>[] = [];
 const ctx = { waitUntil: (p: Promise<unknown>) => pending.push(p), passThroughOnException() {}, props: {} } as unknown as ExecutionContext;
 
-let mail: { to: string; html: string }[] = [];
+let mail: { to: string; subject: string; html: string }[] = [];
 const stripeCalls: string[] = [];
 let ipCounter = 0;
 const realFetch = globalThis.fetch;
@@ -44,22 +44,36 @@ function call(surface: 'app' | 'admin' | 'landing', path: string, init: RequestI
   return app.fetch(new Request(origin + path, { ...init, headers }), env, ctx);
 }
 
-/** Requests a magic link, follows it, and returns the session cookie. */
-async function signIn(surface: 'app' | 'admin', email: string, access?: string): Promise<{ status: number; cookie: string; setCookie?: string; error?: string }> {
+const authPath = (surface: 'app' | 'admin', p: string) => `${surface === 'admin' ? '/admin' : ''}/api/auth${p}`;
+
+/** Asks for a sign-in code and returns it, or null when no email went out. */
+async function requestCode(surface: 'app' | 'admin', email: string, access?: string, ip = `198.51.100.${++ipCounter}`) {
   mail = [];
-  // A different address each time: the sign-in rate limit (5 links per 10 minutes per address) is tested separately.
-  const ip = `198.51.100.${++ipCounter}`;
-  const res = await call(surface, `${surface === 'admin' ? '/admin' : ''}/api/auth/sign-in/magic-link`, { method: 'POST', body: JSON.stringify({ email, callbackURL: '/' }), access, ip });
-  if (res.status !== 200) return { status: res.status, cookie: '' };
-  const link = /href="([^"]+)"/.exec(mail[0]!.html)![1]!.replace(/&#38;/g, '&');
-  const verify = await call(surface, new URL(link).pathname + new URL(link).search, { access, redirect: 'manual', ip });
-  const cookie = verify.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
-  const loc = verify.headers.get('Location') ?? '';
-  return { status: verify.status, cookie, setCookie: verify.headers.getSetCookie().join('\n'), error: new URL(loc, APP).searchParams.get('error') ?? undefined };
+  const res = await call(surface, authPath(surface, '/email-otp/send-verification-otp'), { method: 'POST', body: JSON.stringify({ email, type: 'sign-in' }), access, ip });
+  return { status: res.status, code: /^(\d{6}) is your digibook/.exec(mail[0]?.subject ?? '')?.[1] ?? null };
 }
+
+async function enterCode(surface: 'app' | 'admin', email: string, otp: string, access?: string, ip = `198.51.100.${++ipCounter}`) {
+  return call(surface, authPath(surface, '/sign-in/email-otp'), { method: 'POST', body: JSON.stringify({ email, otp }), access, ip });
+}
+
+/** Asks for a code, enters it, and returns the session cookie. */
+async function signIn(surface: 'app' | 'admin', email: string, access?: string): Promise<{ status: number; cookie: string; setCookie?: string; error?: string }> {
+  // Each test signs in many times; the per-address code limit has its own test.
+  await sqlClient!`delete from rate_limits where key like 'otp:%'`;
+  const sent = await requestCode(surface, email, access);
+  if (sent.status !== 200 || !sent.code) return { status: sent.status, cookie: '' };
+  const res = await enterCode(surface, email, sent.code, access);
+  const cookie = res.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+  const error = res.ok ? undefined : ((await res.json()) as { message?: string }).message;
+  return { status: res.status, cookie, setCookie: res.headers.getSetCookie().join('\n'), error };
+}
+
+let sqlClient: ReturnType<typeof postgres> | null = null;
 
 describe.skipIf(!url)('API against PostgreSQL', () => {
   const sql = postgres(url ?? 'postgres://x', { max: 1, onnotice: () => {} });
+  sqlClient = sql;
 
   beforeAll(() => {
     vi.stubGlobal('fetch', async (input: RequestInfo, init?: RequestInit) => {
@@ -71,7 +85,7 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
       if (u.includes('.tts.speech.microsoft.com/cognitiveservices/v1')) return new Response(new Uint8Array([0xff, 0xf3, 1, 2]), { headers: { 'Content-Type': 'audio/mpeg' } });
       if (u.startsWith('https://api.resend.com/')) {
         const b = JSON.parse(String(init?.body));
-        mail.push({ to: b.to[0], html: b.html });
+        mail.push({ to: b.to[0], subject: b.subject, html: b.html });
         return new Response('{}');
       }
       return realFetch(input, init);
@@ -103,6 +117,8 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
   it('keeps invite-only sign-up closed to strangers', async () => {
     const r = await signIn('app', 'stranger@example.com');
     expect(r.cookie).not.toContain('session_token');
+    expect(r.status).toBe(403);
+    expect(r.error).toContain('invite only');
     const { n } = (await sql<{ n: number }[]>`select count(*)::int as n from users where email = 'stranger@example.com'`)[0]!;
     expect(n).toBe(0);
   });
@@ -188,14 +204,49 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     expect((await pub()).heading).toBe('Free with your storage. Plus when you want us to hold it.');
   });
 
-  it('rate-limits magic links per address', async () => {
-    const codes = [];
-    for (let i = 0; i < 7; i++) {
-      const r = await call('app', '/api/auth/sign-in/magic-link', { method: 'POST', body: JSON.stringify({ email: 'new@example.com' }), ip: '192.0.2.99' });
-      codes.push(r.status);
-    }
-    expect(codes.slice(0, 5).every((c) => c === 200)).toBe(true);
-    expect(codes.at(-1)).toBe(429);
+  it('limits sign-in codes per address and per network', async () => {
+    await sql`delete from rate_limits where key like 'otp:%'`;
+    const perAddress = [];
+    for (let i = 0; i < 4; i++) perAddress.push((await requestCode('app', 'limit@example.com')).status);
+    expect(perAddress).toEqual([200, 200, 200, 429]);
+    const perNetwork = [];
+    for (let i = 0; i < 6; i++) perNetwork.push((await requestCode('app', `net${i}@example.com`, undefined, '192.0.2.99')).status);
+    expect(perNetwork.slice(0, 5).every((c) => c === 200)).toBe(true);
+    expect(perNetwork.at(-1)).toBe(429);
+  });
+
+  it('locks a code after 3 wrong tries and stores it hashed', async () => {
+    await sql`delete from rate_limits where key like 'otp:%'`;
+    const { code } = await requestCode('app', 'new@example.com');
+    expect(code).toMatch(/^\d{6}$/);
+    const [row] = await sql<{ value: string }[]>`select value from verifications where identifier like '%new@example.com'`;
+    expect(row!.value).not.toContain(code!);
+    const wrong = code === '000000' ? '111111' : '000000';
+    for (let i = 0; i < 3; i++) expect((await enterCode('app', 'new@example.com', wrong)).status).toBe(400);
+    const res = await enterCode('app', 'new@example.com', code!);
+    expect(res.status).toBe(403);
+    expect(res.headers.getSetCookie().join()).not.toContain('session_token');
+  });
+
+  it('uses a code once', async () => {
+    await sql`delete from rate_limits where key like 'otp:%'`;
+    const { code } = await requestCode('app', 'new@example.com');
+    expect((await enterCode('app', 'new@example.com', code!)).status).toBe(200);
+    expect((await enterCode('app', 'new@example.com', code!)).status).toBe(400);
+  });
+
+  it('only sends sign-in codes and keeps the other code routes off', async () => {
+    const r = await call('app', authPath('app', '/email-otp/send-verification-otp'), { method: 'POST', body: JSON.stringify({ email: 'new@example.com', type: 'forget-password' }) });
+    expect(r.status).toBe(400);
+    const reset = await call('app', authPath('app', '/email-otp/reset-password'), { method: 'POST', body: JSON.stringify({ email: 'new@example.com', otp: '123456', password: 'x'.repeat(12) }) });
+    expect(reset.status).toBe(404);
+    expect((await call('app', authPath('app', '/sign-in/magic-link'), { method: 'POST', body: JSON.stringify({ email: 'new@example.com' }) })).status).toBe(404);
+  });
+
+  it('gives the same reply for unknown admin addresses and sends nothing', async () => {
+    const r = await requestCode('admin', 'nobody@example.com', 'nobody@example.com');
+    expect(r.status).toBe(200);
+    expect(r.code).toBeNull();
   });
 
   it('does not let a reader into admin calls', async () => {

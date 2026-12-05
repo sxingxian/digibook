@@ -2,12 +2,48 @@ import { passkey } from '@better-auth/passkey';
 import { accounts, appSettings, auditEvents, invites, passkeys, rateLimits, sessions, users, verifications, type Db } from '@digibook/db';
 import { APIError, betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
-import { captcha, magicLink } from 'better-auth/plugins';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { createAuthMiddleware } from 'better-auth/api';
+import { captcha, emailOTP } from 'better-auth/plugins';
+import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import { hashIp } from './audit';
-import { linkEmail, sendEmail } from './email';
+import { codeEmail, sendEmail } from './email';
 import type { Env } from './env';
 import { isStaff, signupDecision } from './policy';
+
+/** The only email-code routes digibook uses. Everything else the plugin adds (password reset, email change) is off. */
+const SEND_CODE = '/email-otp/send-verification-otp';
+const UNUSED_CODE_PATHS = [
+  '/email-otp/check-verification-otp',
+  '/email-otp/verify-email',
+  '/email-otp/request-password-reset',
+  '/forget-password/email-otp',
+  '/email-otp/reset-password',
+  '/email-otp/request-email-change',
+  '/email-otp/change-email',
+];
+
+/** Codes sent to one address, whatever network asks: 3 a minute and 10 an hour. */
+const CODE_LIMITS = [
+  { name: 'm', windowMs: 60_000, max: 3 },
+  { name: 'h', windowMs: 3_600_000, max: 10 },
+];
+
+/** Fixed-window counter in rate_limits, one atomic statement per window. Returns false once the window is full. */
+async function underLimit(db: Db, key: string, windowMs: number, max: number): Promise<boolean> {
+  const now = Date.now();
+  const [row] = await db.execute<{ count: number }>(sql`
+    insert into rate_limits (key, count, last_request) values (${key}, 1, ${now})
+    on conflict (key) do update set
+      count = case when rate_limits.last_request <= ${now - windowMs} then 1 else rate_limits.count + 1 end,
+      last_request = case when rate_limits.last_request <= ${now - windowMs} then ${now} else rate_limits.last_request end
+    returning count`);
+  return Number(row?.count ?? 0) <= max;
+}
+
+async function emailKey(env: Env, email: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${env.BETTER_AUTH_SECRET}:otp:${email}`));
+  return [...new Uint8Array(buf).slice(0, 16)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
 
 const SIGNUP_MESSAGES = {
   closed: 'New accounts are closed right now.',
@@ -43,6 +79,7 @@ export function createAuth(env: Env, db: Db, surface: 'app' | 'admin', accessEma
       schema: { user: users, session: sessions, account: accounts, verification: verifications, passkey: passkeys, rateLimit: rateLimits },
     }),
     emailAndPassword: { enabled: false },
+    disabledPaths: UNUSED_CODE_PATHS,
     user: {
       additionalFields: {
         role: { type: 'string', input: false, defaultValue: 'reader' },
@@ -73,32 +110,49 @@ export function createAuth(env: Env, db: Db, surface: 'app' | 'admin', accessEma
       window: 60,
       max: 60,
       customRules: {
-        '/sign-in/magic-link': { window: 600, max: 5 },
-        '/magic-link/verify': { window: 600, max: 10 },
+        // Per network. The per-address limit is in hooks.before below.
+        [SEND_CODE]: { window: 600, max: 5 },
+        '/sign-in/email-otp': { window: 600, max: 10 },
         '/passkey/verify-authentication': { window: 60, max: 10 },
       },
     },
     plugins: [
-      magicLink({
+      emailOTP({
+        otpLength: 6,
         expiresIn: 600,
-        storeToken: 'hashed',
+        allowedAttempts: 3,
+        storeOTP: 'hashed',
+        // The admin portal never creates accounts: unknown addresses get the same reply and no email.
         disableSignUp: admin,
-        async sendMagicLink({ email, url }) {
-          const { html, text } = linkEmail({
-            heading: admin ? 'Sign in to digibook admin' : 'Sign in to digibook',
-            body: 'Use this link to sign in. It works once and expires in 10 minutes.',
-            button: 'Sign in',
-            url,
-            footer: "If you didn't ask for this, you can ignore this email. Nobody can sign in without the link.",
+        async sendVerificationOTP({ email, otp }) {
+          const { html, text } = codeEmail({
+            heading: admin ? 'Your digibook admin code' : 'Your digibook code',
+            code: otp,
+            footer: "If you didn't ask for it, ignore this email. Nobody can sign in without the code.",
           });
-          await sendEmail(env, { to: email, subject: admin ? 'Your digibook admin sign-in link' : 'Your digibook sign-in link', html, text });
+          const subject = `${otp} is your digibook ${admin ? 'admin ' : ''}sign-in code`;
+          await sendEmail(env, { to: email, subject, html, text });
         },
       }),
       passkey({ rpID: new URL(baseURL).hostname, rpName: admin ? 'digibook admin' : 'digibook', origin: baseURL }),
       ...(env.TURNSTILE_SECRET_KEY && !admin
-        ? [captcha({ provider: 'cloudflare-turnstile', secretKey: env.TURNSTILE_SECRET_KEY, endpoints: ['/sign-in/magic-link'] })]
+        ? [captcha({ provider: 'cloudflare-turnstile', secretKey: env.TURNSTILE_SECRET_KEY, endpoints: [SEND_CODE] })]
         : []),
     ],
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== SEND_CODE) return;
+        if (ctx.body?.type !== 'sign-in') throw new APIError('BAD_REQUEST', { message: 'Only sign-in codes are sent.' });
+        const email = String(ctx.body?.email ?? '').trim().toLowerCase();
+        if (!email) return; // The route itself rejects a missing or invalid address.
+        const key = await emailKey(env, email);
+        for (const l of CODE_LIMITS) {
+          if (!(await underLimit(db, `otp:${l.name}:${key}`, l.windowMs, l.max))) {
+            throw new APIError('TOO_MANY_REQUESTS', { message: 'Too many codes asked for. Wait a few minutes and try again.' });
+          }
+        }
+      }),
+    },
     databaseHooks: {
       user: {
         create: {
