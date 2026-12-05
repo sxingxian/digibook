@@ -8,13 +8,44 @@ import { driverFor, StorageError, testDriver } from './storage';
 
 /** Staff get an email when hosted books pass this (the free R2 allowance is 10 GB). */
 export const HOSTED_ALERT_BYTES = 8 * 1000 ** 3;
-// Workers allow 50 outbound requests per run: stay well under it.
-const STALE_LIMIT = 20;
-const CHECK_LIMIT = 5;
+// Workers Free allows 50 outbound requests per invocation, and this now shares one with a reader's request.
+const STALE_LIMIT = 10;
+const CHECK_LIMIT = 3;
+const DAY_MS = 86400_000;
+// Each Worker instance asks the database at most this often whether the daily run is due.
+const PROBE_MS = 10 * 60_000;
+let nextProbe = 0;
 
 const SYSTEM = new Request('https://digibook.internal/daily-job', { headers: { 'User-Agent': 'digibook daily job' } });
 
-/** The daily job (cron in wrangler.jsonc): tidy abandoned uploads, check readers' storage, warn about hosted space. */
+/**
+ * Runs the daily job when it is due. Called after each API response instead of a Cloudflare cron trigger. One
+ * conditional update claims the run, so only the first request after 24 hours does the work. Never throws.
+ */
+export async function maybeDaily(env: Env): Promise<void> {
+  const now = Date.now();
+  if (now < nextProbe) return;
+  nextProbe = now + PROBE_MS;
+  try {
+    const { db, end } = connect(env.HYPERDRIVE.connectionString);
+    let claimed = false;
+    try {
+      const rows = await db
+        .update(appSettings)
+        .set({ dailyJobAt: sql`now()` })
+        .where(and(eq(appSettings.id, 1), or(isNull(appSettings.dailyJobAt), lt(appSettings.dailyJobAt, sql`now() - interval '1 day'`))))
+        .returning({ id: appSettings.id });
+      claimed = rows.length > 0;
+    } finally {
+      await end();
+    }
+    if (claimed) await daily(env);
+  } catch (err) {
+    console.error(JSON.stringify({ msg: 'daily_job_failed', error: String(err) }));
+  }
+}
+
+/** The daily job: tidy abandoned uploads, check readers' storage, warn about hosted space. */
 export async function daily(env: Env): Promise<void> {
   const { db, end } = connect(env.HYPERDRIVE.connectionString);
   const log: Record<string, unknown> = {};
@@ -25,7 +56,7 @@ export async function daily(env: Env): Promise<void> {
         .select({ book: books, source: storageSources })
         .from(books)
         .innerJoin(storageSources, eq(storageSources.id, books.sourceId))
-        .where(and(eq(books.status, 'uploading'), lt(books.createdAt, new Date(Date.now() - 86400_000))))
+        .where(and(eq(books.status, 'uploading'), lt(books.createdAt, new Date(Date.now() - DAY_MS))))
         .limit(STALE_LIMIT),
     );
     for (const { book, source } of stale) {

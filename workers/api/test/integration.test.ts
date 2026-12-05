@@ -355,6 +355,10 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     await daily(env);
     const [ev] = await sql`select metadata from audit_events where action = 'job.daily'`;
     expect(ev).toBeTruthy();
+    // No cron: earlier requests claimed the run through maybeDaily, after their responses.
+    await Promise.all(pending);
+    const [s] = await sql`select daily_job_at from app_settings where id = 1`;
+    expect(s.daily_job_at).toBeTruthy();
   });
 
   it('deletes an account only with a typed confirmation', async () => {

@@ -26,7 +26,8 @@
   // Secrets (set in the dashboard, never here): BETTER_AUTH_SECRET, IP_HASH_SALT, FILE_KEY_SECRET, RESEND_API_KEY, OWNER_EMAIL,
   // TURNSTILE_SECRET_KEY (optional), STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET (Plus billing), AZURE_SPEECH_KEY (cloud voices).
   "keep_vars": true,
-  // The daily job (src/jobs.ts): abandoned uploads, storage checks, hosted storage alert. 03:17 UTC is 11:17 in Singapore.
-  "triggers": { "crons": ["17 3 * * *"] },
+  // No cron triggers (Workers Free allows 5 per account). The daily job (src/jobs.ts) runs from normal API traffic instead.
+  // An empty list also removes any schedule an earlier deploy left on this Worker.
+  "triggers": { "crons": [] },
   "observability": { "enabled": true }
 }
