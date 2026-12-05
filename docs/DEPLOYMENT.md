@@ -155,9 +155,9 @@ Check it: open `https://digibook.midnightpoetry.studio/admin` in a private windo
 
 ## 6. Email (Resend)
 
-1. Create a Resend account and add the domain `midnightpoetry.studio`. Add the DNS records it asks for (SPF, DKIM) in Cloudflare DNS, and a DMARC record if the domain has none: `_dmarc` TXT `v=DMARC1; p=quarantine; rua=mailto:<your address>`.
-2. Create an API key with **Sending access** only, for that domain → `RESEND_API_KEY` on `digibook-api`.
-3. Sign-in emails come from `EMAIL_FROM` (`digibook <noreply@midnightpoetry.studio>` in `workers/api/wrangler.jsonc`).
+1. Create a Resend account and add the domain `app.midnightpoetry.studio` (the sending address is on this subdomain). Add the DNS records it asks for (SPF, DKIM) in Cloudflare DNS, and a DMARC record if the domain has none: `_dmarc` TXT `v=DMARC1; p=quarantine; rua=mailto:<your address>`.
+2. Create an API key with **Sending access** only, for `app.midnightpoetry.studio` → `RESEND_API_KEY` on `digibook-api`.
+3. Sign-in emails come from `EMAIL_FROM` (`digibook <digibook-noreply@app.midnightpoetry.studio>` in `workers/api/wrangler.jsonc`).
 
 The free tier sends 100 emails a day. Passkeys keep that low: after the first sign-in, readers are asked to add a passkey and stop needing emails.
 
@@ -222,7 +222,9 @@ Device voices are free and always on. Cloud voices are a Plus extra: the text be
 
 ## 12. Daily checks
 
-Every day at 03:17 UTC (11:17 AM Singapore) the API Worker cleans up unfinished uploads, tests up to five readers' own storage connections and emails a reader when theirs starts failing, and emails staff once a week while hosted storage is above 8 GB of the 10 GB free pool. Each run is written to the audit log as `job.daily`. Worker → **Settings → Triggers** shows the schedule.
+Once a day the API Worker cleans up unfinished uploads, tests up to three readers' own storage connections and emails a reader when theirs starts failing, and emails staff once a week while hosted storage is above 8 GB of the 10 GB free pool. There is no cron trigger (Workers Free allows only 5 per account): the first API request more than a day after the last run starts the job in the background, and the database makes sure only one request runs it. If nobody uses digibook for a few days, the job simply waits for the next visit. Each run is written to the audit log as `job.daily`.
+
+Deploys set `"triggers": { "crons": [] }`, which also removes any schedule an older deploy registered, so nothing needs deleting under Worker → **Settings → Triggers**.
 
 ## Readium LCP books
 
