@@ -21,7 +21,7 @@
   "vars": {
     "APP_URL": "https://digibookapp.midnightpoetry.studio",
     "ADMIN_URL": "https://digibook.midnightpoetry.studio/admin",
-    "EMAIL_FROM": "digibook <noreply@midnightpoetry.studio>"
+    "EMAIL_FROM": "digibook <digibook-noreply@app.midnightpoetry.studio>"
   },
   // Secrets (set in the dashboard, never here): BETTER_AUTH_SECRET, IP_HASH_SALT, FILE_KEY_SECRET, RESEND_API_KEY, OWNER_EMAIL,
   // TURNSTILE_SECRET_KEY (optional), STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET (Plus billing), AZURE_SPEECH_KEY (cloud voices).

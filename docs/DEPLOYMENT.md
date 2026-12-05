@@ -155,9 +155,9 @@ Check it: open `https://digibook.midnightpoetry.studio/admin` in a private windo
 
 ## 6. Email (Resend)
 
-1. Create a Resend account and add the domain `midnightpoetry.studio`. Add the DNS records it asks for (SPF, DKIM) in Cloudflare DNS, and a DMARC record if the domain has none: `_dmarc` TXT `v=DMARC1; p=quarantine; rua=mailto:<your address>`.
-2. Create an API key with **Sending access** only, for that domain → `RESEND_API_KEY` on `digibook-api`.
-3. Sign-in emails come from `EMAIL_FROM` (`digibook <noreply@midnightpoetry.studio>` in `workers/api/wrangler.jsonc`).
+1. Create a Resend account and add the domain `app.midnightpoetry.studio` (the sending address is on this subdomain). Add the DNS records it asks for (SPF, DKIM) in Cloudflare DNS, and a DMARC record if the domain has none: `_dmarc` TXT `v=DMARC1; p=quarantine; rua=mailto:<your address>`.
+2. Create an API key with **Sending access** only, for `app.midnightpoetry.studio` → `RESEND_API_KEY` on `digibook-api`.
+3. Sign-in emails come from `EMAIL_FROM` (`digibook <digibook-noreply@app.midnightpoetry.studio>` in `workers/api/wrangler.jsonc`).
 
 The free tier sends 100 emails a day. Passkeys keep that low: after the first sign-in, readers are asked to add a passkey and stop needing emails.
 
