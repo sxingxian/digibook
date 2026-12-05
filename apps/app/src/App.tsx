@@ -87,7 +87,7 @@ export function App() {
     return (
       <SignIn
         title="Sign in to digibook"
-        lede="Use your passkey, or we'll email you a link. New here? The link creates your account."
+        lede="Enter your email and we'll send you a 6-digit code. New here? The code creates your account."
         turnstileSiteKey={import.meta.env.VITE_TURNSTILE_SITE_KEY || undefined}
         onSignedIn={() => void refetch()}
       />

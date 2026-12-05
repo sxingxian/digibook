@@ -1,5 +1,5 @@
 import { passkeyClient } from '@better-auth/passkey/client';
-import { magicLinkClient } from 'better-auth/client/plugins';
+import { emailOTPClient } from 'better-auth/client/plugins';
 import { createAuthClient } from 'better-auth/react';
 import { BASE } from './api';
 
@@ -7,19 +7,21 @@ import { BASE } from './api';
 export const authClient = createAuthClient({
   baseURL: typeof window === 'undefined' ? 'http://localhost' : window.location.origin,
   basePath: `${BASE}/api/auth`,
-  plugins: [magicLinkClient(), passkeyClient()],
+  plugins: [emailOTPClient(), passkeyClient()],
 });
 
 const ERRORS: Record<string, string> = {
-  INVALID_TOKEN: 'That sign-in link has expired or was already used. Ask for a new one.',
-  EXPIRED_TOKEN: 'That sign-in link has expired. Ask for a new one.',
-  new_user_signup_disabled: 'There is no admin account for this email.',
-  failed_to_create_user: "We couldn't create an account for this email. digibook may be invite only right now.",
-  failed_to_create_session: "We couldn't sign you in. The account may be suspended, or not allowed here.",
+  OTP_EXPIRED: 'That code has expired. Send a new code.',
+  TOO_MANY_ATTEMPTS: 'Too many wrong tries. Send a new code to keep going.',
+  FAILED_TO_CREATE_USER: "We couldn't create an account for this email. digibook may be invite only right now.",
+  FAILED_TO_CREATE_SESSION: "We couldn't sign you in. The account may be suspended, or not allowed here.",
 };
 
-/** Turns the ?error= code Better Auth adds after a failed magic link into a sentence. */
-export function authErrorMessage(code: string | null): string | null {
-  if (!code) return null;
-  return ERRORS[code] ?? ERRORS[code.toUpperCase()] ?? "We couldn't sign you in with that link. Ask for a new one.";
+/** Turns a failed code check into a sentence. Wrong codes are counted by the caller, which knows the tries left. */
+export function codeErrorMessage(err: { status?: number; code?: string; message?: string }): string {
+  if (err.status === 429) return 'Too many tries from this network. Wait a few minutes and try again.';
+  if (err.code && ERRORS[err.code]) return ERRORS[err.code]!;
+  // Sign-up and suspension rules from the server carry their own sentence (invite only, closed, suspended).
+  if (err.status === 403 && err.message) return err.message;
+  return "We couldn't check that code. Try again.";
 }
