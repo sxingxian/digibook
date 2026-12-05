@@ -37,7 +37,7 @@ p{margin:0}
 nav{position:fixed;inset:0 0 auto;z-index:20;backdrop-filter:blur(14px);background:color-mix(in srgb,var(--bg) 72%,transparent);border-bottom:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 nav .wrap{display:flex;align-items:center;gap:24px;height:64px}
 .logo{display:flex;align-items:center;gap:10px;font:500 20px var(--serif);text-decoration:none;letter-spacing:.01em}
-.logo svg{width:18px;height:24px}
+.logo svg{width:26px;height:26px;flex:none}
 nav ul{display:flex;gap:4px;list-style:none;margin:0 auto;padding:0}
 nav ul a{display:block;padding:10px 12px;border-radius:8px;text-decoration:none;color:var(--mute);font-size:14px}
 nav ul a:hover{color:var(--ink);background:var(--bg3)}
