@@ -340,6 +340,107 @@ select {
   border-top: 1px solid var(--line);
 }
 
+.auth h1 + .sub b {
+  color: var(--ink);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.auth-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 13.5px;
+}
+.auth-links .link {
+  padding: 8px 0;
+  font-size: 13.5px;
+}
+.link:disabled {
+  color: var(--mute);
+}
+.ok-note {
+  color: var(--ok);
+  font-size: 13px;
+  margin: 8px 0 0;
+}
+
+/* Six code slots drawn over one real input, so paste, autofill and screen readers see a normal field. */
+.otp {
+  position: relative;
+  margin-bottom: 14px;
+}
+.otp input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  border: 0;
+  font-size: 16px;
+  caret-color: transparent;
+}
+.otp .slots {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) 12px repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  align-items: center;
+  pointer-events: none;
+}
+.otp .slot {
+  height: 56px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  display: grid;
+  place-items: center;
+  font: 500 24px var(--mono);
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+.otp .dash {
+  height: 2px;
+  border-radius: 1px;
+  background: var(--line);
+}
+.otp:focus-within .slot.cur {
+  border-color: var(--ribbon);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ribbon) 22%, transparent);
+}
+.otp:focus-within .slot.cur:empty::after {
+  content: '';
+  width: 2px;
+  height: 24px;
+  background: var(--ribbon);
+  animation: otp-blink 1s steps(1) infinite;
+}
+.otp.bad .slot {
+  border-color: var(--bad);
+}
+.otp.shake {
+  animation: otp-shake 0.32s var(--ease-out);
+}
+.otp:has(input:disabled) .slot {
+  opacity: 0.6;
+}
+@keyframes otp-blink {
+  50% {
+    opacity: 0;
+  }
+}
+@keyframes otp-shake {
+  20%,
+  60% {
+    transform: translateX(-5px);
+  }
+  40%,
+  80% {
+    transform: translateX(5px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -157,9 +157,9 @@ Check it: open `https://digibook.midnightpoetry.studio/admin` in a private windo
 
 1. Create a Resend account and add the domain `app.midnightpoetry.studio` (the sending address is on this subdomain). Add the DNS records it asks for (SPF, DKIM) in Cloudflare DNS, and a DMARC record if the domain has none: `_dmarc` TXT `v=DMARC1; p=quarantine; rua=mailto:<your address>`.
 2. Create an API key with **Sending access** only, for `app.midnightpoetry.studio` → `RESEND_API_KEY` on `digibook-api`.
-3. Sign-in emails come from `EMAIL_FROM` (`digibook <digibook-noreply@app.midnightpoetry.studio>` in `workers/api/wrangler.jsonc`).
+3. Sign-in codes come from `EMAIL_FROM` (`digibook <digibook-noreply@app.midnightpoetry.studio>` in `workers/api/wrangler.jsonc`).
 
-The free tier sends 100 emails a day. Passkeys keep that low: after the first sign-in, readers are asked to add a passkey and stop needing emails.
+Each sign-in sends one email with a 6-digit code (10 minutes, one use, 3 tries). One address can get at most 3 codes a minute and 10 an hour. The free tier sends 100 emails a day. Passkeys keep that low: after the first sign-in, readers are asked to add a passkey and stop needing emails.
 
 ## 7. Cloudflare Turnstile (optional, recommended before opening sign-up)
 
@@ -168,7 +168,7 @@ Cloudflare dashboard → Turnstile → **Add widget**:
 - Hostname: `digibookapp.midnightpoetry.studio`
 - Mode: Managed
 
-Then put the **site key** in the `digibook-app` build variable `VITE_TURNSTILE_SITE_KEY` and redeploy it, and the **secret key** in `TURNSTILE_SECRET_KEY` on `digibook-api`. Set both at the same time: with only the secret set, sign-in links are refused; with only the site key set, the check is shown but not enforced.
+Then put the **site key** in the `digibook-app` build variable `VITE_TURNSTILE_SITE_KEY` and redeploy it, and the **secret key** in `TURNSTILE_SECRET_KEY` on `digibook-api`. Set both at the same time: with only the secret set, sign-in codes are refused; with only the site key set, the check is shown but not enforced.
 
 ## 8. First owner
 

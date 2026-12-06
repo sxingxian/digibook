@@ -65,7 +65,7 @@ export function App() {
     return (
       <SignIn
         title="digibook admin"
-        lede="Staff only. Sign in with the passkey you added here, or get an email link at the address you used for Cloudflare Access."
+        lede="Staff only. We'll email a 6-digit code to the address you used for Cloudflare Access, or use the passkey you added here."
         onSignedIn={() => void refetch()}
       />
     );
