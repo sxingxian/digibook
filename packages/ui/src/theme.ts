@@ -21,10 +21,21 @@ export function applyTheme(theme: Theme): void {
   const root = document.documentElement;
   if (theme === 'system') delete root.dataset.theme;
   else root.dataset.theme = theme;
+  syncThemeColor(theme);
   try {
     if (theme === 'system') localStorage.removeItem(THEME_KEY);
     else localStorage.setItem(THEME_KEY, theme);
   } catch {
     // Private mode: the choice lasts for this page only.
+  }
+}
+
+const BAR = { light: '#FAFAF7', dark: '#0A0B10' } as const;
+
+/** Keeps the phone's status bar and the installed app's title bar the same colour as the page. */
+function syncThemeColor(theme: Theme): void {
+  for (const m of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
+    const own = m.media.includes('light') ? 'light' : m.media.includes('dark') ? 'dark' : null;
+    m.content = BAR[theme === 'system' ? (own ?? 'dark') : theme];
   }
 }

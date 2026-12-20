@@ -4,6 +4,7 @@ import type { Me } from '../App';
 import { StoragePanel } from '../components/StoragePanel';
 import { describeAgent, endSession, getBilling, listSessions, notesExportUrl, openPortal, price, startCheckout, type BillingPlan, type PlanState, type SessionRow } from '../lib/library';
 import { clearOffline } from '../lib/offline';
+import { useInstall } from '../lib/pwa';
 import { READING_DEFAULTS, THEMES, type ReadingPrefs } from './EpubReader';
 
 interface Passkey {
@@ -56,7 +57,7 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
   }
 
   async function removePasskey(id: string) {
-    if (!confirm('Remove this passkey? You can still sign in with an email link.')) return;
+    if (!confirm('Remove this passkey? You can still sign in with an email code.')) return;
     const res = await authClient.passkey.deletePasskey({ id });
     if (res.error) say(res.error.message ?? 'The passkey was not removed.');
     else await reload();
@@ -75,7 +76,7 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
 
   return (
     <>
-      <div className="top">
+      <div className="top page">
         <b style={{ fontWeight: 500 }}>Settings</b>
       </div>
       <div className="scroll">
@@ -93,6 +94,7 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
               </div>
               <ThemeSwitch label="App theme" onChange={onTheme} key={me.theme} />
             </div>
+            <InstallRow say={say} />
           </section>
 
           <ReadingPanel me={me} onChanged={onChanged} say={say} />
@@ -131,7 +133,7 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
               <div className="li">
                 <div className="tx">
                   <p>No passkeys yet</p>
-                  <span>You sign in with an email link. A passkey is faster and can't be phished.</span>
+                  <span>You sign in with a code sent to your email. A passkey is faster and can't be phished.</span>
                 </div>
               </div>
             )}
@@ -397,4 +399,29 @@ function deviceName(): string {
   if (/Mac/.test(ua)) return 'Mac';
   if (/Windows/.test(ua)) return 'Windows PC';
   return 'This device';
+}
+
+/** Install digibook as an app: a button where the browser offers one, the two steps on iPhone and iPad. */
+function InstallRow({ say }: { say: (msg: string) => void }) {
+  const { state, install } = useInstall();
+  if (state === 'unavailable') return null;
+  return (
+    <div className="li">
+      <div className="tx">
+        <p>{state === 'installed' ? 'Installed as an app' : 'Install the app'}</p>
+        <span>
+          {state === 'installed'
+            ? 'digibook opens from your home screen, full screen, and works offline.'
+            : state === 'ios'
+              ? 'In Safari, tap Share, then Add to Home Screen. digibook then opens full screen and works offline.'
+              : 'Open digibook from your home screen or dock, full screen, with books kept offline.'}
+        </span>
+      </div>
+      {state === 'prompt' && (
+        <button className="btn" type="button" onClick={() => void install().then((ok) => ok && say('digibook is installed'))}>
+          Install
+        </button>
+      )}
+    </div>
+  );
 }

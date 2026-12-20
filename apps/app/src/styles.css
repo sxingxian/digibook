@@ -233,6 +233,22 @@
     transform: translate(-50%, 8px);
   }
 }
+.toast.update {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 6px 6px 16px;
+  bottom: calc(24px + env(safe-area-inset-bottom));
+}
+.toast.update button {
+  border: 0;
+  border-radius: 999px;
+  padding: 6px 14px;
+  min-height: 32px;
+  background: var(--ribbon);
+  color: #fff;
+  font-weight: 500;
+}
 .loading {
   height: 100dvh;
   display: grid;
@@ -250,7 +266,23 @@
   }
   .top {
     padding: 12px 16px;
+    padding-top: max(12px, env(safe-area-inset-top));
     min-height: 0;
+  }
+  /* On a phone the tab bar already names the page, so the title bar above the big heading goes. */
+  .top.page {
+    display: none;
+  }
+  .top.page + .scroll {
+    padding-top: calc(20px + env(safe-area-inset-top));
+  }
+  .top .btn .lbl {
+    display: none;
+  }
+  .top .btn.pri {
+    width: 44px;
+    padding: 0;
+    justify-content: center;
   }
   .scroll {
     padding: 20px 16px 28px;
@@ -288,5 +320,14 @@
   }
   .li {
     flex-wrap: wrap;
+  }
+  /* Text keeps a readable width; a wide control (like the theme switch) moves under it instead of squeezing it. */
+  .li .tx {
+    flex: 1 1 14em;
+  }
+  .toast.update {
+    bottom: calc(84px + env(safe-area-inset-bottom));
+    width: max-content;
+    max-width: calc(100% - 24px);
   }
 }

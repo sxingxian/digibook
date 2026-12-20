@@ -77,9 +77,9 @@ export function Library({ me }: { me: Me }) {
           <input type="search" placeholder="Search titles and authors" value={q} onChange={(e) => setQ(e.target.value)} disabled={!books?.length} />
         </label>
         <span className="sp" />
-        <a className="btn pri" href="/upload" onClick={link}>
+        <a className="btn pri" href="/upload" onClick={link} aria-label="Add books">
           <UploadIcon />
-          Add books
+          <span className="lbl">Add books</span>
         </a>
       </div>
       <div className="scroll">

@@ -82,7 +82,7 @@ export function Upload() {
 
   return (
     <>
-      <div className="top">
+      <div className="top page">
         <b style={{ fontWeight: 500 }}>Add books</b>
       </div>
       <div className="scroll">

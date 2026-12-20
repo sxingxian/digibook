@@ -9,6 +9,9 @@ export async function loadPdf(data: ArrayBuffer) {
     enableXfa: false,
     cMapUrl: '/pdfjs/cmaps/',
     standardFontDataUrl: '/pdfjs/standard_fonts/',
+    // Image decoders for JPEG 2000 and JBIG2 (scans, photos) and colour profiles. Without them those images draw blank.
+    wasmUrl: '/pdfjs/wasm/',
+    iccUrl: '/pdfjs/iccs/',
   }).promise;
 }
 

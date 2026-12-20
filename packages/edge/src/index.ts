@@ -44,7 +44,9 @@ export function appCsp(opts: { turnstile: boolean; reader?: boolean }): string {
   const frames = [opts.turnstile ? TURNSTILE : '', opts.reader ? 'blob:' : ''].filter(Boolean).join(' ');
   return [
     ...BASE.map((d) => (opts.reader && d === "font-src 'self'" ? "font-src 'self' blob: data:" : d)),
-    `script-src 'self'${t}`,
+    // 'wasm-unsafe-eval' lets the PDF reader compile its own image decoders (JPEG 2000, JBIG2: scans and photos) from
+    // our origin. It allows WebAssembly only: eval() and inline scripts stay blocked.
+    `script-src 'self'${opts.reader ? " 'wasm-unsafe-eval'" : ''}${t}`,
     // React sets style attributes for progress bars and covers; no inline <script> is ever allowed.
     `style-src 'self' 'unsafe-inline'${blob}`,
     "img-src 'self' data: blob:",
