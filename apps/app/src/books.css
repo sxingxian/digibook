@@ -104,7 +104,8 @@ input[type=range]{width:100%;accent-color:var(--ribbon);height:30px}
 .pager .zoom{display:flex;align-items:center;gap:4px}
 .pager .zoom span{min-width:44px;text-align:center}
 .ptool .icon[aria-pressed=true]{background:var(--bg3);color:var(--ink)}
-.sheet{overflow:auto;padding:28px;display:grid;justify-items:start;align-content:start}
+.sheet{position:relative;overflow:auto;padding:28px;display:grid;justify-items:start;align-content:start}
+.sheet .ghost{position:absolute;margin:0;pointer-events:none}
 .sheet canvas{margin-inline:auto;background:#fff;box-shadow:0 10px 30px -10px rgba(0,0,0,.35);max-width:none}
 
 /* Voiceover */

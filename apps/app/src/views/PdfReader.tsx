@@ -70,31 +70,76 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
     };
   }, [book]);
 
+  // Pages are drawn off screen, so the old page stays up until the new one is ready, then swapped in with a slide.
+  // The next page (and the one before) is drawn ahead of time, so turning is instant; any other page is let go.
+  const cache = useRef(new Map<number, { key: string; canvas: HTMLCanvasElement }>());
+  const turn = useRef<1 | -1 | 0>(0);
+  useEffect(
+    () => () => {
+      for (const c of cache.current.values()) c.canvas.width = c.canvas.height = 0;
+      cache.current.clear();
+    },
+    [pdf],
+  );
+
   // Draw the current page whenever the page, zoom or available width changes.
   useEffect(() => {
     if (!pdf || !canvas.current || !sheet.current) return;
-    let task: { cancel(): void; promise: Promise<void> } | null = null;
+    const tasks = new Set<{ cancel(): void }>();
     let cancelled = false;
-    const draw = async () => {
-      const p = await pdf.getPage(page);
-      if (cancelled) return;
+
+    const layout = async (n: number) => {
+      const p = await pdf.getPage(n);
       const base = p.getViewport({ scale: 1 });
       const avail = sheet.current!.clientWidth - 2 * parseFloat(getComputedStyle(sheet.current!).paddingLeft);
       // Fit width, but no wider than a comfortable reading column on a big screen.
       const scale = zoom === 'fit' ? Math.max(0.3, Math.min(avail, FIT_MAX_WIDTH) / base.width) : zoom;
-      setShown(scale);
-      shownRef.current = scale;
       // Phones (iOS above all) draw a blank page when a canvas is larger than about 16 million pixels, so very large
       // zooms are drawn at a lower density instead of not at all.
       const dpr = Math.min(devicePixelRatio, Math.sqrt(MAX_CANVAS_PIXELS / (base.width * scale * base.height * scale)));
-      const vp = p.getViewport({ scale: scale * dpr });
+      return { p, scale, dpr, vp: p.getViewport({ scale: scale * dpr }), key: `${scale.toFixed(4)}@${dpr.toFixed(3)}` };
+    };
+
+    const renderOff = async (n: number): Promise<HTMLCanvasElement | null> => {
+      const { p, vp, key } = await layout(n);
+      const hit = cache.current.get(n);
+      if (hit?.key === key) return hit.canvas;
+      const off = document.createElement('canvas');
+      off.width = Math.floor(vp.width);
+      off.height = Math.floor(vp.height);
+      const task = p.render({ canvas: off, viewport: vp });
+      tasks.add(task);
+      const ok = await task.promise.then(
+        () => true,
+        () => false,
+      );
+      tasks.delete(task);
+      if (!ok || cancelled) {
+        off.width = off.height = 0;
+        return null;
+      }
+      if (hit) hit.canvas.width = hit.canvas.height = 0;
+      cache.current.set(n, { key, canvas: off });
+      return off;
+    };
+
+    const draw = async () => {
+      const { scale, dpr } = await layout(page);
+      if (cancelled) return;
+      const off = await renderOff(page);
+      if (!off || cancelled) return;
       const c = canvas.current!;
-      task?.cancel();
-      c.width = Math.floor(vp.width);
-      c.height = Math.floor(vp.height);
-      c.style.width = `${Math.floor(vp.width / dpr)}px`;
-      c.style.height = `${Math.floor(vp.height / dpr)}px`;
+      const dir = turn.current;
+      turn.current = 0;
+      const ghost = dir && !matchMedia('(prefers-reduced-motion: reduce)').matches && c.width ? snapshot(c) : null;
+      setShown(scale);
+      shownRef.current = scale;
+      c.width = off.width;
+      c.height = off.height;
+      c.style.width = `${Math.floor(off.width / dpr)}px`;
+      c.style.height = `${Math.floor(off.height / dpr)}px`;
       c.style.transform = '';
+      c.getContext('2d')!.drawImage(off, 0, 0);
       const a = anchor.current;
       anchor.current = null;
       if (a && sheet.current) {
@@ -102,19 +147,21 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
         sheet.current.scrollLeft += r.left + a.fx * r.width - a.x;
         sheet.current.scrollTop += r.top + a.fy * r.height - a.y;
       }
-      task = p.render({ canvas: c, viewport: vp });
-      const ok = await task.promise.then(
-        () => true,
-        () => false,
-      );
-      if (ok && !cancelled) setPanels({ page, rects: panelsOf(c) });
+      if (ghost && dir) slide(c, ghost, dir);
+      setPanels({ page, rects: panelsOf(c) });
+
+      // Keep only this page and its neighbours; draw the neighbours ahead, the next one first.
+      const keep = new Set([page - 1, page, page + 1]);
+      for (const [n, v] of cache.current) if (!keep.has(n)) (v.canvas.width = v.canvas.height = 0), cache.current.delete(n);
+      if (off.width * off.height > MAX_CANVAS_PIXELS / 2) return; // Very large zooms: no room to draw ahead.
+      for (const n of [page + 1, page - 1]) if (n >= 1 && n <= pdf.numPages && !cancelled) await renderOff(n);
     };
     void draw();
     const ro = new ResizeObserver(() => zoom === 'fit' && void draw());
     ro.observe(sheet.current);
     return () => {
       cancelled = true;
-      task?.cancel();
+      for (const t of tasks) t.cancel();
       ro.disconnect();
     };
   }, [pdf, page, zoom]);
@@ -177,7 +224,12 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
   }, [pdf, panel, outline]);
 
   const total = pdf?.numPages ?? 0;
-  const go = (n: number) => total && setPage(Math.min(total, Math.max(1, n)));
+  const go = (n: number) => {
+    if (!total) return;
+    const next = Math.min(total, Math.max(1, n));
+    if (next !== pageRef.current) turn.current = next > pageRef.current ? 1 : -1;
+    setPage(next);
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -516,4 +568,29 @@ function Thumbs({ pdf, current, go }: { pdf: PdfDoc; current: number; go: (n: nu
       ))}
     </div>
   );
+}
+
+/** A copy of what a canvas shows, placed exactly over it, for the outgoing half of a page turn. */
+function snapshot(c: HTMLCanvasElement): HTMLCanvasElement {
+  const g = document.createElement('canvas');
+  g.width = c.width;
+  g.height = c.height;
+  g.getContext('2d')!.drawImage(c, 0, 0);
+  g.className = 'ghost';
+  g.style.width = c.style.width;
+  g.style.height = c.style.height;
+  g.style.left = `${c.offsetLeft}px`;
+  g.style.top = `${c.offsetTop}px`;
+  c.parentElement!.append(g);
+  return g;
+}
+
+/** Page turn: the old page slides away and fades, the new one slides in from the side it comes from. */
+function slide(c: HTMLCanvasElement, ghost: HTMLCanvasElement, dir: 1 | -1) {
+  const timing = { duration: 280, easing: 'cubic-bezier(.2,.8,.2,1)' };
+  ghost.animate([{ transform: 'none', opacity: 1 }, { transform: `translateX(${-dir * 30}%)`, opacity: 0 }], { ...timing, fill: 'forwards' }).finished.then(
+    () => ghost.remove(),
+    () => ghost.remove(),
+  );
+  c.animate([{ transform: `translateX(${dir * 30}%)`, opacity: 0 }, { transform: 'none', opacity: 1 }], timing);
 }

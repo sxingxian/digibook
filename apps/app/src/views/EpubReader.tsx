@@ -171,6 +171,9 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
   useEffect(() => {
     let cancelled = false;
     let view: View | null = null;
+    let held = -1;
+    let prefetch: (index?: number) => void = () => {};
+    let release = () => {};
     (async () => {
       const [{ makeBook }, { Overlayer }, cfi, list] = await Promise.all([
         import('foliate-js/view.js'),
@@ -186,6 +189,20 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
         if (/html|xml/.test(d.type)) d.data = Promise.resolve(d.data).then((x) => (typeof x === 'string' ? stripScripts(x) : x));
       });
       if (cancelled) return;
+      // The next chapter is unpacked ahead (a held reference in foliate's loader), so turning into it is instant.
+      // Moving on lets the previous hold go; the reader itself already lets go of chapters it has left.
+      const sections = (parsed as unknown as { sections?: { load?: () => unknown; unload?: () => void }[] }).sections ?? [];
+      prefetch = (index?: number) => {
+        const want = index === undefined ? -1 : index + 1;
+        if (want === held || !sections[want]?.load) return;
+        if (held >= 0) sections[held]?.unload?.();
+        held = want;
+        void Promise.resolve(sections[want].load!()).catch(() => {});
+      };
+      release = () => {
+        if (held >= 0) sections[held]?.unload?.();
+        held = -1;
+      };
       view = document.createElement('foliate-view') as View;
       viewRef.current = view;
       stage.current!.append(view);
@@ -193,6 +210,8 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
       view.renderer.setAttribute('flow', prefs.flow);
       view.renderer.setAttribute('max-inline-size', '720px');
       view.renderer.setAttribute('gap', '6%');
+      // Page turns slide, like turning a page, instead of jumping.
+      view.renderer.setAttribute('animated', '');
       // Fixed-layout books (comics, picture books) have no styles to set: their pages show as designed.
       view.renderer.setStyles?.(bookCss(prefs));
       view.addEventListener('relocate', (e) => {
@@ -200,6 +219,7 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
         setLoc(d);
         setPop(null);
         save(d.cfi, d.fraction);
+        prefetch(view!.renderer.getContents()[0]?.index);
       });
       // Highlights: drawn on each section's overlay as it loads, and tappable.
       view.addEventListener('create-overlay', () => {
@@ -260,6 +280,7 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
     return () => {
       cancelled = true;
       removeEventListener('keydown', onKey);
+      release();
       view?.close();
       view?.remove();
       viewRef.current = null;
