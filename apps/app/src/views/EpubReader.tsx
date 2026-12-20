@@ -7,6 +7,7 @@ import { Voicebar } from '../components/Voicebar';
 import { BackIcon, BookmarkIcon, ContentsIcon, HeadphonesIcon, InfoIcon, SearchIcon, TypeIcon } from '../icons';
 import type { OpenedBook } from '../lib/books';
 import { addNote, deleteNote, listNotes, NOTE_COLORS, updateNote, type Note, type NoteColor } from '../lib/library';
+import { attachPinch } from '../lib/pinch';
 import { useProgressSaver } from '../lib/progress';
 import { stripScripts } from '../lib/sanitize';
 import { sentences, type Sentence, type SpeechSource } from '../lib/voice';
@@ -20,6 +21,8 @@ export interface ReadingPrefs {
   font: 'book' | 'literata' | 'inter';
   flow: 'paginated' | 'scrolled';
 }
+const MIN_SIZE = 14;
+const MAX_SIZE = 30;
 export const READING_DEFAULTS: ReadingPrefs = { theme: 'paper', size: 19, spacing: 1.6, font: 'book', flow: 'paginated' };
 export const THEMES: [Theme, string, string, string][] = [
   ['paper', 'Paper', '#FAFAF7', '#1d1d22'],
@@ -35,7 +38,7 @@ function bookCss(p: ReadingPrefs): string {
   return `
     @font-face { font-family: Literata; src: url("${new URL(literata, location.href)}") format("woff2"); font-weight: 200 900; font-display: swap; }
     @font-face { font-family: Inter; src: url("${new URL(inter, location.href)}") format("woff2"); font-weight: 100 900; font-display: swap; }
-    html { color-scheme: ${dark ? 'dark' : 'light'}; background: ${bg}; color: ${ink}; font-size: ${p.size}px; }
+    html { touch-action: pan-x pan-y; color-scheme: ${dark ? 'dark' : 'light'}; background: ${bg}; color: ${ink}; font-size: ${p.size}px; }
     body { background: transparent !important; ${dark ? `color: ${ink} !important;` : ''} }
     ${dark ? `a:link { color: #9db0ff !important; } body * { background-color: transparent !important; color: inherit !important; }` : ''}
     p, li, blockquote, dd, div { line-height: ${p.spacing} !important; }
@@ -112,6 +115,10 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
   const stage = useRef<HTMLDivElement>(null);
   const viewRef = useRef<View | null>(null);
   const [prefs, setPrefs] = useState<ReadingPrefs>(() => ({ ...READING_DEFAULTS, ...saved }));
+  const sizeRef = useRef(prefs.size);
+  sizeRef.current = prefs.size;
+  // Pinch changes the text size (the book reflows), shown in a small label while the fingers move.
+  const [pinchSize, setPinchSize] = useState<number | null>(null);
   const [loc, setLoc] = useState<Relocate | null>(null);
   const [toc, setToc] = useState<FoliateTocItem[]>([]);
   const [panel, setPanel] = useState<'toc' | 'notes' | 'search' | 'type' | null>(null);
@@ -187,6 +194,15 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
       view.addEventListener('load', (e) => {
         const { doc, index } = (e as CustomEvent<{ doc: Document; index: number }>).detail;
         doc.addEventListener('keydown', onKey);
+        const pinchTo = (scale: number) => Math.round(Math.min(MAX_SIZE, Math.max(MIN_SIZE, sizeRef.current * scale)));
+        attachPinch(doc, {
+          move: (scale) => setPinchSize(pinchTo(scale)),
+          end: (scale) => {
+            setPinchSize(null);
+            const size = pinchTo(scale);
+            setPrefs((x) => (x.size === size ? x : { ...x, size }));
+          },
+        });
         // A finished selection offers highlight colours and a note.
         const onSelect = () =>
           setTimeout(() => {
@@ -401,6 +417,11 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
 
       <div className="stage" ref={stage} onClick={() => panel && setPanel(null)}>
         {error && <div className="status">{error}</div>}
+        {pinchSize !== null && (
+          <div className="zoomtag" role="status">
+            Text size {pinchSize}px
+          </div>
+        )}
       </div>
 
       {(panel === 'toc' || panel === 'notes') && (
@@ -464,7 +485,7 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
             <h4>
               <label htmlFor="fs">Text size</label>
             </h4>
-            <input id="fs" type="range" min={14} max={30} step={1} value={prefs.size} onChange={(e) => set({ size: Number(e.target.value) })} />
+            <input id="fs" type="range" min={MIN_SIZE} max={MAX_SIZE} step={1} value={prefs.size} onChange={(e) => set({ size: Number(e.target.value) })} />
           </div>
           <div className="row">
             <h4>

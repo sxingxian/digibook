@@ -5,13 +5,16 @@ import { BackIcon, BookmarkIcon, ContentsIcon, ForwardIcon, HeadphonesIcon, Info
 import type { OpenedBook } from '../lib/books';
 import { addNote, deleteNote, listNotes, type Note } from '../lib/library';
 import { loadPdf, type PdfDoc } from '../lib/pdf';
+import { attachPinch } from '../lib/pinch';
 import { useProgressSaver } from '../lib/progress';
 import { sentences, type SpeechSource } from '../lib/voice';
 import { link } from '../router';
 
 const MAX_CANVAS_PIXELS = 12_000_000;
 const FIT_MAX_WIDTH = 920;
-const ZOOMS = [0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 4;
+const ZOOMS = [0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
 
 interface OutlineItem {
   title: string;
@@ -35,6 +38,9 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
   const sheet = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const pageRef = useRef(page);
+  const shownRef = useRef(1);
+  // After a pinch, the spot under the fingers (as a fraction of the page) is kept under the fingers.
+  const anchor = useRef<{ fx: number; fy: number; x: number; y: number } | null>(null);
   const texts = useRef(new Map<number, string>());
   const save = useProgressSaver(book.id);
 
@@ -71,6 +77,7 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
       // Fit width, but no wider than a comfortable reading column on a big screen.
       const scale = zoom === 'fit' ? Math.max(0.3, Math.min(avail, FIT_MAX_WIDTH) / base.width) : zoom;
       setShown(scale);
+      shownRef.current = scale;
       // Phones (iOS above all) draw a blank page when a canvas is larger than about 16 million pixels, so very large
       // zooms are drawn at a lower density instead of not at all.
       const dpr = Math.min(devicePixelRatio, Math.sqrt(MAX_CANVAS_PIXELS / (base.width * scale * base.height * scale)));
@@ -81,6 +88,14 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
       c.height = Math.floor(vp.height);
       c.style.width = `${Math.floor(vp.width / dpr)}px`;
       c.style.height = `${Math.floor(vp.height / dpr)}px`;
+      c.style.transform = '';
+      const a = anchor.current;
+      anchor.current = null;
+      if (a && sheet.current) {
+        const r = c.getBoundingClientRect();
+        sheet.current.scrollLeft += r.left + a.fx * r.width - a.x;
+        sheet.current.scrollTop += r.top + a.fy * r.height - a.y;
+      }
       task = p.render({ canvas: c, viewport: vp });
       await task.promise.catch(() => {});
     };
@@ -93,6 +108,35 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
       ro.disconnect();
     };
   }, [pdf, page, zoom]);
+
+  // Pinch zooms the page, not the app. While the fingers move the page is stretched; it is redrawn sharp at the end.
+  useEffect(() => {
+    const el = sheet.current;
+    if (!el || !pdf) return;
+    const clamp = (s: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, shownRef.current * s)) / shownRef.current;
+    return attachPinch(el, {
+      move(s, at) {
+        const c = canvas.current;
+        if (!c) return;
+        c.style.transform = '';
+        const r = c.getBoundingClientRect();
+        c.style.transformOrigin = `${at.x - r.left}px ${at.y - r.top}px`;
+        c.style.transform = `scale(${clamp(s)})`;
+      },
+      end(s, at) {
+        const c = canvas.current;
+        if (!c) return;
+        c.style.transform = '';
+        const r = c.getBoundingClientRect();
+        const next = Math.round(shownRef.current * clamp(s) * 100) / 100;
+        if (Math.abs(next - shownRef.current) < 0.01) return;
+        anchor.current = { fx: (at.x - r.left) / r.width, fy: (at.y - r.top) / r.height, x: at.x, y: at.y };
+        c.style.transformOrigin = `${at.x - r.left}px ${at.y - r.top}px`;
+        c.style.transform = `scale(${clamp(s)})`; // Held until the redraw replaces it.
+        setZoom(next);
+      },
+    });
+  }, [pdf]);
 
   useEffect(() => {
     pageRef.current = page;
