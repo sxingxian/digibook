@@ -52,7 +52,7 @@
 .st.warn{color:var(--warn)}
 
 /* Readers */
-.reader{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;--pg:#FAFAF7;--pi:#1d1d22;--pm:#77778a;background:var(--pg);color:var(--pi);transition:background .25s,color .25s}
+.reader{touch-action:pan-x pan-y;position:relative;flex:1;min-height:0;display:flex;flex-direction:column;--pg:#FAFAF7;--pi:#1d1d22;--pm:#77778a;background:var(--pg);color:var(--pi);transition:background .25s,color .25s}
 .reader[data-t=sepia]{--pg:#F3EAD8;--pi:#3b2f22;--pm:#8a7a63}
 .reader[data-t=night]{--pg:#14161D;--pi:#D9D8E0;--pm:#8a8ea0}
 .reader[data-t=black]{--pg:#000;--pi:#C9C8D0;--pm:#6d7080}
@@ -87,8 +87,10 @@ input[type=range]{width:100%;accent-color:var(--ribbon);height:30px}
 .toc .sub1{padding-left:24px}
 .toc .sub2{padding-left:38px}
 
+.zoomtag{position:absolute;top:16px;left:50%;transform:translateX(-50%);z-index:4;padding:6px 14px;border-radius:999px;background:var(--ink);color:var(--bg);font-size:13px;font-variant-numeric:tabular-nums;pointer-events:none}
+
 /* PDF */
-.pdfv{flex:1;min-height:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--bg3)}
+.pdfv{touch-action:pan-x pan-y;flex:1;min-height:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--bg3)}
 .pdfv[data-night=true] canvas{filter:invert(.9) hue-rotate(180deg)}
 .ptool{display:flex;align-items:center;gap:4px;padding:8px max(14px,env(safe-area-inset-right)) 8px max(14px,env(safe-area-inset-left));padding-top:max(8px,env(safe-area-inset-top));background:var(--bg2);border-bottom:1px solid var(--line);font-size:13px}
 .ptool .sp{flex:1}
@@ -102,8 +104,8 @@ input[type=range]{width:100%;accent-color:var(--ribbon);height:30px}
 .pager .zoom{display:flex;align-items:center;gap:4px}
 .pager .zoom span{min-width:44px;text-align:center}
 .ptool .icon[aria-pressed=true]{background:var(--bg3);color:var(--ink)}
-.sheet{overflow:auto;padding:28px;display:grid;justify-items:center;align-content:start}
-.sheet canvas{background:#fff;box-shadow:0 10px 30px -10px rgba(0,0,0,.35);max-width:none}
+.sheet{overflow:auto;padding:28px;display:grid;justify-items:start;align-content:start}
+.sheet canvas{margin-inline:auto;background:#fff;box-shadow:0 10px 30px -10px rgba(0,0,0,.35);max-width:none}
 
 /* Voiceover */
 .vbar{display:flex;align-items:center;gap:6px;margin:0 auto 4px;padding:8px 10px;border-radius:18px;background:var(--bg2);color:var(--ink);border:1px solid var(--line);width:min(660px,calc(100% - 24px));box-shadow:0 18px 40px -22px rgba(0,0,0,.5)}
@@ -244,3 +246,15 @@ textarea.input{min-height:110px;resize:vertical;padding:10px 12px;line-height:1.
 .vask,.vnote{width:min(660px,calc(100% - 24px));margin:0;padding:12px 14px;border-radius:14px;background:var(--bg2);color:var(--ink);border:1px solid var(--line);font-size:13.5px}
 .vask p{margin:0 0 10px}
 .vnote{padding:8px 14px;color:var(--mute)}
+
+/* Panel view (comics): the page zoomed onto one panel, everything else dimmed. */
+.sheet[data-panels=true] canvas{cursor:zoom-in}
+.panelview{position:fixed;inset:0;z-index:30;overflow:hidden;background:#050609;touch-action:none;user-select:none;-webkit-user-select:none;animation:fade .2s}
+.panelview img{position:absolute;left:0;top:0;max-width:none;transform-origin:0 0;transition:transform .38s cubic-bezier(.2,.8,.2,1);will-change:transform}
+.panelview .pvframe{position:absolute;border-radius:2px;box-shadow:0 0 0 200vmax rgba(5,6,9,.9);pointer-events:none;transition:left .38s cubic-bezier(.2,.8,.2,1),top .38s cubic-bezier(.2,.8,.2,1),width .38s cubic-bezier(.2,.8,.2,1),height .38s cubic-bezier(.2,.8,.2,1)}
+.panelview .pvbar{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:6px;padding:10px max(14px,env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));color:#C9CBD6;font-size:13px;font-variant-numeric:tabular-nums}
+.panelview .pvbar .icon{color:#C9CBD6}
+.panelview .pvbar .icon:hover{background:rgba(255,255,255,.08);color:#fff}
+.panelview .pvbar .sp{flex:1}
+.panelview .pvbar .btn{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.14);color:#fff}
+@media (prefers-reduced-motion: reduce){.panelview img,.panelview .pvframe{transition:none}.panelview{animation:none}}

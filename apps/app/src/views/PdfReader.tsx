@@ -1,17 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NotesList, SearchPanel, type SearchHit } from '../components/ReaderPanels';
 import { Voicebar } from '../components/Voicebar';
-import { BackIcon, BookmarkIcon, ContentsIcon, ForwardIcon, HeadphonesIcon, InfoIcon, MinusIcon, MoonIcon, PlusIcon, SearchIcon } from '../icons';
+import { BackIcon, BookmarkIcon, ContentsIcon, ForwardIcon, HeadphonesIcon, InfoIcon, MinusIcon, MoonIcon, PanelsIcon, PlusIcon, SearchIcon } from '../icons';
+import { PanelView } from '../components/PanelView';
+import { panelAt, panelsOf, type Rect } from '../lib/panels';
 import type { OpenedBook } from '../lib/books';
 import { addNote, deleteNote, listNotes, type Note } from '../lib/library';
 import { loadPdf, type PdfDoc } from '../lib/pdf';
+import { attachPinch } from '../lib/pinch';
 import { useProgressSaver } from '../lib/progress';
 import { sentences, type SpeechSource } from '../lib/voice';
 import { link } from '../router';
 
 const MAX_CANVAS_PIXELS = 12_000_000;
 const FIT_MAX_WIDTH = 920;
-const ZOOMS = [0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 4;
+const ZOOMS = [0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
 
 interface OutlineItem {
   title: string;
@@ -29,12 +34,19 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
   const [shown, setShown] = useState(1);
   const [night, setNight] = useState(() => localStorage.getItem('db-pdf-night') === '1');
   const [voice, setVoice] = useState(false);
+  // Comic pages: the panels found on the page shown, and the panel view when it is open.
+  const [panels, setPanels] = useState<{ page: number; rects: Rect[] }>({ page: 0, rects: [] });
+  const [panelView, setPanelView] = useState<{ url: string; width: number; height: number; rects: Rect[]; start: number } | null>(null);
+  const reopen = useRef<1 | -1 | null>(null);
   const [panel, setPanel] = useState<'outline' | 'pages' | 'notes' | 'search' | null>(null);
   const [outline, setOutline] = useState<OutlineItem[] | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
   const sheet = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const pageRef = useRef(page);
+  const shownRef = useRef(1);
+  // After a pinch, the spot under the fingers (as a fraction of the page) is kept under the fingers.
+  const anchor = useRef<{ fx: number; fy: number; x: number; y: number } | null>(null);
   const texts = useRef(new Map<number, string>());
   const save = useProgressSaver(book.id);
 
@@ -71,6 +83,7 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
       // Fit width, but no wider than a comfortable reading column on a big screen.
       const scale = zoom === 'fit' ? Math.max(0.3, Math.min(avail, FIT_MAX_WIDTH) / base.width) : zoom;
       setShown(scale);
+      shownRef.current = scale;
       // Phones (iOS above all) draw a blank page when a canvas is larger than about 16 million pixels, so very large
       // zooms are drawn at a lower density instead of not at all.
       const dpr = Math.min(devicePixelRatio, Math.sqrt(MAX_CANVAS_PIXELS / (base.width * scale * base.height * scale)));
@@ -81,8 +94,20 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
       c.height = Math.floor(vp.height);
       c.style.width = `${Math.floor(vp.width / dpr)}px`;
       c.style.height = `${Math.floor(vp.height / dpr)}px`;
+      c.style.transform = '';
+      const a = anchor.current;
+      anchor.current = null;
+      if (a && sheet.current) {
+        const r = c.getBoundingClientRect();
+        sheet.current.scrollLeft += r.left + a.fx * r.width - a.x;
+        sheet.current.scrollTop += r.top + a.fy * r.height - a.y;
+      }
       task = p.render({ canvas: c, viewport: vp });
-      await task.promise.catch(() => {});
+      const ok = await task.promise.then(
+        () => true,
+        () => false,
+      );
+      if (ok && !cancelled) setPanels({ page, rects: panelsOf(c) });
     };
     void draw();
     const ro = new ResizeObserver(() => zoom === 'fit' && void draw());
@@ -93,6 +118,35 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
       ro.disconnect();
     };
   }, [pdf, page, zoom]);
+
+  // Pinch zooms the page, not the app. While the fingers move the page is stretched; it is redrawn sharp at the end.
+  useEffect(() => {
+    const el = sheet.current;
+    if (!el || !pdf) return;
+    const clamp = (s: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, shownRef.current * s)) / shownRef.current;
+    return attachPinch(el, {
+      move(s, at) {
+        const c = canvas.current;
+        if (!c) return;
+        c.style.transform = '';
+        const r = c.getBoundingClientRect();
+        c.style.transformOrigin = `${at.x - r.left}px ${at.y - r.top}px`;
+        c.style.transform = `scale(${clamp(s)})`;
+      },
+      end(s, at) {
+        const c = canvas.current;
+        if (!c) return;
+        c.style.transform = '';
+        const r = c.getBoundingClientRect();
+        const next = Math.round(shownRef.current * clamp(s) * 100) / 100;
+        if (Math.abs(next - shownRef.current) < 0.01) return;
+        anchor.current = { fx: (at.x - r.left) / r.width, fy: (at.y - r.top) / r.height, x: at.x, y: at.y };
+        c.style.transformOrigin = `${at.x - r.left}px ${at.y - r.top}px`;
+        c.style.transform = `scale(${clamp(s)})`; // Held until the redraw replaces it.
+        setZoom(next);
+      },
+    });
+  }, [pdf]);
 
   useEffect(() => {
     pageRef.current = page;
@@ -135,6 +189,57 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
   });
+
+  // Panel view: the page drawn once at high resolution, then zoomed panel by panel.
+  async function openPanels(start: number, rects = panels.rects) {
+    if (!pdf || !rects.length) return;
+    const p = await pdf.getPage(pageRef.current);
+    const base = p.getViewport({ scale: 1 });
+    const scale = Math.min(3000 / Math.max(base.width, base.height), Math.sqrt(MAX_CANVAS_PIXELS / (base.width * base.height)));
+    const vp = p.getViewport({ scale });
+    const c = document.createElement('canvas');
+    c.width = Math.floor(vp.width);
+    c.height = Math.floor(vp.height);
+    const done = await p.render({ canvas: c, viewport: vp }).promise.then(
+      () => true,
+      () => false,
+    );
+    const blob = done ? await new Promise<Blob | null>((r) => c.toBlob(r, 'image/jpeg', 0.9)) : null;
+    c.width = c.height = 0;
+    if (!blob) return;
+    setPanelView((old) => {
+      if (old) URL.revokeObjectURL(old.url);
+      return { url: URL.createObjectURL(blob), width: vp.width, height: vp.height, rects, start: start < 0 ? rects.length - 1 : start };
+    });
+  }
+  const closePanels = () =>
+    setPanelView((old) => {
+      if (old) URL.revokeObjectURL(old.url);
+      return null;
+    });
+  // After the panel view turned the page: open the new page's panels too, or show it whole if it has none.
+  useEffect(() => {
+    const dir = reopen.current;
+    if (!dir || panels.page !== page) return;
+    reopen.current = null;
+    if (panels.rects.length) void openPanels(dir > 0 ? 0 : -1, panels.rects);
+    else closePanels();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panels, page]);
+  useEffect(
+    () => () => {
+      if (panelView) URL.revokeObjectURL(panelView.url);
+    },
+    [panelView],
+  );
+
+  const onSheetClick = (e: React.MouseEvent) => {
+    const c = canvas.current;
+    if (!c || panels.page !== page || !panels.rects.length) return;
+    const r = c.getBoundingClientRect();
+    const hit = panelAt(panels.rects, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+    if (hit >= 0) void openPanels(hit);
+  };
 
   // Swipe left or right on the page to turn it, unless the page is zoomed wider than the screen (then it scrolls).
   const touch = useRef<{ x: number; y: number; t: number } | null>(null);
@@ -240,6 +345,11 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
         <button className="icon" type="button" aria-label={bookmark ? 'Remove bookmark' : 'Bookmark this page'} aria-pressed={Boolean(bookmark)} onClick={() => void toggleBookmark()}>
           <BookmarkIcon filled={Boolean(bookmark)} />
         </button>
+        {panels.page === page && panels.rects.length > 0 && (
+          <button className="icon" type="button" aria-label="Read panel by panel" onClick={() => void openPanels(0)}>
+            <PanelsIcon />
+          </button>
+        )}
         <button className="icon" type="button" aria-label="Night mode" aria-pressed={night} onClick={() => setNight(!night)}>
           <MoonIcon />
         </button>
@@ -281,10 +391,26 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
             )}
           </aside>
         )}
-        <div className="sheet" ref={sheet} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+        <div className="sheet" ref={sheet} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} onClick={onSheetClick} data-panels={panels.page === page && panels.rects.length > 0}>
           {error ? <p className="meta">{error}</p> : <canvas ref={canvas} aria-label={`Page ${page} of ${total}`} role="img" />}
         </div>
       </div>
+      {panelView && (
+        <PanelView
+          src={panelView.url}
+          width={panelView.width}
+          height={panelView.height}
+          panels={panelView.rects}
+          start={panelView.start}
+          onClose={closePanels}
+          onPastEnd={(dir) => {
+            const next = pageRef.current + dir;
+            if (next < 1 || next > total) return closePanels();
+            reopen.current = dir;
+            go(next);
+          }}
+        />
+      )}
       <div className="pfoot">
         {voice && <Voicebar source={speech} lang={book.language} chapters={false} bookId={book.id} />}
         <div className="pager">

@@ -46,6 +46,7 @@ export const MinusIcon = icon('M5 12h14');
 export const PlusIcon = icon('M12 5v14M5 12h14');
 export const MoonIcon = icon('M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z');
 export const CloseIcon = icon('M6 6l12 12M18 6 6 18');
+export const PanelsIcon = icon('M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z');
 export const BookIcon = icon('M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 21V5M8 7h7');
 export const InfoIcon = icon('M12 8h.01M11 12h1v5h1M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z');
 export const HeadphonesIcon = () => (
