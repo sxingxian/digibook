@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { LibraryIcon, SettingsIcon, UploadIcon } from './icons';
 import type { PlanState } from './lib/library';
 import { flushProgress } from './lib/offline';
+import { useAppUpdated } from './lib/pwa';
 import { go, link, usePath } from './router';
 import { Library } from './views/Library';
 import { Read } from './views/Read';
@@ -54,6 +55,7 @@ export function App() {
   const { data: session, isPending, refetch } = authClient.useSession();
   const [me, setMeState] = useState<Me | null>(null);
   const online = useOnline();
+  const updated = useAppUpdated();
   const offlineMe = !online && !session && !isPending ? cachedMe() : null;
   const setMe = (m: Me | null) => {
     setMeState(m);
@@ -131,6 +133,14 @@ export function App() {
           <Upload />
         ) : (
           <Library me={user} />
+        )}
+        {updated && !reading && (
+          <div className="toast update" role="status">
+            A new version of digibook is ready.
+            <button type="button" onClick={() => location.reload()}>
+              Reload
+            </button>
+          </div>
         )}
         <nav className="tabbar" aria-label="Main navigation">
           {NAV.map((n) => (

@@ -9,6 +9,8 @@ import { useProgressSaver } from '../lib/progress';
 import { sentences, type SpeechSource } from '../lib/voice';
 import { link } from '../router';
 
+const MAX_CANVAS_PIXELS = 12_000_000;
+const FIT_MAX_WIDTH = 920;
 const ZOOMS = [0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 
 interface OutlineItem {
@@ -66,15 +68,19 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
       if (cancelled) return;
       const base = p.getViewport({ scale: 1 });
       const avail = sheet.current!.clientWidth - 2 * parseFloat(getComputedStyle(sheet.current!).paddingLeft);
-      const scale = zoom === 'fit' ? Math.max(0.3, avail / base.width) : zoom;
+      // Fit width, but no wider than a comfortable reading column on a big screen.
+      const scale = zoom === 'fit' ? Math.max(0.3, Math.min(avail, FIT_MAX_WIDTH) / base.width) : zoom;
       setShown(scale);
-      const vp = p.getViewport({ scale: scale * devicePixelRatio });
+      // Phones (iOS above all) draw a blank page when a canvas is larger than about 16 million pixels, so very large
+      // zooms are drawn at a lower density instead of not at all.
+      const dpr = Math.min(devicePixelRatio, Math.sqrt(MAX_CANVAS_PIXELS / (base.width * scale * base.height * scale)));
+      const vp = p.getViewport({ scale: scale * dpr });
       const c = canvas.current!;
       task?.cancel();
       c.width = Math.floor(vp.width);
       c.height = Math.floor(vp.height);
-      c.style.width = `${Math.floor(vp.width / devicePixelRatio)}px`;
-      c.style.height = `${Math.floor(vp.height / devicePixelRatio)}px`;
+      c.style.width = `${Math.floor(vp.width / dpr)}px`;
+      c.style.height = `${Math.floor(vp.height / dpr)}px`;
       task = p.render({ canvas: c, viewport: vp });
       await task.promise.catch(() => {});
     };
@@ -129,6 +135,22 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
   });
+
+  // Swipe left or right on the page to turn it, unless the page is zoomed wider than the screen (then it scrolls).
+  const touch = useRef<{ x: number; y: number; t: number } | null>(null);
+  const onTouchStart = (e: React.TouchEvent) => {
+    const t = e.touches[0];
+    touch.current = e.touches.length === 1 && t ? { x: t.clientX, y: t.clientY, t: Date.now() } : null;
+  };
+  const onTouchEnd = (e: React.TouchEvent) => {
+    const start = touch.current;
+    const t = e.changedTouches[0];
+    touch.current = null;
+    const el = sheet.current;
+    if (!start || !t || !el || el.scrollWidth > el.clientWidth + 1 || Date.now() - start.t > 600) return;
+    const dx = t.clientX - start.x;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(t.clientY - start.y)) go(pageRef.current + (dx < 0 ? 1 : -1));
+  };
 
   const stepZoom = (dir: 1 | -1) => {
     const cur = zoom === 'fit' ? shown : zoom;
@@ -215,37 +237,6 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
         </button>
         <span className="ttl2">{book.title}</span>
         <span className="sp" />
-        <button className="icon" type="button" aria-label="Previous page" disabled={page <= 1} onClick={() => go(page - 1)}>
-          <BackIcon />
-        </button>
-        <form
-          className="pn"
-          onSubmit={(e) => {
-            e.preventDefault();
-            go(Number(input) || page);
-          }}
-        >
-          <label className="sr" htmlFor="pg">
-            Page
-          </label>
-          <input id="pg" inputMode="numeric" value={input} onChange={(e) => setInput(e.target.value.replace(/\D/g, '').slice(0, 5))} onBlur={() => go(Number(input) || page)} />
-          <span>of {total || '…'}</span>
-        </form>
-        <button className="icon" type="button" aria-label="Next page" disabled={page >= total} onClick={() => go(page + 1)}>
-          <ForwardIcon />
-        </button>
-        <button className="icon hide" type="button" aria-label="Zoom out" onClick={() => stepZoom(-1)}>
-          <MinusIcon />
-        </button>
-        <span className="hide" style={{ minWidth: 44, textAlign: 'center' }}>
-          {Math.round(shown * 100)}%
-        </span>
-        <button className="icon hide" type="button" aria-label="Zoom in" onClick={() => stepZoom(1)}>
-          <PlusIcon />
-        </button>
-        <button className="btn hide" type="button" aria-pressed={zoom === 'fit'} onClick={() => setZoom('fit')}>
-          Fit width
-        </button>
         <button className="icon" type="button" aria-label={bookmark ? 'Remove bookmark' : 'Bookmark this page'} aria-pressed={Boolean(bookmark)} onClick={() => void toggleBookmark()}>
           <BookmarkIcon filled={Boolean(bookmark)} />
         </button>
@@ -290,11 +281,49 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
             )}
           </aside>
         )}
-        <div className="sheet" ref={sheet}>
+        <div className="sheet" ref={sheet} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
           {error ? <p className="meta">{error}</p> : <canvas ref={canvas} aria-label={`Page ${page} of ${total}`} role="img" />}
         </div>
       </div>
-      <div>{voice && <Voicebar source={speech} lang={book.language} chapters={false} bookId={book.id} />}</div>
+      <div className="pfoot">
+        {voice && <Voicebar source={speech} lang={book.language} chapters={false} bookId={book.id} />}
+        <div className="pager">
+          <button className="icon" type="button" aria-label="Previous page" disabled={page <= 1} onClick={() => go(page - 1)}>
+            <BackIcon />
+          </button>
+          <form
+            className="pn"
+            onSubmit={(e) => {
+              e.preventDefault();
+              go(Number(input) || page);
+            }}
+          >
+            <label className="sr" htmlFor="pg">
+              Page
+            </label>
+            <input id="pg" inputMode="numeric" enterKeyHint="go" value={input} onChange={(e) => setInput(e.target.value.replace(/\D/g, '').slice(0, 5))} onBlur={() => go(Number(input) || page)} />
+            <span>of {total || '…'}</span>
+          </form>
+          <button className="icon" type="button" aria-label="Next page" disabled={page >= total} onClick={() => go(page + 1)}>
+            <ForwardIcon />
+          </button>
+          <div className="pbar" aria-hidden="true">
+            <i style={{ width: `${total > 1 ? ((page - 1) / (total - 1)) * 100 : 100}%` }} />
+          </div>
+          <div className="zoom hide">
+            <button className="icon" type="button" aria-label="Zoom out" onClick={() => stepZoom(-1)}>
+              <MinusIcon />
+            </button>
+            <span aria-live="polite">{Math.round(shown * 100)}%</span>
+            <button className="icon" type="button" aria-label="Zoom in" onClick={() => stepZoom(1)}>
+              <PlusIcon />
+            </button>
+            <button className="btn" type="button" aria-pressed={zoom === 'fit'} onClick={() => setZoom('fit')}>
+              Fit width
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
@@ -328,7 +357,7 @@ function Thumbs({ pdf, current, go }: { pdf: PdfDoc; current: number; go: (n: nu
       while (live && queue.length) {
         const c = queue.shift()!;
         const p = await pdf.getPage(Number(c.dataset.page));
-        const vp = p.getViewport({ scale: (110 / p.getViewport({ scale: 1 }).width) * devicePixelRatio });
+        const vp = p.getViewport({ scale: (110 / p.getViewport({ scale: 1 }).width) * Math.min(devicePixelRatio, 2) });
         c.width = Math.floor(vp.width);
         c.height = Math.floor(vp.height);
         await p.render({ canvas: c, viewport: vp }).promise.catch(() => {});
