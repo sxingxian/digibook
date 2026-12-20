@@ -210,27 +210,81 @@ async function loadPrices() {
 }
 void loadPrices();
 
-// Story: swap the phone screen and light the step as each step reaches the middle; the ribbon rail tracks progress
-const screens = [...document.querySelectorAll<HTMLElement>('.screen')];
-const steps = [...document.querySelectorAll<HTMLElement>('.step')];
-const showScreen = (s: string) => {
-  screens.forEach((el) => el.classList.toggle('on', el.dataset.s === s));
-  steps.forEach((el) => el.classList.toggle('on', el.dataset.step === s));
-};
-const io = new IntersectionObserver(
-  (es) => es.forEach((e) => e.isIntersecting && showScreen((e.target as HTMLElement).dataset.step!)),
-  {
-    rootMargin: '-45% 0px -45% 0px',
-  },
-);
-steps.forEach((s) => io.observe(s));
-const rail = document.querySelector<HTMLElement>('.steps');
-if (rail && !reduce) {
+// Hero film: the intro lifts away, a line floats over the opening book, then paper washes in for the Read chapter
+if (!reduce) {
+  gsap
+    .timeline({ scrollTrigger: { trigger: '.hero', start: 'top top', end: 'bottom bottom', scrub: 0.6 } })
+    .to('.cue', { autoAlpha: 0, duration: 0.05 }, 0)
+    .to('.intro', { autoAlpha: 0, y: -80, filter: 'blur(8px)', duration: 0.25, ease: 'power2.in' }, 0.02)
+    .fromTo('.mid', { autoAlpha: 0, y: 40 }, { autoAlpha: 1, y: 0, duration: 0.14, ease: 'power2.out' }, 0.36)
+    .to('.mid', { autoAlpha: 0, y: -40, duration: 0.1, ease: 'power2.in' }, 0.66)
+    .to('.wash', { opacity: 1, duration: 0.2, ease: 'none' }, 0.8);
+}
+
+// Read chapter: each word inks in as the paragraph passes (react-bits ScrollReveal idea, without React)
+const inkEl = document.querySelector<HTMLElement>('[data-ink]');
+if (inkEl && !reduce) {
+  const words = inkEl.textContent!.trim().split(/\s+/);
+  inkEl.setAttribute('aria-label', words.join(' '));
+  inkEl.replaceChildren(
+    ...words.flatMap((w, i) => {
+      const sp = document.createElement('span');
+      sp.className = 'wd';
+      sp.setAttribute('aria-hidden', 'true');
+      sp.textContent = w;
+      return i < words.length - 1 ? [sp, document.createTextNode(' ')] : [sp];
+    }),
+  );
+  const spans = [...inkEl.querySelectorAll<HTMLElement>('.wd')];
+  let lit = -1;
   ScrollTrigger.create({
-    trigger: rail,
-    start: 'top 50%',
-    end: 'bottom 50%',
-    onUpdate: (st) => rail.style.setProperty('--p', st.progress.toFixed(3)),
+    trigger: inkEl,
+    start: 'top 80%',
+    end: 'bottom 45%',
+    onUpdate: (st) => {
+      const n = Math.round(st.progress * spans.length);
+      if (n === lit) return;
+      lit = n;
+      spans.forEach((el, i) => (el.style.opacity = i < n ? '1' : ''));
+    },
+  });
+}
+const sweep = document.querySelector<HTMLElement>('[data-sweep]');
+if (sweep && !reduce) {
+  ScrollTrigger.create({
+    trigger: sweep,
+    start: 'top 80%',
+    end: 'top 40%',
+    onUpdate: (st) => sweep.style.setProperty('--sw', `${(st.progress * 100).toFixed(1)}%`),
+  });
+}
+
+// Reel: on wide screens the panels slide sideways while the section is pinned; phones get a plain stack
+const reel = document.querySelector<HTMLElement>('.reel');
+const trackX = document.querySelector<HTMLElement>('.track-x');
+if (reel && trackX && !reduce) {
+  gsap.matchMedia().add('(min-width: 901px)', () => {
+    const dist = () => Math.max(0, trackX.scrollWidth - innerWidth);
+    const setHeight = () => reel.style.setProperty('--reel-h', `${innerHeight + dist()}px`);
+    setHeight();
+    const tween = gsap.to(trackX, {
+      x: () => -dist(),
+      ease: 'none',
+      scrollTrigger: {
+        trigger: reel,
+        start: 'top top',
+        end: 'bottom bottom',
+        scrub: 0.5,
+        invalidateOnRefresh: true,
+        onRefreshInit: setHeight,
+        onUpdate: (st) => reel.style.setProperty('--p', st.progress.toFixed(3)),
+      },
+    });
+    return () => {
+      tween.scrollTrigger?.kill();
+      tween.kill();
+      reel.style.removeProperty('--reel-h');
+    };
   });
 }
 

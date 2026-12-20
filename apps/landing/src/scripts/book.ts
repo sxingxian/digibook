@@ -94,7 +94,16 @@ export function mountBook(canvas: HTMLCanvasElement, reduce: boolean) {
   const back = new Mesh(new BoxGeometry(W, H, 0.06), coverMat);
   back.position.set(W / 2, 0, -0.25);
   book.add(back);
-  const block = new Mesh(new BoxGeometry(W - 0.1, H - 0.1, 0.42), pageMat);
+  // The top face of the page block carries printed lines, so the open book shows a page the camera can fly into.
+  const printed = new MeshStandardMaterial({ map: pageTex, roughness: 0.95 });
+  const block = new Mesh(new BoxGeometry(W - 0.1, H - 0.1, 0.42), [
+    pageMat,
+    pageMat,
+    pageMat,
+    pageMat,
+    printed,
+    pageMat,
+  ]);
   block.position.set(W / 2 - 0.02, 0, -0.01);
   book.add(block);
   book.add(new Mesh(new BoxGeometry(0.08, H, 0.56), coverMat));
@@ -122,7 +131,7 @@ export function mountBook(canvas: HTMLCanvasElement, reduce: boolean) {
   front.position.x = W / 2;
   hinge.add(front);
 
-  const state = { t: reduce ? 0.6 : 0 };
+  const state = { t: 0 };
   let wide = false;
   const size = () => {
     const r = canvas.getBoundingClientRect();
@@ -130,23 +139,29 @@ export function mountBook(canvas: HTMLCanvasElement, reduce: boolean) {
     cam.aspect = r.width / Math.max(r.height, 1);
     cam.updateProjectionMatrix();
     wide = r.width > 900;
-    scene.position.x = wide ? 3 : 0;
-    scene.position.y = wide ? 0.3 : 0;
   };
+  const clamp = (x: number) => Math.max(0, Math.min(1, x));
   const ease = (x: number) => 1 - Math.pow(1 - x, 3);
+  const inOut = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+  const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
+  // Scroll progress t: 0 to 0.5 the book opens and slides to the centre, 0.45 to 1 the camera flies into the right page.
   const render = (time: number) => {
     const t = state.t;
-    hinge.rotation.y = -Math.PI * 0.97 * ease(Math.min(t * 1.4, 1));
+    const open = ease(clamp(t / 0.5));
+    const zoom = inOut(clamp((t - 0.45) / 0.55));
+    hinge.rotation.y = -Math.PI * 0.97 * open;
     leaves.forEach((l, i) => {
-      const k = Math.max(0, Math.min(1, t * 1.6 - i * 0.09));
-      l.rotation.y = -Math.PI * (0.92 - i * 0.03) * ease(k);
+      l.rotation.y = -Math.PI * (0.92 - i * 0.03) * ease(clamp(open * 1.15 - i * 0.06));
     });
-    const e = ease(Math.min(t * 1.4, 1));
-    book.position.x = (-W / 2) * (1 - e) + (wide ? 0.9 * e : 0);
-    book.scale.setScalar((wide ? 0.86 : 1) * (1 - 0.32 * e));
-    book.rotation.y = -0.55 + t * 0.55;
-    book.rotation.x = 0.18 - t * 0.12;
-    book.position.y = reduce ? 0 : Math.sin(time / 1400) * 0.06;
+    const s = wide ? 0.86 * (1 - 0.22 * open) : lerp(0.62, 0.8, open);
+    book.scale.setScalar(s);
+    book.position.x = (-W / 2) * (1 - open) * s;
+    book.position.y = zoom > 0 || reduce ? 0 : Math.sin(time / 1400) * 0.06;
+    book.rotation.y = lerp(-0.55, 0, open);
+    book.rotation.x = lerp(lerp(0.18, 0.08, open), 0, zoom);
+    scene.position.x = wide ? lerp(3, 0, open) : 0;
+    scene.position.y = wide ? lerp(0.3, 0, open) : lerp(3, 0, open);
+    cam.position.set(lerp(0, (W / 2) * s, zoom), lerp(0.6, 0, zoom), lerp(wide ? 11 : 17, 2.4, zoom));
     renderer.render(scene, cam);
   };
   new ResizeObserver(() => {
@@ -168,7 +183,7 @@ export function mountBook(canvas: HTMLCanvasElement, reduce: boolean) {
   gsap.to(state, {
     t: 1,
     ease: 'none',
-    scrollTrigger: { trigger: '.hero', start: 'top top', end: 'bottom top', scrub: 0.6 },
+    scrollTrigger: { trigger: '.hero', start: 'top top', end: 'bottom bottom', scrub: 0.6 },
   });
   let visible = true;
   new IntersectionObserver((es) => (visible = es[0]!.isIntersecting)).observe(canvas);
