@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NotesList, SearchPanel, type SearchHit } from '../components/ReaderPanels';
 import { Voicebar } from '../components/Voicebar';
-import { BackIcon, BookmarkIcon, ContentsIcon, ForwardIcon, HeadphonesIcon, InfoIcon, MinusIcon, MoonIcon, PlusIcon, SearchIcon } from '../icons';
+import { BackIcon, BookmarkIcon, ContentsIcon, ForwardIcon, HeadphonesIcon, InfoIcon, MinusIcon, MoonIcon, PanelsIcon, PlusIcon, SearchIcon } from '../icons';
+import { PanelView } from '../components/PanelView';
+import { panelAt, panelsOf, type Rect } from '../lib/panels';
 import type { OpenedBook } from '../lib/books';
 import { addNote, deleteNote, listNotes, type Note } from '../lib/library';
 import { loadPdf, type PdfDoc } from '../lib/pdf';
@@ -32,6 +34,10 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
   const [shown, setShown] = useState(1);
   const [night, setNight] = useState(() => localStorage.getItem('db-pdf-night') === '1');
   const [voice, setVoice] = useState(false);
+  // Comic pages: the panels found on the page shown, and the panel view when it is open.
+  const [panels, setPanels] = useState<{ page: number; rects: Rect[] }>({ page: 0, rects: [] });
+  const [panelView, setPanelView] = useState<{ url: string; width: number; height: number; rects: Rect[]; start: number } | null>(null);
+  const reopen = useRef<1 | -1 | null>(null);
   const [panel, setPanel] = useState<'outline' | 'pages' | 'notes' | 'search' | null>(null);
   const [outline, setOutline] = useState<OutlineItem[] | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
@@ -97,7 +103,11 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
         sheet.current.scrollTop += r.top + a.fy * r.height - a.y;
       }
       task = p.render({ canvas: c, viewport: vp });
-      await task.promise.catch(() => {});
+      const ok = await task.promise.then(
+        () => true,
+        () => false,
+      );
+      if (ok && !cancelled) setPanels({ page, rects: panelsOf(c) });
     };
     void draw();
     const ro = new ResizeObserver(() => zoom === 'fit' && void draw());
@@ -179,6 +189,57 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
   });
+
+  // Panel view: the page drawn once at high resolution, then zoomed panel by panel.
+  async function openPanels(start: number, rects = panels.rects) {
+    if (!pdf || !rects.length) return;
+    const p = await pdf.getPage(pageRef.current);
+    const base = p.getViewport({ scale: 1 });
+    const scale = Math.min(3000 / Math.max(base.width, base.height), Math.sqrt(MAX_CANVAS_PIXELS / (base.width * base.height)));
+    const vp = p.getViewport({ scale });
+    const c = document.createElement('canvas');
+    c.width = Math.floor(vp.width);
+    c.height = Math.floor(vp.height);
+    const done = await p.render({ canvas: c, viewport: vp }).promise.then(
+      () => true,
+      () => false,
+    );
+    const blob = done ? await new Promise<Blob | null>((r) => c.toBlob(r, 'image/jpeg', 0.9)) : null;
+    c.width = c.height = 0;
+    if (!blob) return;
+    setPanelView((old) => {
+      if (old) URL.revokeObjectURL(old.url);
+      return { url: URL.createObjectURL(blob), width: vp.width, height: vp.height, rects, start: start < 0 ? rects.length - 1 : start };
+    });
+  }
+  const closePanels = () =>
+    setPanelView((old) => {
+      if (old) URL.revokeObjectURL(old.url);
+      return null;
+    });
+  // After the panel view turned the page: open the new page's panels too, or show it whole if it has none.
+  useEffect(() => {
+    const dir = reopen.current;
+    if (!dir || panels.page !== page) return;
+    reopen.current = null;
+    if (panels.rects.length) void openPanels(dir > 0 ? 0 : -1, panels.rects);
+    else closePanels();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panels, page]);
+  useEffect(
+    () => () => {
+      if (panelView) URL.revokeObjectURL(panelView.url);
+    },
+    [panelView],
+  );
+
+  const onSheetClick = (e: React.MouseEvent) => {
+    const c = canvas.current;
+    if (!c || panels.page !== page || !panels.rects.length) return;
+    const r = c.getBoundingClientRect();
+    const hit = panelAt(panels.rects, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+    if (hit >= 0) void openPanels(hit);
+  };
 
   // Swipe left or right on the page to turn it, unless the page is zoomed wider than the screen (then it scrolls).
   const touch = useRef<{ x: number; y: number; t: number } | null>(null);
@@ -284,6 +345,11 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
         <button className="icon" type="button" aria-label={bookmark ? 'Remove bookmark' : 'Bookmark this page'} aria-pressed={Boolean(bookmark)} onClick={() => void toggleBookmark()}>
           <BookmarkIcon filled={Boolean(bookmark)} />
         </button>
+        {panels.page === page && panels.rects.length > 0 && (
+          <button className="icon" type="button" aria-label="Read panel by panel" onClick={() => void openPanels(0)}>
+            <PanelsIcon />
+          </button>
+        )}
         <button className="icon" type="button" aria-label="Night mode" aria-pressed={night} onClick={() => setNight(!night)}>
           <MoonIcon />
         </button>
@@ -325,10 +391,26 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
             )}
           </aside>
         )}
-        <div className="sheet" ref={sheet} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+        <div className="sheet" ref={sheet} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} onClick={onSheetClick} data-panels={panels.page === page && panels.rects.length > 0}>
           {error ? <p className="meta">{error}</p> : <canvas ref={canvas} aria-label={`Page ${page} of ${total}`} role="img" />}
         </div>
       </div>
+      {panelView && (
+        <PanelView
+          src={panelView.url}
+          width={panelView.width}
+          height={panelView.height}
+          panels={panelView.rects}
+          start={panelView.start}
+          onClose={closePanels}
+          onPastEnd={(dir) => {
+            const next = pageRef.current + dir;
+            if (next < 1 || next > total) return closePanels();
+            reopen.current = dir;
+            go(next);
+          }}
+        />
+      )}
       <div className="pfoot">
         {voice && <Voicebar source={speech} lang={book.language} chapters={false} bookId={book.id} />}
         <div className="pager">

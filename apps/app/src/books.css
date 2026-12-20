@@ -246,3 +246,15 @@ textarea.input{min-height:110px;resize:vertical;padding:10px 12px;line-height:1.
 .vask,.vnote{width:min(660px,calc(100% - 24px));margin:0;padding:12px 14px;border-radius:14px;background:var(--bg2);color:var(--ink);border:1px solid var(--line);font-size:13.5px}
 .vask p{margin:0 0 10px}
 .vnote{padding:8px 14px;color:var(--mute)}
+
+/* Panel view (comics): the page zoomed onto one panel, everything else dimmed. */
+.sheet[data-panels=true] canvas{cursor:zoom-in}
+.panelview{position:fixed;inset:0;z-index:30;overflow:hidden;background:#050609;touch-action:none;user-select:none;-webkit-user-select:none;animation:fade .2s}
+.panelview img{position:absolute;left:0;top:0;max-width:none;transform-origin:0 0;transition:transform .38s cubic-bezier(.2,.8,.2,1);will-change:transform}
+.panelview .pvframe{position:absolute;border-radius:2px;box-shadow:0 0 0 200vmax rgba(5,6,9,.9);pointer-events:none;transition:left .38s cubic-bezier(.2,.8,.2,1),top .38s cubic-bezier(.2,.8,.2,1),width .38s cubic-bezier(.2,.8,.2,1),height .38s cubic-bezier(.2,.8,.2,1)}
+.panelview .pvbar{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:6px;padding:10px max(14px,env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));color:#C9CBD6;font-size:13px;font-variant-numeric:tabular-nums}
+.panelview .pvbar .icon{color:#C9CBD6}
+.panelview .pvbar .icon:hover{background:rgba(255,255,255,.08);color:#fff}
+.panelview .pvbar .sp{flex:1}
+.panelview .pvbar .btn{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.14);color:#fff}
+@media (prefers-reduced-motion: reduce){.panelview img,.panelview .pvframe{transition:none}.panelview{animation:none}}

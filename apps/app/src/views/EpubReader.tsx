@@ -7,6 +7,8 @@ import { Voicebar } from '../components/Voicebar';
 import { BackIcon, BookmarkIcon, ContentsIcon, HeadphonesIcon, InfoIcon, SearchIcon, TypeIcon } from '../icons';
 import type { OpenedBook } from '../lib/books';
 import { addNote, deleteNote, listNotes, NOTE_COLORS, updateNote, type Note, type NoteColor } from '../lib/library';
+import { PanelView } from '../components/PanelView';
+import { panelAt, panelsOf, type Rect } from '../lib/panels';
 import { attachPinch } from '../lib/pinch';
 import { useProgressSaver } from '../lib/progress';
 import { stripScripts } from '../lib/sanitize';
@@ -49,8 +51,8 @@ function bookCss(p: ReadingPrefs): string {
 }
 
 interface View extends HTMLElement {
-  book: FoliateBook & { metadata?: { language?: string | string[] } };
-  renderer: HTMLElement & { setStyles(css: string): void; nextSection(): Promise<void>; getContents(): { doc: Document; index: number }[] };
+  book: FoliateBook & { metadata?: { language?: string | string[] }; dir?: string };
+  renderer: HTMLElement & { setStyles?(css: string): void; nextSection(): Promise<void>; getContents(): { doc: Document; index: number }[] };
   lastLocation: Relocate | null;
   tts: { start(): string | undefined; next(): string | undefined; from(range: Range): string | undefined; setMark(mark: string): void } | null;
   open(book: FoliateBook): Promise<void>;
@@ -59,6 +61,8 @@ interface View extends HTMLElement {
   goToFraction(f: number): Promise<void>;
   goLeft(): Promise<void>;
   goRight(): Promise<void>;
+  next(): Promise<void>;
+  prev(): Promise<void>;
   initTTS(granularity?: string): Promise<void>;
   getCFI(index: number, range: Range): string;
   addAnnotation(a: { value: string; color?: NoteColor | null }, remove?: boolean): Promise<unknown>;
@@ -119,6 +123,25 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
   sizeRef.current = prefs.size;
   // Pinch changes the text size (the book reflows), shown in a small label while the fingers move.
   const [pinchSize, setPinchSize] = useState<number | null>(null);
+  // Comic pages (a full-page picture): tap a panel to read panel by panel.
+  const [panelView, setPanelView] = useState<{ url: string; width: number; height: number; rects: Rect[]; start: number } | null>(null);
+  async function openComicPanel(e: MouseEvent, doc: Document) {
+    const el = (e.target as Element | null)?.closest?.('img, image');
+    if (!el || doc.getSelection()?.toString()) return;
+    const r = el.getBoundingClientRect();
+    const view = doc.documentElement;
+    if (r.width * r.height < 0.5 * view.clientWidth * view.clientHeight) return; // Only a picture that fills the page.
+    // The element lives in the book's frame, so check its tag rather than instanceof (another window's classes).
+    const isImg = el.tagName.toLowerCase() === 'img';
+    const url = isImg ? (el as HTMLImageElement).currentSrc || (el as HTMLImageElement).src : (el.getAttribute('href') ?? el.getAttribute('xlink:href') ?? '');
+    if (!url) return;
+    const img = isImg && (el as HTMLImageElement).complete ? (el as HTMLImageElement) : await loadImage(url);
+    if (!img) return;
+    const rects = panelsOf(img, viewRef.current?.book?.dir === 'rtl');
+    const hit = panelAt(rects, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+    if (hit < 0) return;
+    setPanelView({ url, width: img.naturalWidth, height: img.naturalHeight, rects, start: hit });
+  }
   const [loc, setLoc] = useState<Relocate | null>(null);
   const [toc, setToc] = useState<FoliateTocItem[]>([]);
   const [panel, setPanel] = useState<'toc' | 'notes' | 'search' | 'type' | null>(null);
@@ -170,7 +193,8 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
       view.renderer.setAttribute('flow', prefs.flow);
       view.renderer.setAttribute('max-inline-size', '720px');
       view.renderer.setAttribute('gap', '6%');
-      view.renderer.setStyles(bookCss(prefs));
+      // Fixed-layout books (comics, picture books) have no styles to set: their pages show as designed.
+      view.renderer.setStyles?.(bookCss(prefs));
       view.addEventListener('relocate', (e) => {
         const d = (e as CustomEvent<Relocate>).detail;
         setLoc(d);
@@ -194,6 +218,7 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
       view.addEventListener('load', (e) => {
         const { doc, index } = (e as CustomEvent<{ doc: Document; index: number }>).detail;
         doc.addEventListener('keydown', onKey);
+        doc.addEventListener('click', (e) => void openComicPanel(e, doc));
         const pinchTo = (scale: number) => Math.round(Math.min(MAX_SIZE, Math.max(MIN_SIZE, sizeRef.current * scale)));
         attachPinch(doc, {
           move: (scale) => setPinchSize(pinchTo(scale)),
@@ -249,7 +274,7 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
     const v = viewRef.current;
     if (v?.renderer) {
       v.renderer.setAttribute('flow', prefs.flow);
-      v.renderer.setStyles(bookCss(prefs));
+      v.renderer.setStyles?.(bookCss(prefs));
     }
     if (first.current) {
       first.current = false;
@@ -417,6 +442,20 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
 
       <div className="stage" ref={stage} onClick={() => panel && setPanel(null)}>
         {error && <div className="status">{error}</div>}
+        {panelView && (
+          <PanelView
+            src={panelView.url}
+            width={panelView.width}
+            height={panelView.height}
+            panels={panelView.rects}
+            start={panelView.start}
+            onClose={() => setPanelView(null)}
+            onPastEnd={(dir) => {
+              setPanelView(null);
+              void (dir > 0 ? viewRef.current?.next() : viewRef.current?.prev());
+            }}
+          />
+        )}
         {pinchSize !== null && (
           <div className="zoomtag" role="status">
             Text size {pinchSize}px
@@ -579,4 +618,13 @@ function TocList({ items, current, go, depth = 0 }: { items: FoliateTocItem[]; c
       ))}
     </>
   );
+}
+
+function loadImage(url: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
 }
