@@ -263,7 +263,7 @@ function NikoLink({ say }: { say: (m: string) => void }) {
           <p style={{ textAlign: 'center', fontSize: 28, letterSpacing: '0.12em', margin: '8px 0' }} aria-label={[...code].join(' ')}>
             {code.slice(0, 4)}-{code.slice(4)}
           </p>
-          <p className="meta">Type this code into Superior Niko, on digibook's page. It works once, for ten minutes. Only type it into your own Superior Niko.</p>
+          <p className="meta" style={{ marginBottom: 12 }}>Type this code into Superior Niko, on digibook's page. It works once, for ten minutes. Only type it into your own Superior Niko.</p>
         </div>
       )}
     </>
