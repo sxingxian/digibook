@@ -19,6 +19,6 @@ export interface Vars {
 export type AppEnv = { Bindings: Env; Variables: Vars };
 
 /** A JSON error the front ends show as is. `code` is stable; `message` is for people. */
-export function fail(status: 400 | 401 | 403 | 404 | 409 | 503, code: string, message: string): never {
+export function fail(status: 400 | 401 | 403 | 404 | 409 | 429 | 503, code: string, message: string): never {
   throw new HTTPException(status, { res: Response.json({ error: code, message }, { status }) });
 }

@@ -198,6 +198,7 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
                 Export
               </a>
             </div>
+            <NikoLink say={say} />
             <div className="li">
               <div className="tx">
                 <p>Delete account</p>
@@ -214,6 +215,55 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
       {toast && (
         <div className="toast" role="status">
           {toast}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Superior Niko: a code to link it, or end the link (workers/api/src/routes/niko.ts). */
+function NikoLink({ say }: { say: (m: string) => void }) {
+  const [linked, setLinked] = useState(false);
+  const [code, setCode] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => void api<{ linked: boolean }>('/me/niko').then((r) => setLinked(r.linked), () => {}), []);
+  const run = async (work: () => Promise<void>) => {
+    setBusy(true);
+    await work().catch((err) => say(err instanceof ApiError ? err.message : 'That did not work. Try again.'));
+    setBusy(false);
+  };
+  const make = () => run(async () => setCode((await api<{ code: string }>('/me/niko', { method: 'POST', body: {} })).code));
+  const end = () =>
+    run(async () => {
+      await api('/me/niko', { method: 'DELETE' });
+      setLinked(false);
+      setCode(null);
+      say('Superior Niko is unlinked');
+    });
+  return (
+    <>
+      <div className="li">
+        <div className="tx">
+          <p>Superior Niko{linked ? ' · Linked' : ''}</p>
+          <span>It can tell you which books you're reading and how far you are. It never sees the text, your highlights or your notes, and can't change anything.</span>
+        </div>
+        <span className="acts tight">
+          <button className="btn" type="button" disabled={busy} onClick={() => void make()}>
+            {code ? 'New code' : 'Make a code'}
+          </button>
+          {linked && (
+            <button className="btn danger" type="button" disabled={busy} onClick={() => void end()}>
+              End the link
+            </button>
+          )}
+        </span>
+      </div>
+      {code && (
+        <div role="status">
+          <p style={{ textAlign: 'center', fontSize: 28, letterSpacing: '0.12em', margin: '8px 0' }} aria-label={[...code].join(' ')}>
+            {code.slice(0, 4)}-{code.slice(4)}
+          </p>
+          <p className="meta">Type this code into Superior Niko, on digibook's page. It works once, for ten minutes. Only type it into your own Superior Niko.</p>
         </div>
       )}
     </>
