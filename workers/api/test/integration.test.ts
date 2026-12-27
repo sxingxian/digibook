@@ -134,6 +134,62 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     expect(ev).toBeTruthy();
   });
 
+  it('lets a reader link Superior Niko, which hears what they are reading and nothing else', async () => {
+    const mine = (method: string) => call('app', '/api/me/niko', { method, cookie: owner, ...(method === 'POST' ? { body: '{}' } : {}) });
+    const server = (path: string, token: string | null, body?: unknown, method = 'POST') =>
+      call('app', `/api/niko${path}`, { method, headers: token ? { Authorization: `Bearer ${token}` } : {}, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const ask = async (token: string, name?: string) => (await server('/ask', token, { ask: 'reading', name, tz: -480 })).json();
+    expect((await call('app', '/api/me/niko', { method: 'POST', body: '{}' })).status).toBe(401);
+
+    const { code } = (await (await mine('POST')).json()) as { code: string };
+    expect(code).toMatch(/^[2-9A-HJKMNP-Z]{8}$/);
+    const typed = { code: `${code.slice(0, 4)}-${code.slice(4)}`.toLowerCase() };
+    const { token } = (await (await server('/exchange', null, typed)).json()) as { token: string };
+    expect(token).toMatch(/^[\w-]{43}$/);
+    expect(JSON.stringify(await sql`select * from niko_links`)).not.toMatch(new RegExp(`${code}|${token}`));
+    expect((await server('/exchange', null, typed)).status).toBe(400); // once
+    const second = (await (await mine('POST')).json()) as { code: string };
+    await sql`update niko_links set code_expires_at = now() - interval '1 second'`;
+    expect((await server('/exchange', null, second)).status).toBe(400); // ten minutes
+    expect(await (await mine('GET')).json()).toEqual({ linked: true });
+
+    expect(await ask(token)).toEqual({ say: 'You’re not in the middle of a book in digibook.', rows: [] });
+    const [me] = await sql<{ id: string }[]>`select id from users where email = 'owner@example.com'`;
+    await sql.begin(async (tx) => {
+      await tx`select set_config('app.user_id', ${me!.id}, true)`;
+      for (const [title, authors, progress, ago] of [['Dune', 'Frank Herbert', 0.42, 1], ['Emma', '', 0.1, 2], ['Kim', 'Rudyard Kipling', 1, 3], ['Unopened', '', null, 4]] as const) {
+        const [b] = await tx<{ id: string }[]>`insert into books (owner_id, source_id, object_key, format, title, authors, size_bytes, chunk_size, dek_wrapped, nonce, status)
+          select ${me!.id}, id, 'secret/key', 'epub', ${title}, ${authors}, 1, 8388608, '\\x00', '\\x000000000000000000000000', 'ready' from storage_sources where owner_id is null returning id`;
+        if (progress !== null) await tx`insert into reading_progress (user_id, book_id, locator, progress, updated_at) values (${me!.id}, ${b!.id}, 'secret-place', ${progress}, now() - make_interval(hours => ${ago}))`;
+      }
+    });
+    const all = { say: 'You’re reading Dune by Frank Herbert, and you’re 42% through. You have 2 books on the go.', rows: [['Dune', '42%'], ['Emma', '10%']] };
+    expect(await ask(token)).toEqual(all);
+    expect(await ask(token, ' emma ')).toEqual({ say: 'You’re 10% through Emma.', rows: [] });
+    expect(await ask(token, 'Kim')).toEqual({ say: 'You’ve finished Kim by Rudyard Kipling.', rows: [] });
+    expect(await ask(token, 'Ulysses')).toEqual({ say: 'You haven’t opened a book called “Ulysses” in digibook.', rows: [] });
+
+    const status = async (t: string | null) => (await server('/ask', t, { ask: 'reading' })).status;
+    expect([await status(null), await status('x'.repeat(43)), await status('short')]).toEqual([401, 401, 401]);
+    expect((await server('/ask', token, { ask: 'delete' })).status).toBe(400);
+    expect((await call('app', '/api/books', { headers: { Authorization: `Bearer ${token}` } })).status).toBe(401); // it opens nothing else
+    expect((await call('landing', '/api/niko/ask', { method: 'POST', body: '{"ask":"reading"}', headers: { Authorization: `Bearer ${token}` } })).status).toBe(404);
+    await sql`update niko_links set asked = 120, hour = date_trunc('hour', now())`;
+    expect(await status(token)).toBe(429);
+    await sql`update niko_links set hour = now() - interval '1 hour'`;
+    await sql`update users set banned = true where id = ${me!.id}`;
+    expect(await status(token)).toBe(401);
+    await sql`update users set banned = false where id = ${me!.id}`;
+    expect(await status(token)).toBe(200);
+    expect((await server('', token, undefined, 'DELETE')).status).toBe(200);
+    expect(await status(token)).toBe(401);
+
+    await sql.begin(async (tx) => {
+      await tx`select set_config('app.user_id', ${me!.id}, true)`;
+      await tx`delete from books`;
+    });
+  });
+
   it('does not accept an app session on the admin site', async () => {
     const res = await call('admin', '/admin/api/admin/overview', { cookie: owner.replace('digibook.', 'digibook-admin.'), access: 'owner@example.com' });
     expect(res.status).toBe(401);

@@ -12,6 +12,7 @@ import { ttsRoutes } from './routes/tts';
 import { bookRoutes } from './routes/books';
 import { storageRoutes } from './routes/storage';
 import { meRoutes } from './routes/me';
+import { meNikoRoutes, nikoRoutes } from './routes/niko';
 import { publicRoutes } from './routes/public';
 
 const SURFACES: readonly Surface[] = ['app', 'admin', 'landing'];
@@ -66,7 +67,9 @@ async function loadSession(c: import('hono').Context<AppEnv>, next: () => Promis
 }
 
 api.route('/', publicRoutes);
+api.route('/me/niko', meNikoRoutes);
 api.route('/me', meRoutes);
+api.route('/niko', nikoRoutes);
 api.route('/admin', adminRoutes);
 api.route('/books', bookRoutes);
 api.route('/storage', storageRoutes);
