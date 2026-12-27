@@ -153,7 +153,7 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     expect((await server('/exchange', null, second)).status).toBe(400); // ten minutes
     expect(await (await mine('GET')).json()).toEqual({ linked: true });
 
-    expect(await ask(token)).toEqual({ say: 'You’re not in the middle of a book in digibook.', rows: [] });
+    expect(await ask(token)).toEqual({ say: 'You’re not in the middle of a book in digibook.', rows: [], next: 'library' });
     const [me] = await sql<{ id: string }[]>`select id from users where email = 'owner@example.com'`;
     await sql.begin(async (tx) => {
       await tx`select set_config('app.user_id', ${me!.id}, true)`;
