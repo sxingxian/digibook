@@ -5,6 +5,7 @@ import { StoragePanel } from '../components/StoragePanel';
 import { describeAgent, endSession, getBilling, listSessions, notesExportUrl, openPortal, price, startCheckout, type BillingPlan, type PlanState, type SessionRow } from '../lib/library';
 import { clearOffline } from '../lib/offline';
 import { useInstall } from '../lib/pwa';
+import { nikoAsked, showNiko } from '../lib/superior-niko';
 import { READING_DEFAULTS, THEMES, type ReadingPrefs } from './EpubReader';
 
 interface Passkey {
@@ -221,7 +222,7 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
   );
 }
 
-/** Superior Niko: a code to link it, or end the link (workers/api/src/routes/niko.ts). */
+/** Superior Niko: a code to link it, or end the link (workers/api/src/routes/niko.ts). Only for someone who came from there, or is linked. */
 function NikoLink({ say }: { say: (m: string) => void }) {
   const [linked, setLinked] = useState(false);
   const [code, setCode] = useState<string | null>(null);
@@ -240,9 +241,10 @@ function NikoLink({ say }: { say: (m: string) => void }) {
       setCode(null);
       say('Superior Niko is unlinked');
     });
+  if (!linked && !nikoAsked()) return null;
   return (
     <>
-      <div className="li">
+      <div className="li" ref={showNiko}>
         <div className="tx">
           <p>Superior Niko{linked ? ' · Linked' : ''}</p>
           <span>It can tell you which books you're reading and how far you are. It never sees the text, your highlights or your notes, and can't change anything.</span>

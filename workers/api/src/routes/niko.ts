@@ -95,7 +95,7 @@ async function holder(c: C): Promise<string> {
 const plain = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
 const FINISHED = 0.995; // as the Library page has it
 
-async function reading(c: C, userId: string, name: string): Promise<{ say: string; rows: [string, string][] }> {
+async function reading(c: C, userId: string, name: string): Promise<{ say: string; rows: [string, string][]; /** What Superior Niko may offer next, by a name it knows. */ next?: 'library' }> {
   // shortcut: looks at the 200 books opened last; search by title in SQL when someone has opened more.
   const opened = await asUser(c.get('db'), userId, (tx) =>
     tx
@@ -115,7 +115,7 @@ async function reading(c: C, userId: string, name: string): Promise<{ say: strin
     return { say: b.progress >= FINISHED ? `You’ve finished ${by(b)}.` : `You’re ${far(b.progress)} through ${by(b)}.`, rows: [] };
   }
   const now = opened.filter((b) => b.progress < FINISHED);
-  if (!now[0]) return { say: 'You’re not in the middle of a book in digibook.', rows: [] };
+  if (!now[0]) return { say: 'You’re not in the middle of a book in digibook.', rows: [], next: 'library' };
   return {
     say: `You’re reading ${by(now[0])}, and you’re ${far(now[0].progress)} through.${now.length > 1 ? ` You have ${now.length} books on the go.` : ''}`,
     rows: now.length > 1 ? now.slice(0, 10).map((b) => [b.title, far(b.progress)]) : [],

@@ -4,6 +4,7 @@ import { LibraryIcon, SettingsIcon, UploadIcon } from './icons';
 import type { PlanState } from './lib/library';
 import { flushProgress } from './lib/offline';
 import { useAppUpdated } from './lib/pwa';
+import { nikoAsked } from './lib/superior-niko';
 import { go, link, usePath } from './router';
 import { Library } from './views/Library';
 import { Read } from './views/Read';
@@ -80,7 +81,7 @@ export function App() {
   useEffect(() => {
     if (isPending || offlineMe) return;
     if (!session && path !== '/sign-in') go(`/sign-in${location.search}`, true);
-    if (session && path === '/sign-in') go('/', true);
+    if (session && path === '/sign-in') go(nikoAsked() ? '/settings#superior-niko' : '/', true);
   }, [isPending, session, path, offlineMe]);
 
   const user = me ?? offlineMe;
