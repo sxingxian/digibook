@@ -134,7 +134,7 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     expect(ev).toBeTruthy();
   });
 
-  it('lets a reader link Superior Niko, which hears what they are reading and nothing else', async () => {
+  it('lets a reader link Superior Niko, which hears what they are reading and, with a new code, their highlights', async () => {
     const mine = (method: string) => call('app', '/api/me/niko', { method, cookie: owner, ...(method === 'POST' ? { body: '{}' } : {}) });
     const server = (path: string, token: string | null, body?: unknown, method = 'POST') =>
       call('app', `/api/niko${path}`, { method, headers: token ? { Authorization: `Bearer ${token}` } : {}, ...(body ? { body: JSON.stringify(body) } : {}) });
@@ -168,6 +168,20 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     expect(await ask(token, ' emma ')).toEqual({ say: 'You’re 10% through Emma.', rows: [] });
     expect(await ask(token, 'Kim')).toEqual({ say: 'You’ve finished Kim by Rudyard Kipling.', rows: [] });
     expect(await ask(token, 'Ulysses')).toEqual({ say: 'You haven’t opened a book called “Ulysses” in digibook.', rows: [] });
+
+    const asks = async (name?: string) => (await server('/ask', token, { ask: 'notes', name })).json();
+    expect(await asks()).toEqual({ say: 'You haven’t highlighted anything in digibook yet.', rows: [] });
+    await sql.begin(async (tx) => {
+      await tx`select set_config('app.user_id', ${me!.id}, true)`;
+      for (const [title, quote, note, ago] of [['Dune', 'Fear is the mind-killer', 'Say this before the exam', 1], ['Emma', 'Handsome, clever', '', 2]] as const)
+        await tx`insert into annotations (user_id, book_id, kind, locator, quote, note, created_at) select ${me!.id}, id, 'highlight', 'secret-place', ${quote}, ${note}, now() - make_interval(hours => ${ago}) from books where title = ${title}`;
+    });
+    expect(await asks()).toMatchObject({ say: 'Your last highlight is in Dune: “Fear is the mind-killer”; your note: Say this before the exam. There are 2 in all.', rows: [['Dune', expect.any(String)], ['Emma', '“Handsome, clever”']] });
+    expect(await asks('EMMA')).toEqual({ say: 'Your last highlight is in Emma: “Handsome, clever”.', rows: [] });
+    expect(JSON.stringify([await asks(), await ask(token)])).not.toContain('secret');
+    await sql`update niko_links set everything = false`; // as links from before are
+    expect(await asks()).toMatchObject({ say: expect.stringContaining('new code'), rows: [] });
+    expect(await ask(token)).toEqual(all);
 
     const status = async (t: string | null) => (await server('/ask', t, { ask: 'reading' })).status;
     expect([await status(null), await status('x'.repeat(43)), await status('short')]).toEqual([401, 401, 401]);
