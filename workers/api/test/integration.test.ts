@@ -130,6 +130,9 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     owner = r.cookie;
     const me = await call('app', '/api/me', { cookie: owner });
     expect(((await me.json()) as { user: { role: string } }).user.role).toBe('owner');
+    const prefs = (readingPrefs: unknown) => call('app', '/api/me', { method: 'PATCH', cookie: owner, body: JSON.stringify({ readingPrefs }) });
+    expect((await prefs({ theme: 'cover', coverColor: false })).status).toBe(200);
+    expect((await prefs({ theme: 'plaid' })).status).toBe(400);
     const [ev] = await sql`select action from audit_events where action = 'auth.sign_in'`;
     expect(ev).toBeTruthy();
   });

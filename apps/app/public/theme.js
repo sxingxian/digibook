@@ -1,4 +1,4 @@
-// Runs before first paint (a blocking script in <head>) so the saved theme never flashes. A file, not inline, so the
-// Content-Security-Policy can stay script-src 'self'. Same key as packages/ui/src/theme.ts. It also sets the status bar
-// colour to match a theme picked in the app (the theme-color tags above this script follow the device otherwise).
-try{var t=localStorage.getItem("db-theme");if(t==="light"||t==="dark"){document.documentElement.dataset.theme=t;document.querySelectorAll('meta[name="theme-color"]').forEach(function(m){m.content=t==="light"?"#FAFAF7":"#0A0B10"})}}catch(e){}
+// Runs before first paint (a blocking script in <head>) so the saved theme and book colours never flash. A file, not
+// inline, so the Content-Security-Policy can stay script-src 'self'. Same keys as packages/ui/src/theme.ts and
+// src/lib/room.ts, which repaint once the app has loaded. The status bar gets the ground colour too.
+try{var d=document,e=d.documentElement,t=localStorage.getItem("db-theme"),r=localStorage.getItem("db-plain")?["#0a0b10","#ecebf2","#fafaf7","#14151b"]:JSON.parse(localStorage.getItem("db-room")||"null")||["#141a36","#e3e8ff","#d3dbff","#12172e"];if(t==="light"||t==="dark")e.dataset.theme=t;if(r.length===4&&r.every(function(c){return/^#[0-9a-f]{6}$/.test(c)})){["--dg","--di","--lg","--li"].forEach(function(v,i){e.style.setProperty(v,r[i])});d.querySelectorAll('meta[name="theme-color"]').forEach(function(m){m.content=r[(t==="light"||t==="dark"?t==="dark":m.media.includes("dark"))?0:2]})}}catch(x){}

@@ -1,7 +1,8 @@
 import { ApiError, formatBytes } from '@digibook/ui';
 import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { Progress, Ribbon } from '../components/Bits';
 import { Cover } from '../components/Cover';
-import { LockIcon, UploadIcon } from '../icons';
+import { LockIcon } from '../icons';
 import { listSources, uploadBook, type Source } from '../lib/books';
 import { inspectBook, MAX_BOOK_BYTES } from '../lib/inspect';
 import { link } from '../router';
@@ -81,83 +82,80 @@ export function Upload() {
   const target = sources?.find((s) => s.id === sourceId);
 
   return (
-    <>
-      <div className="top page">
-        <b style={{ fontWeight: 500 }}>Add books</b>
-      </div>
-      <div className="scroll">
-        <h1>Add books</h1>
-        <p className="sub">EPUB or PDF up to {formatBytes(MAX_BOOK_BYTES)} each, without DRM.</p>
-        <div className="two">
-          <div>
-            <label
-              className={`drop${over ? ' over' : ''}`}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setOver(true);
-              }}
-              onDragLeave={() => setOver(false)}
-              onDrop={onDrop}
-              aria-disabled={!sourceId}
-            >
-              <UploadIcon />
-              <strong>Drop books here</strong>
-              <span>or choose EPUB and PDF files from this device</span>
-              <input
-                className="sr"
-                type="file"
-                multiple
-                accept=".epub,.pdf,application/epub+zip,application/pdf"
-                disabled={!sourceId}
-                onChange={(e) => {
-                  if (e.target.files?.length) add(e.target.files);
-                  e.target.value = '';
-                }}
-              />
-            </label>
-            {items.length > 0 && (
-              <div className="queue" aria-live="polite">
-                {items.map((it) => (
-                  <QueueItem key={it.key} item={it} />
-                ))}
-              </div>
-            )}
+    <main className="scroll add">
+      <label
+        className={`drop${over ? ' over' : ''}`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={onDrop}
+        aria-disabled={!sourceId}
+      >
+        <h1>
+          <span className="mouse">
+            Drop books here <Ribbon /> or choose them from this device.
+          </span>
+          <span className="touch">
+            Choose books <Ribbon /> from this device.
+          </span>
+        </h1>
+        <span className="do">
+          <span className="btn pri big">Choose files</span>
+          <span className="sub">EPUB and PDF without DRM, up to {formatBytes(MAX_BOOK_BYTES)} each</span>
+        </span>
+        <input
+          className="sr"
+          type="file"
+          multiple
+          aria-label="Choose EPUB and PDF files"
+          accept=".epub,.pdf,application/epub+zip,application/pdf"
+          disabled={!sourceId}
+          onChange={(e) => {
+            if (e.target.files?.length) add(e.target.files);
+            e.target.value = '';
+          }}
+        />
+      </label>
+      <section>
+        {sources === null ? (
+          <p className="meta">Loading your storage…</p>
+        ) : usable.length === 0 ? (
+          <div className="nostore">
+            <h2>Connect storage first</h2>
+            <p className="meta">
+              Hosted storage is not available on your account yet. Connect your own S3-compatible storage, such as a NAS through Cloudflare Tunnel or a Backblaze B2 bucket, and your books go there.
+            </p>
+            <a className="btn pri" href="/settings#storage" onClick={link}>
+              Connect storage
+            </a>
           </div>
-          <div className="panel">
-            <h2>Where should these go?</h2>
-            {sources === null ? (
-              <p className="meta">Loading your storage…</p>
-            ) : usable.length === 0 ? (
-              <>
-                <p className="meta" style={{ marginTop: 0 }}>
-                  Hosted storage is not available on your account yet. Connect your own S3-compatible storage, such as a NAS through Cloudflare Tunnel or a Backblaze B2 bucket, and your books go there.
-                </p>
-                <a className="btn pri" href="/settings#storage" onClick={link}>
-                  Connect storage
-                </a>
-              </>
-            ) : (
-              <div className="field">
-                <label htmlFor="dest">Storage</label>
-                <select id="dest" value={sourceId} onChange={(e) => setSourceId(e.target.value)}>
-                  {usable.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                      {s.kind === 'r2' ? '' : s.status === 'ok' ? ' · healthy' : ' · failing its check'}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-            {target?.status === 'failing' && <p className="error">This source failed its last check. Uploads may not work until it is fixed in Settings.</p>}
-            <div className="note">
-              <LockIcon />
-              <span>Each book is encrypted on this device with its own key before it is stored. Files that fail a check are never uploaded.</span>
-            </div>
+        ) : (
+          <div className="dest">
+            <label htmlFor="dest">Keep these books in</label>
+            <select id="dest" value={sourceId} onChange={(e) => setSourceId(e.target.value)}>
+              {usable.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                  {s.kind === 'r2' ? '' : s.status === 'ok' ? ', healthy' : ', failing its check'}
+                </option>
+              ))}
+            </select>
           </div>
+        )}
+        {target?.status === 'failing' && <p className="error">This source failed its last check. Uploads may not work until it is fixed in Settings.</p>}
+        <div className="queue" aria-live="polite">
+          {items.map((it) => (
+            <QueueItem key={it.key} item={it} />
+          ))}
         </div>
-      </div>
-    </>
+        <div className="note">
+          <LockIcon />
+          <span>Each book is encrypted on this device with its own key before it is stored. Files that fail a check are never uploaded.</span>
+        </div>
+      </section>
+    </main>
   );
 }
 
@@ -180,20 +178,18 @@ function QueueItem({ item }: { item: Item }) {
       <div>
         <p>{item.title ?? item.file.name}</p>
         <span>
-          {formatBytes(item.file.size)} · {detail}
+          {item.state === 'refused' ? detail : `${formatBytes(item.file.size)}, ${detail}`}
         </span>
         {item.state === 'uploading' && (
-          <div className="pbar" role="progressbar" aria-label={`Uploading ${item.file.name}`} aria-valuenow={Math.round(item.progress * 100)}>
-            <i style={{ width: `${Math.max(3, item.progress * 100)}%` }} />
-          </div>
+          <Progress value={item.progress} label={`Uploading ${item.file.name}`} />
         )}
       </div>
       {item.state === 'added' ? (
-        <a className="st ok" href={`/read/${item.bookId}`} onClick={link}>
+        <a className="btn pri" href={`/read/${item.bookId}`} onClick={link}>
           Read
         </a>
       ) : (
-        <span className={`st${item.state === 'refused' ? ' bad' : item.state === 'uploading' ? ' warn' : ''}`}>
+        <span className={`st${item.state === 'refused' ? ' bad' : ''}`}>
           {item.state === 'uploading' ? `${Math.round(item.progress * 100)}%` : LABEL[item.state]}
         </span>
       )}

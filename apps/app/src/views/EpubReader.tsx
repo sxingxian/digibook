@@ -1,21 +1,26 @@
-import { api } from '@digibook/ui';
+import { api, type Theme as AppTheme } from '@digibook/ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import literata from '@fontsource-variable/literata/files/literata-latin-wght-normal.woff2?url';
 import inter from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url';
+import { ThemeButton } from '../components/Bits';
+import { ChapterBar } from '../components/ChapterBar';
 import { ColorDots, NoteEditor, NotesList, SearchPanel, type SearchHit } from '../components/ReaderPanels';
 import { Voicebar } from '../components/Voicebar';
-import { BackIcon, BookmarkIcon, ContentsIcon, HeadphonesIcon, InfoIcon, SearchIcon, TypeIcon } from '../icons';
+import { BackIcon, BookmarkIcon, CloseIcon, ContentsIcon, HeadphonesIcon, InfoIcon, SearchIcon, TypeIcon } from '../icons';
 import type { OpenedBook } from '../lib/books';
 import { addNote, deleteNote, listNotes, NOTE_COLORS, updateNote, type Note, type NoteColor } from '../lib/library';
 import { PanelView } from '../components/PanelView';
 import { panelAt, panelsOf, type Rect } from '../lib/panels';
 import { attachPinch } from '../lib/pinch';
+import { passageAt, savePlace } from '../lib/place';
 import { useProgressSaver } from '../lib/progress';
+import { useRoom } from '../lib/room';
 import { stripScripts } from '../lib/sanitize';
 import { sentences, type Sentence, type SpeechSource } from '../lib/voice';
 import { link } from '../router';
+import { minutes } from './Reading';
 
-type Theme = 'paper' | 'sepia' | 'night' | 'black';
+type Theme = 'cover' | 'paper' | 'sepia' | 'night' | 'black';
 export interface ReadingPrefs {
   theme: Theme;
   size: number;
@@ -25,24 +30,40 @@ export interface ReadingPrefs {
 }
 const MIN_SIZE = 14;
 const MAX_SIZE = 30;
-export const READING_DEFAULTS: ReadingPrefs = { theme: 'paper', size: 19, spacing: 1.6, font: 'book', flow: 'paginated' };
-export const THEMES: [Theme, string, string, string][] = [
+export const READING_DEFAULTS: ReadingPrefs = { theme: 'cover', size: 19, spacing: 1.6, font: 'book', flow: 'paginated' };
+export const FONTS = { book: "Book's own", literata: 'Literata', inter: 'Inter' } as const;
+const THEMES: [Theme, string, string, string][] = [
+  ['cover', 'Cover', 'var(--g)', 'var(--i)'],
   ['paper', 'Paper', '#FAFAF7', '#1d1d22'],
   ['sepia', 'Sepia', '#F3EAD8', '#3b2f22'],
   ['night', 'Night', '#14161D', '#D9D8E0'],
   ['black', 'Black', '#000000', '#C9C8D0'],
 ];
 
-function bookCss(p: ReadingPrefs): string {
-  const [, , bg, ink] = THEMES.find((t) => t[0] === p.theme)!;
-  const dark = p.theme === 'night' || p.theme === 'black';
+export function PageColours({ value, onPick }: { value: Theme; onPick: (t: Theme) => void }) {
+  return (
+    <div className="pages" role="group" aria-label="Page colour">
+      {THEMES.map(([id, label, bg, ink]) => (
+        <button key={id} type="button" aria-pressed={value === id} style={{ background: bg, color: ink }} onClick={() => onPick(id)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The book's own page is another document, so it gets a real ink: `room` is what useRoom gives. The page colour shows through from .reader. */
+function bookCss(p: ReadingPrefs, room: string): string {
+  const [, text, mode] = room.split(' ');
+  const ink = p.theme === 'cover' ? text : THEMES.find((t) => t[0] === p.theme)![3];
+  const dark = p.theme === 'cover' ? mode === 'dark' : p.theme === 'night' || p.theme === 'black';
   const family = p.font === 'literata' ? 'Literata, Georgia, serif' : p.font === 'inter' ? 'Inter, system-ui, sans-serif' : '';
   return `
     @font-face { font-family: Literata; src: url("${new URL(literata, location.href)}") format("woff2"); font-weight: 200 900; font-display: swap; }
     @font-face { font-family: Inter; src: url("${new URL(inter, location.href)}") format("woff2"); font-weight: 100 900; font-display: swap; }
-    html { touch-action: pan-x pan-y; color-scheme: ${dark ? 'dark' : 'light'}; background: ${bg}; color: ${ink}; font-size: ${p.size}px; }
+    html { touch-action: pan-x pan-y; color-scheme: ${dark ? 'dark' : 'light'}; background: transparent; color: ${ink}; font-size: ${p.size}px; }
     body { background: transparent !important; ${dark ? `color: ${ink} !important;` : ''} }
-    ${dark ? `a:link { color: #9db0ff !important; } body * { background-color: transparent !important; color: inherit !important; }` : ''}
+    ${dark ? `a:link { color: ${p.theme === 'cover' ? ink : '#9db0ff'} !important; } body * { background-color: transparent !important; color: inherit !important; }` : ''}
     p, li, blockquote, dd, div { line-height: ${p.spacing} !important; }
     ${family ? `body, p, li, blockquote, dd, div, span { font-family: ${family} !important; }` : ''}
     img, svg, video { max-width: 100%; height: auto; }
@@ -64,6 +85,7 @@ interface View extends HTMLElement {
   next(): Promise<void>;
   prev(): Promise<void>;
   initTTS(granularity?: string): Promise<void>;
+  getSectionFractions(): number[];
   getCFI(index: number, range: Range): string;
   addAnnotation(a: { value: string; color?: NoteColor | null }, remove?: boolean): Promise<unknown>;
   deleteAnnotation(a: { value: string }): Promise<unknown>;
@@ -114,7 +136,21 @@ function ssmlSentences(ssml: string | undefined, view: View, lang: string | null
   return out;
 }
 
-export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: OpenedBook; onInfo: () => void; prefs: Partial<ReadingPrefs>; onPrefs: (p: ReadingPrefs) => void }) {
+export function EpubReader({
+  book,
+  onInfo,
+  prefs: saved,
+  onPrefs,
+  onTheme,
+  listen,
+}: {
+  book: OpenedBook;
+  onInfo: () => void;
+  prefs: Partial<ReadingPrefs>;
+  onPrefs: (p: ReadingPrefs) => void;
+  onTheme: (t: AppTheme) => void;
+  listen: boolean;
+}) {
   const root = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const viewRef = useRef<View | null>(null);
@@ -142,10 +178,12 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
     if (hit < 0) return;
     setPanelView({ url, width: img.naturalWidth, height: img.naturalHeight, rects, start: hit });
   }
+  const room = useRoom();
   const [loc, setLoc] = useState<Relocate | null>(null);
+  const [starts, setStarts] = useState<number[]>([]);
   const [toc, setToc] = useState<FoliateTocItem[]>([]);
   const [panel, setPanel] = useState<'toc' | 'notes' | 'search' | 'type' | null>(null);
-  const [voice, setVoice] = useState(false);
+  const [voice, setVoice] = useState(listen);
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
   const [pop, setPop] = useState<Pop | null>(null);
@@ -213,12 +251,13 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
       // Page turns slide, like turning a page, instead of jumping.
       view.renderer.setAttribute('animated', '');
       // Fixed-layout books (comics, picture books) have no styles to set: their pages show as designed.
-      view.renderer.setStyles?.(bookCss(prefs));
+      view.renderer.setStyles?.(bookCss(prefs, room));
       view.addEventListener('relocate', (e) => {
         const d = (e as CustomEvent<Relocate>).detail;
         setLoc(d);
         setPop(null);
         save(d.cfi, d.fraction);
+        savePlace(book.id, { locator: d.cfi, progress: d.fraction, label: d.tocItem?.label?.trim() ?? '', left: d.time?.total, ...passageAt(d.range, book.language) });
         prefetch(view!.renderer.getContents()[0]?.index);
       });
       // Highlights: drawn on each section's overlay as it loads, and tappable.
@@ -263,6 +302,7 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
         doc.addEventListener('keyup', (k) => k.shiftKey && onSelect());
       });
       setToc(parsed.toc ?? []);
+      setStarts(view.getSectionFractions());
       await view.init({ lastLocation: book.locator, showTextStart: !book.locator });
     })().catch(() => !cancelled && setError("This book couldn't be opened. The file may be damaged."));
     const onKey = (e: KeyboardEvent) => {
@@ -295,8 +335,10 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
     const v = viewRef.current;
     if (v?.renderer) {
       v.renderer.setAttribute('flow', prefs.flow);
-      v.renderer.setStyles?.(bookCss(prefs));
+      v.renderer.setStyles?.(bookCss(prefs, room));
     }
+  }, [prefs, room]);
+  useEffect(() => {
     if (first.current) {
       first.current = false;
       return;
@@ -428,12 +470,11 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
   };
   const set = (p: Partial<ReadingPrefs>) => setPrefs((x) => ({ ...x, ...p }));
   const pct = Math.round((loc?.fraction ?? book.progress ?? 0) * 100);
-  const minutesLeft = loc?.time ? Math.round(loc.time.section) : null;
 
   return (
     <div className="reader" data-t={prefs.theme} ref={root}>
       <div className="rtop">
-        <a className="icon" href="/" onClick={link} aria-label="Back to library">
+        <a className="icon" href="/" onClick={link} aria-label="Back">
           <BackIcon />
         </a>
         <button className="icon" type="button" aria-label="Contents and notes" aria-expanded={panel === 'toc' || panel === 'notes'} onClick={() => openPanel(panel === 'notes' ? 'notes' : 'toc')}>
@@ -449,17 +490,21 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
         <button className="icon" type="button" aria-label={bookmark ? 'Remove bookmark' : 'Bookmark this page'} aria-pressed={Boolean(bookmark)} onClick={() => void toggleBookmark()}>
           <BookmarkIcon filled={Boolean(bookmark)} />
         </button>
-        <button className="icon" type="button" aria-label="Read aloud" aria-pressed={voice} onClick={() => setVoice(!voice)}>
+        <button className="icon onlyxs" type="button" aria-label="Read aloud" aria-pressed={voice} onClick={() => setVoice(!voice)}>
           <HeadphonesIcon />
         </button>
-        <button className="icon" type="button" aria-label="Text and theme" aria-expanded={panel === 'type'} onClick={() => openPanel('type')}>
+        <button className="icon" type="button" aria-label="Text and page colour" aria-expanded={panel === 'type'} onClick={() => openPanel('type')}>
           <TypeIcon />
         </button>
+        <ThemeButton onTheme={onTheme} className="hidexs" />
         <button className="icon hidexs" type="button" aria-label="Book details" onClick={onInfo}>
           <InfoIcon />
         </button>
       </div>
       {bookmark && <span className="rbm" aria-hidden="true" />}
+      {/* The pages behind you and ahead of you, as the edges of the book block. */}
+      <span className="edge" aria-hidden="true" style={{ width: Math.round((loc?.fraction ?? 0) * 20) * 4 }} />
+      <span className="edge right" aria-hidden="true" style={{ width: Math.round((1 - (loc?.fraction ?? 0)) * 20) * 4 }} />
 
       <div className="stage" ref={stage} onClick={() => panel && setPanel(null)}>
         {error && <div className="status">{error}</div>}
@@ -485,16 +530,22 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
       </div>
 
       {(panel === 'toc' || panel === 'notes') && (
-        <nav className="pop left toc" aria-label={panel === 'toc' ? 'Contents' : 'Bookmarks and highlights'}>
+        <nav className="pop drawer toc" aria-label={panel === 'toc' ? 'Contents' : 'Bookmarks and highlights'}>
+          <div className="sheethead">
+            <h2>{book.title}</h2>
+            <button type="button" className="icon onlyxs" aria-label="Book details" onClick={onInfo}>
+              <InfoIcon />
+            </button>
+            <button type="button" className="icon" aria-label="Close" onClick={() => setPanel(null)}>
+              <CloseIcon />
+            </button>
+          </div>
           <div className="seg tabs" role="group" aria-label="Show">
             <button type="button" aria-pressed={panel === 'toc'} onClick={() => setPanel('toc')}>
               Contents
             </button>
             <button type="button" aria-pressed={panel === 'notes'} onClick={() => setPanel('notes')}>
-              Notes{notes.length ? ` (${notes.length})` : ''}
-            </button>
-            <button type="button" className="icon sm onlyxs" aria-label="Book details" onClick={onInfo}>
-              <InfoIcon />
+              Notes{notes.length ? `, ${notes.length}` : ''}
             </button>
           </div>
           {panel === 'toc' ? (
@@ -525,21 +576,21 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
         </nav>
       )}
       {panel === 'search' && (
-        <div className="pop left wide">
+        <div className="pop drawer">
+          <div className="sheethead">
+            <h2>Search in this book</h2>
+            <button type="button" className="icon" aria-label="Close" onClick={() => openPanel('search')}>
+              <CloseIcon />
+            </button>
+          </div>
           <SearchPanel run={runSearch} onClear={() => viewRef.current?.clearSearch()} go={(h) => void viewRef.current?.goTo(String(h.target))} />
         </div>
       )}
       {panel === 'type' && (
-        <div className="pop right" role="dialog" aria-label="Text and theme">
+        <div className="pop right" role="dialog" aria-labelledby="tp-h">
+          <h2 id="tp-h">Text and page</h2>
           <div className="row">
-            <h4>Theme</h4>
-            <div className="sw">
-              {THEMES.map(([id, label, bg, ink]) => (
-                <button key={id} type="button" aria-pressed={prefs.theme === id} style={{ background: bg, color: ink }} onClick={() => set({ theme: id })}>
-                  {label}
-                </button>
-              ))}
-            </div>
+            <PageColours value={prefs.theme} onPick={(theme) => set({ theme })} />
           </div>
           <div className="row">
             <h4>
@@ -558,7 +609,7 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
             <div className="seg" role="group" aria-label="Font">
               {(['book', 'literata', 'inter'] as const).map((f) => (
                 <button key={f} type="button" aria-pressed={prefs.font === f} onClick={() => set({ font: f })}>
-                  {f === 'book' ? 'Book' : f === 'literata' ? 'Literata' : 'Inter'}
+                  {FONTS[f]}
                 </button>
               ))}
             </div>
@@ -590,14 +641,14 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
                   setEditing({ quote: text, note: '', save: (t) => (setEditing(null), void highlight('yellow', t)) });
                 }}
               >
-                Note
+                Add note
               </button>
             </>
           ) : (
             <>
               <ColorDots value={pop.note.color} onPick={(c) => void recolor(pop.note, c)} />
               <button type="button" className="link" onClick={() => (setPop(null), editNote(pop.note))}>
-                {pop.note.note ? 'Edit note' : 'Note'}
+                {pop.note.note ? 'Edit note' : 'Add note'}
               </button>
               <button type="button" className="link" onClick={() => void remove(pop.note)}>
                 Remove
@@ -608,19 +659,19 @@ export function EpubReader({ book, onInfo, prefs: saved, onPrefs }: { book: Open
       )}
       {editing && <NoteEditor note={editing} onSave={editing.save} onClose={() => setEditing(null)} />}
 
-      {voice && <Voicebar source={speech} lang={lang} chapters bookId={book.id} />}
+      {voice && loc && <Voicebar source={speech} lang={lang} chapters book={book} place={loc.tocItem?.label?.trim() ?? ''} auto />}
       <div className="rfoot">
-        <span>{pct}%</span>
-        <input
-          type="range"
-          aria-label="Position in book"
-          min={0}
-          max={1}
-          step={0.001}
-          value={loc?.fraction ?? 0}
-          onChange={(e) => void viewRef.current?.goToFraction(Number(e.target.value))}
-        />
-        <span>{minutesLeft !== null ? `${minutesLeft} min left in chapter` : ''}</span>
+        <ChapterBar starts={starts} at={loc?.fraction ?? book.progress ?? 0} onSeek={(f) => void viewRef.current?.goToFraction(f)} />
+        <div className="facts">
+          <span>{loc?.time ? `${minutes(loc.time.section)} left in chapter` : ''}</span>
+          <button type="button" className="btn soft hidexs" aria-pressed={voice} onClick={() => setVoice(!voice)}>
+            <HeadphonesIcon />
+            {voice ? 'Stop listening' : 'Listen from here'}
+          </button>
+          <span>
+            {pct}%{loc?.time ? `, ${minutes(loc.time.total)} left in book` : ''}
+          </span>
+        </div>
       </div>
     </div>
   );

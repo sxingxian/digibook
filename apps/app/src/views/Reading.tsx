@@ -1,0 +1,161 @@
+import { authClient } from '@digibook/ui';
+import { useEffect, useMemo, useState } from 'react';
+import type { Me } from '../App';
+import { Progress, Ribbon } from '../components/Bits';
+import { Cover } from '../components/Cover';
+import { HeadphonesIcon, KeyIcon } from '../icons';
+import { cachedBooks, finished, listBooks, type Book } from '../lib/books';
+import { placeOf } from '../lib/place';
+import { setRoom } from '../lib/room';
+import { link } from '../router';
+
+const STRIP = 8;
+const started = (b: Book) => (b.progress ?? 0) > 0 && !finished(b);
+
+/** What this device read a moment ago, or offline, counts before the server has heard of it. */
+function withPlace(b: Book): Book {
+  const p = placeOf(b);
+  if (!p) return b;
+  const at = new Date(p.at).toISOString();
+  return { ...b, locator: p.locator, progress: p.progress, readAt: b.readAt && b.readAt > at ? b.readAt : at };
+}
+
+/** Books in progress, last read first; with none, the newest ones that are not finished. */
+function onTheTable(books: Book[]): Book[] {
+  const open = books.filter(started).sort((a, b) => (b.readAt ?? '').localeCompare(a.readAt ?? ''));
+  if (open.length) return open.slice(0, STRIP);
+  const unread = books.filter((b) => !finished(b));
+  return (unread.length ? unread : books).toSorted((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, STRIP);
+}
+
+export const minutes = (m: number) => (m < 60 ? `${Math.max(1, Math.round(m))} min` : `${Math.floor(m / 60)} h ${Math.round(m % 60)} min`);
+
+/** The first screen: the book you are reading, open at the line you left, in its cover's colours. */
+export function Reading({ me }: { me: Me }) {
+  const [books, setBooks] = useState<Book[] | null>(cachedBooks);
+  const [error, setError] = useState<string | null>(null);
+  const [pick, setPick] = useState<string | null>(null);
+
+  useEffect(() => void listBooks().then(setBooks, (e: Error) => setError(e.message)), [me.id]);
+
+  const table = useMemo(() => onTheTable((books ?? []).map(withPlace)), [books]);
+  const book = table.find((b) => b.id === pick) ?? table[0];
+  useEffect(() => {
+    if (book) void setRoom(book);
+  }, [book?.id, book?.hasCover]);
+
+  if (!books) return <main className="scroll">{error ? <p className="error">{error}</p> : <p className="meta">Opening your books…</p>}</main>;
+  if (!book) return <Welcome name={me.name} />;
+
+  return (
+    <main className="scroll reading">
+      <Open key={book.id} book={book} />
+      <section className="strip" aria-label="Also reading">
+        {table.length > 1 &&
+          table.map((b) => (
+            <button key={b.id} type="button" aria-pressed={b.id === book.id} aria-label={b.title} onClick={() => setPick(b.id)}>
+              <Cover book={b} ribbon={false} />
+              <Progress value={b.progress ?? 0} label="Read" />
+            </button>
+          ))}
+        <a className="btn big line" href="/library" onClick={link}>
+          {books.length === 1 ? 'Your library' : `All ${books.length} books`}
+        </a>
+      </section>
+      <PasskeyPrompt />
+    </main>
+  );
+}
+
+/** One book, open at your place. Without a saved line (another device, or a PDF) it shows the title large instead. */
+function Open({ book }: { book: Book }) {
+  const place = placeOf(book);
+  const progress = book.progress ?? 0;
+  const reading = progress > 0 && progress < 0.995;
+  const page = book.format === 'pdf' && book.locator ? `Page ${book.locator}` : '';
+  const facts = [place?.label || page || book.authors, reading ? `${Math.round(progress * 100)}% read` : ''].filter(Boolean);
+  return (
+    <section className="open">
+      <a className="cv" href={`/read/${book.id}`} onClick={link} aria-label={`Open ${book.title}`}>
+        <Cover book={book} ribbon={false} />
+      </a>
+      <div className="head">
+        <h1 className={place?.next ? 'small' : ''}>{book.title}</h1>
+        {facts.map((f) => (
+          <p className="sub" key={f}>
+            {f}
+          </p>
+        ))}
+      </div>
+      {place?.next && (
+        <p className="passage">
+          {place.was && <span className="was">{place.was}</span>} <Ribbon /> {place.next}
+        </p>
+      )}
+      <div className="do">
+        <a className="btn pri big" href={`/read/${book.id}`} onClick={link}>
+          {reading ? 'Continue reading' : 'Start reading'}
+        </a>
+        <a className="btn big line" href={`/read/${book.id}?listen`} onClick={link} aria-label="Listen">
+          <HeadphonesIcon />
+          <span className="lbl">Listen</span>
+        </a>
+        {place?.left ? <span className="sub">{minutes(place.left)} left in book</span> : null}
+      </div>
+    </section>
+  );
+}
+
+function Welcome({ name }: { name: string }) {
+  return (
+    <main className="scroll reading">
+      <section className="open">
+        <div className="cv blank" aria-hidden="true">
+          <Ribbon />
+        </div>
+        <h1 className="passage">Welcome{name ? `, ${name}` : ''}. Your first book opens on this page, and stays on the line you leave.</h1>
+        <div className="do">
+          <a className="btn pri big" href="/upload" onClick={link}>
+            Add a book
+          </a>
+          <span className="sub">EPUB or PDF</span>
+        </div>
+      </section>
+      <PasskeyPrompt />
+    </main>
+  );
+}
+
+const LATER = 'db-passkey-later';
+
+/** Offers a passkey to someone who has none, until they add one or say not now. */
+function PasskeyPrompt() {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    if (!navigator.onLine || localStorage.getItem(LATER)) return;
+    void authClient.passkey.listUserPasskeys().then((r) => setShow(r.data?.length === 0), () => {});
+  }, []);
+  if (!show) return null;
+  return (
+    <aside className="banner">
+      <KeyIcon />
+      <div className="tx">
+        <p>Add a passkey for faster sign-in</p>
+        <span>Use Face ID, Touch ID or your device PIN instead of waiting for an email.</span>
+      </div>
+      <button
+        className="btn line"
+        type="button"
+        onClick={() => {
+          localStorage.setItem(LATER, '1');
+          setShow(false);
+        }}
+      >
+        Not now
+      </button>
+      <a className="btn pri" href="/settings#security" onClick={link}>
+        Add a passkey
+      </a>
+    </aside>
+  );
+}

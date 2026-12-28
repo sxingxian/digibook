@@ -1,4 +1,6 @@
 import type { BookKey } from './bookcrypto';
+import { clearPlaces } from './place';
+import { clearRoom } from './room';
 
 /**
  * Offline copies: the encrypted file and its book key, kept in this browser's IndexedDB for 30 days. The key is stored
@@ -100,13 +102,15 @@ export const removeOffline = (id: string) => run('readwrite', (s) => s.delete(id
 
 /** Sign-out: no copy of any book stays on the device. */
 export async function clearOffline(): Promise<void> {
+  localStorage.removeItem('db-books-cache');
+  localStorage.removeItem('db-pending-progress');
+  clearPlaces();
+  clearRoom();
   if (!offlineSupported()) return;
   await new Promise<void>((resolve) => {
     const req = indexedDB.deleteDatabase(DB);
     req.onsuccess = req.onerror = req.onblocked = () => resolve();
   });
-  localStorage.removeItem('db-books-cache');
-  localStorage.removeItem('db-pending-progress');
 }
 
 // ===== Reading position saved while offline =====
