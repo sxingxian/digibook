@@ -615,7 +615,7 @@ h2 + .li {
     padding-top: 8px;
     padding-bottom: calc(120px + env(safe-area-inset-bottom));
   }
-  /* The same glass pill as the page bar in a book (books.css, .pager). Icons only, and the place you are in opens to show its name. */
+  /* The same glass as the page bar in a book (books.css, .pager), larger because it is the main way around. Icons only, and the place you are in opens to show its name. */
   .tabbar {
     position: absolute;
     left: 50%;
@@ -626,20 +626,20 @@ h2 + .li {
     align-items: center;
     gap: 2px;
     width: max-content;
-    height: 52px;
+    height: 64px;
     padding: 0 4px;
-    border-radius: 26px;
+    border-radius: 32px;
     color: var(--i);
   }
   .tabbar > * {
     flex: none;
     display: grid;
-    grid-template-columns: 22px 0fr;
+    grid-template-columns: 26px 0fr;
     align-items: center;
-    height: 44px;
-    padding: 0 15px;
-    border-radius: 22px;
-    font-size: 15px;
+    height: 56px;
+    padding: 0 clamp(12px, 7vw - 9px, 20px);
+    border-radius: 28px;
+    font-size: 16px;
     font-weight: 600;
     white-space: nowrap;
     text-decoration: none;
@@ -653,8 +653,8 @@ h2 + .li {
     transition: opacity 0.2s;
   }
   .tabbar svg {
-    width: 22px;
-    height: 22px;
+    width: 26px;
+    height: 26px;
   }
   .tabbar > a:active {
     background: color-mix(in srgb, var(--i) 14%, transparent);
@@ -662,7 +662,7 @@ h2 + .li {
   .tabbar > a[aria-current],
   [data-boot='reading'] .tabbar > .n-reading,
   [data-boot='library'] .tabbar > .n-library {
-    grid-template-columns: 22px 1fr;
+    grid-template-columns: 26px 1fr;
     column-gap: 8px;
     background: color-mix(in srgb, var(--i) 15%, transparent);
   }
@@ -672,7 +672,7 @@ h2 + .li {
     opacity: 1;
   }
   .toast {
-    bottom: calc(84px + env(safe-area-inset-bottom));
+    bottom: calc(96px + env(safe-area-inset-bottom));
   }
   .set {
     grid-template-columns: minmax(0, 1fr);
