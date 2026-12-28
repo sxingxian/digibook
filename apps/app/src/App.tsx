@@ -59,11 +59,24 @@ const NAV = [
 
 export function App() {
   const path = usePath();
-  const { data: session, isPending, refetch } = authClient.useSession();
+  const { data: session, isPending, error, refetch } = authClient.useSession();
   const [me, setMeState] = useState<Me | null>(null);
   const online = useOnline();
   const updated = useAppUpdated();
-  const offlineMe = !online && !session && !isPending ? cachedMe() : null;
+  // A phone can say it is online with nothing getting through. Only an answer from the server means signed out; no answer
+  // means the reader stays in, as when offline. Kept while a new try is on its way, so an open book is not closed.
+  const [cut, setCut] = useState(false);
+  const failed = Boolean(error) && error?.status !== 401;
+  const away = !session && (isPending ? cut : !online || failed);
+  const offlineMe = away ? cachedMe() : null;
+  useEffect(() => {
+    if (!isPending) setCut(away);
+  }, [isPending, away]);
+  useEffect(() => {
+    if (!away || !online) return;
+    const t = setInterval(() => void refetch(), 30_000);
+    return () => clearInterval(t);
+  }, [away, online]);
   const setMe = (m: Me | null) => {
     setMeState(m);
     if (m) localStorage.setItem('db-me', JSON.stringify(m));
@@ -98,7 +111,7 @@ export function App() {
   }, [isPending, session, path, offlineMe]);
 
   const user = me ?? offlineMe;
-  if (isPending || (session && !me)) return <Starting path={path} known={Boolean(session ?? cachedMe())} />;
+  if ((isPending && !offlineMe) || (session && !me)) return <Starting path={path} known={Boolean(session ?? cachedMe())} />;
   if (!user) {
     return (
       <div className="door">
@@ -146,7 +159,11 @@ export function App() {
           <ThemeButton onTheme={changeTheme} />
         </header>
       )}
-      {!online && <div className="offline-bar" role="status">You're offline. Books kept on this device still open.</div>}
+      {(!online || away) && (
+        <div className="offline-bar" role="status">
+          {online ? "Can't reach digibook right now." : "You're offline."} Books kept on this device still open.
+        </div>
+      )}
       {reading ? (
         <Read id={reading} key={reading} me={user} onMe={setMe} onTheme={changeTheme} />
       ) : path.startsWith('/settings') ? (
