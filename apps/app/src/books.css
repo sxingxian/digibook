@@ -49,6 +49,18 @@ h1.passage{margin:0}
 .banner p{margin:0;font-weight:600}
 .banner span{color:var(--mute)}
 
+/* A page turning like paper (lib/flip.ts). Only the page takes part; the rest of the screen stays live. */
+[data-flip]{view-transition-name:none}
+[data-flip] .pfoot{view-transition-name:pfoot}
+.curl{position:fixed;z-index:4;pointer-events:none;view-transition-name:curl}
+::view-transition{pointer-events:none}
+::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none;mix-blend-mode:normal}
+::view-transition-group(page),::view-transition-group(curl){overflow:clip}
+::view-transition-group(pfoot){z-index:1}
+::view-transition-old(pfoot){display:none}
+[data-flip=on]::view-transition-old(page){z-index:1;background:var(--leaf)}
+[data-flip=back]::view-transition-new(page){background:var(--leaf)}
+
 /* Library */
 .headline{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;margin-bottom:14px}
 .headline h1{flex:1}
@@ -312,6 +324,10 @@ textarea.input{min-height:120px;resize:vertical;padding:14px 16px;line-height:1.
   .strip>button .cover b{font-size:9px}
   .strip>button[aria-pressed=true]{transform:translateY(-8px)}
   .strip .btn{margin:22px 0 0;min-height:52px;padding:0 22px;font-size:15px}
+  /* No line of text to show (a comic, a PDF, a new book): the other books fill the page instead of one row. */
+  .open:not(:has(.passage))+.strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:22px 14px;overflow:visible}
+  .open:not(:has(.passage))+.strip>button{width:auto}
+  .open:not(:has(.passage))+.strip .btn{grid-column:1/-1;margin-top:4px}
   .banner{margin-top:28px;border-radius:24px}
   .headline h1{flex-basis:100%}
   .search{width:100%}

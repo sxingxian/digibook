@@ -20,12 +20,12 @@ function withPlace(b: Book): Book {
   return { ...b, locator: p.locator, progress: p.progress, readAt: b.readAt && b.readAt > at ? b.readAt : at };
 }
 
-/** Books in progress, last read first; with none, the newest ones that are not finished. */
+/** Books in progress, last read first, then the newest ones not started, so there is always something to pick up next. */
 function onTheTable(books: Book[]): Book[] {
-  const open = books.filter(started).sort((a, b) => (b.readAt ?? '').localeCompare(a.readAt ?? ''));
-  if (open.length) return open.slice(0, STRIP);
-  const unread = books.filter((b) => !finished(b));
-  return (unread.length ? unread : books).toSorted((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, STRIP);
+  const newest = books.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const open = newest.filter(started).sort((a, b) => (b.readAt ?? '').localeCompare(a.readAt ?? ''));
+  const next = [...open, ...newest.filter((b) => !started(b) && !finished(b))];
+  return (next.length ? next : newest).slice(0, STRIP);
 }
 
 export const minutes = (m: number) => (m < 60 ? `${Math.max(1, Math.round(m))} min` : `${Math.floor(m / 60)} h ${Math.round(m % 60)} min`);
@@ -50,7 +50,7 @@ export function Reading({ me }: { me: Me }) {
   return (
     <main className="scroll reading">
       <Open key={book.id} book={book} />
-      <section className="strip" aria-label="Also reading">
+      <section className="strip" aria-label="Your next books">
         {table.length > 1 &&
           table.map((b) => (
             <button key={b.id} type="button" aria-pressed={b.id === book.id} aria-label={b.title} onClick={() => setPick(b.id)}>
