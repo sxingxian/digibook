@@ -49,6 +49,24 @@ h1.passage{margin:0}
 .banner p{margin:0;font-weight:600}
 .banner span{color:var(--mute)}
 
+/* A page turning like a leaf (lib/flip.ts). Only the page takes part; the rest of the screen stays live. */
+[data-flip]{view-transition-name:none}
+[data-flip] .pfoot{view-transition-name:pfoot}
+::view-transition{pointer-events:none}
+::view-transition-group(page){overflow:clip;animation:none}
+::view-transition-image-pair(page){isolation:auto}
+::view-transition-old(page),::view-transition-new(page){animation:none;mix-blend-mode:normal;transform-origin:var(--hinge) 50%;background:var(--leaf)}
+::view-transition-group(pfoot),::view-transition-new(pfoot){animation:none}
+::view-transition-old(pfoot){display:none}
+[data-flip|=on]::view-transition-old(page){z-index:1;animation:leaf .5s cubic-bezier(.45,.05,.6,1) both}
+[data-flip|=on]::view-transition-new(page){animation:under .5s ease-out both}
+[data-flip|=back]::view-transition-new(page){animation:leaf .5s cubic-bezier(.3,0,.3,1) reverse both}
+[data-flip|=back]::view-transition-old(page){animation:under .5s ease-in reverse both}
+[data-flip]{--turn:-90deg}
+[data-flip$=right]{--turn:90deg}
+@keyframes leaf{from{transform:perspective(var(--far)) rotateY(0);filter:none}to{transform:perspective(var(--far)) rotateY(var(--turn));filter:brightness(.6)}}
+@keyframes under{from{filter:brightness(.7)}to{filter:none}}
+
 /* Library */
 .headline{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;margin-bottom:14px}
 .headline h1{flex:1}
@@ -312,6 +330,10 @@ textarea.input{min-height:120px;resize:vertical;padding:14px 16px;line-height:1.
   .strip>button .cover b{font-size:9px}
   .strip>button[aria-pressed=true]{transform:translateY(-8px)}
   .strip .btn{margin:22px 0 0;min-height:52px;padding:0 22px;font-size:15px}
+  /* No line of text to show (a comic, a PDF, a new book): the other books fill the page instead of one row. */
+  .open:not(:has(.passage))+.strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:22px 14px;overflow:visible}
+  .open:not(:has(.passage))+.strip>button{width:auto}
+  .open:not(:has(.passage))+.strip .btn{grid-column:1/-1;margin-top:4px}
   .banner{margin-top:28px;border-radius:24px}
   .headline h1{flex-basis:100%}
   .search{width:100%}

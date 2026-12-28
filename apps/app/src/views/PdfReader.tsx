@@ -7,6 +7,7 @@ import { panelAt, panelsOf, type Rect } from '../lib/panels';
 import type { OpenedBook } from '../lib/books';
 import { addNote, deleteNote, listNotes, type Note } from '../lib/library';
 import { loadPdf, type PdfDoc } from '../lib/pdf';
+import { attachSwipe, canSlide, flip } from '../lib/flip';
 import { attachPinch } from '../lib/pinch';
 import { savePlace } from '../lib/place';
 import { useProgressSaver } from '../lib/progress';
@@ -72,7 +73,7 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
     };
   }, [book]);
 
-  // Pages are drawn off screen, so the old page stays up until the new one is ready, then swapped in with a slide.
+  // Pages are drawn off screen, so the old page stays up until the new one is ready, then it turns over like a leaf.
   // The next page (and the one before) is drawn ahead of time, so turning is instant; any other page is let go.
   const cache = useRef(new Map<number, { key: string; canvas: HTMLCanvasElement }>());
   const turn = useRef<1 | -1 | 0>(0);
@@ -133,15 +134,22 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
       const c = canvas.current!;
       const dir = turn.current;
       turn.current = 0;
-      const ghost = dir && !matchMedia('(prefers-reduced-motion: reduce)').matches && c.width ? snapshot(c) : null;
-      setShown(scale);
-      shownRef.current = scale;
-      c.width = off.width;
-      c.height = off.height;
-      c.style.width = `${Math.floor(off.width / dpr)}px`;
-      c.style.height = `${Math.floor(off.height / dpr)}px`;
-      c.style.transform = '';
-      c.getContext('2d')!.drawImage(off, 0, 0);
+      const ghost = dir && canSlide() && c.width ? snapshot(c) : null;
+      const paint = () => {
+        if (cancelled) return false;
+        setShown(scale);
+        shownRef.current = scale;
+        c.width = off.width;
+        c.height = off.height;
+        c.style.width = `${Math.floor(off.width / dpr)}px`;
+        c.style.height = `${Math.floor(off.height / dpr)}px`;
+        c.style.transform = '';
+        c.getContext('2d')!.drawImage(off, 0, 0);
+        if (dir) sheet.current?.scrollTo({ top: 0 });
+      };
+      if (dir) await flip(sheet.current!, { on: dir > 0, hinge: 'left', at: `${c.offsetLeft - sheet.current!.scrollLeft}px` }, paint);
+      else paint();
+      if (cancelled) return;
       const a = anchor.current;
       anchor.current = null;
       if (a && sheet.current) {
@@ -200,7 +208,7 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
   useEffect(() => {
     pageRef.current = page;
     setInput(String(page));
-    sheet.current?.scrollTo({ top: 0 });
+    if (!turn.current) sheet.current?.scrollTo({ top: 0 }); // A turning page is scrolled when the new one is in place.
     if (!pdf) return;
     const progress = pdf.numPages > 1 ? (page - 1) / (pdf.numPages - 1) : 1;
     save(String(page), progress);
@@ -299,20 +307,13 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
   };
 
   // Swipe left or right on the page to turn it, unless the page is zoomed wider than the screen (then it scrolls).
-  const touch = useRef<{ x: number; y: number; t: number } | null>(null);
-  const onTouchStart = (e: React.TouchEvent) => {
-    const t = e.touches[0];
-    touch.current = e.touches.length === 1 && t ? { x: t.clientX, y: t.clientY, t: Date.now() } : null;
-  };
-  const onTouchEnd = (e: React.TouchEvent) => {
-    const start = touch.current;
-    const t = e.changedTouches[0];
-    touch.current = null;
+  const goRef = useRef(go);
+  goRef.current = go;
+  useEffect(() => {
     const el = sheet.current;
-    if (!start || !t || !el || el.scrollWidth > el.clientWidth + 1 || Date.now() - start.t > 600) return;
-    const dx = t.clientX - start.x;
-    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(t.clientY - start.y)) go(pageRef.current + (dx < 0 ? 1 : -1));
-  };
+    if (!el || !pdf) return;
+    return attachSwipe(el, { ready: () => el.scrollWidth <= el.clientWidth + 1, turn: (side) => goRef.current(pageRef.current + (side === 'right' ? 1 : -1)) });
+  }, [pdf]);
 
   const stepZoom = (dir: 1 | -1) => {
     const cur = zoom === 'fit' ? shown : zoom;
@@ -454,7 +455,7 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
             )}
           </aside>
         )}
-        <div className="sheet" ref={sheet} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} onClick={onSheetClick} data-panels={panels.page === page && panels.rects.length > 0}>
+        <div className="sheet" ref={sheet} onClick={onSheetClick} data-panels={panels.page === page && panels.rects.length > 0}>
           {error ? <p className="meta">{error}</p> : <canvas ref={canvas} aria-label={`Page ${page} of ${total}`} role="img" />}
         </div>
       </div>

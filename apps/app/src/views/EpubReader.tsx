@@ -11,6 +11,7 @@ import type { OpenedBook } from '../lib/books';
 import { addNote, deleteNote, listNotes, NOTE_COLORS, updateNote, type Note, type NoteColor } from '../lib/library';
 import { PanelView } from '../components/PanelView';
 import { panelAt, panelsOf, type Rect } from '../lib/panels';
+import { attachSwipe, canSlide, flip, type Side } from '../lib/flip';
 import { attachPinch } from '../lib/pinch';
 import { passageAt, savePlace } from '../lib/place';
 import { useProgressSaver } from '../lib/progress';
@@ -248,8 +249,8 @@ export function EpubReader({
       view.renderer.setAttribute('flow', prefs.flow);
       view.renderer.setAttribute('max-inline-size', '720px');
       view.renderer.setAttribute('gap', '6%');
-      // Page turns slide, like turning a page, instead of jumping.
-      view.renderer.setAttribute('animated', '');
+      // Pages turn like a leaf (turnTo). Where the browser can't do that, they slide.
+      view.renderer.toggleAttribute('animated', canSlide());
       // Fixed-layout books (comics, picture books) have no styles to set: their pages show as designed.
       view.renderer.setStyles?.(bookCss(prefs, room));
       view.addEventListener('relocate', (e) => {
@@ -277,6 +278,7 @@ export function EpubReader({
       view.addEventListener('load', (e) => {
         const { doc, index } = (e as CustomEvent<{ doc: Document; index: number }>).detail;
         doc.addEventListener('keydown', onKey);
+        attachSwipe(doc.defaultView!, { ready: () => inPages() && (doc.getSelection()?.isCollapsed ?? true), turn: turnTo, hold: true });
         doc.addEventListener('click', (e) => void openComicPanel(e, doc));
         const pinchTo = (scale: number) => Math.round(Math.min(MAX_SIZE, Math.max(MIN_SIZE, sizeRef.current * scale)));
         attachPinch(doc, {
@@ -305,6 +307,24 @@ export function EpubReader({
       setStarts(view.getSectionFractions());
       await view.init({ lastLocation: book.locator, showTextStart: !book.locator });
     })().catch(() => !cancelled && setError("This book couldn't be opened. The file may be damaged."));
+    const inPages = () => viewRef.current?.renderer?.getAttribute('flow') === 'paginated';
+    /** Turns to the page on the left or right, as a leaf bound on the side the book opens from. */
+    const turnTo = (side: Side) => {
+      const v = viewRef.current;
+      if (!v) return;
+      const go = () => (side === 'left' ? v.goLeft() : v.goRight());
+      // An open menu lies over the page, and a turning page would cover it.
+      if (!inPages() || root.current!.querySelector('.pop')) return void go();
+      const rtl = v.book.dir === 'rtl';
+      void flip(stage.current!, { on: (side === 'right') !== rtl, hinge: rtl ? 'right' : 'left', paper: getComputedStyle(root.current!).backgroundColor }, async () => {
+        // The engine waits a little after a turn; the new page is in place as soon as it reports where it is.
+        let moved = false;
+        const there = new Promise<void>((r) => v.addEventListener('relocate', () => ((moved = true), r()), { once: true }));
+        await Promise.race([go(), there]);
+        return moved;
+      });
+    };
+    const unswipe = attachSwipe(stage.current!, { ready: inPages, turn: turnTo, hold: true });
     const onKey = (e: KeyboardEvent) => {
       const v = viewRef.current;
       if (e.key === 'Escape') {
@@ -313,13 +333,14 @@ export function EpubReader({
         return;
       }
       if (!v || (e.target as HTMLElement)?.closest?.('input, select, textarea')) return;
-      if (e.key === 'ArrowLeft' || e.key === 'PageUp') void v.goLeft();
-      if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') void v.goRight();
+      if (e.key === 'ArrowLeft' || e.key === 'PageUp') turnTo('left');
+      if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') turnTo('right');
     };
     addEventListener('keydown', onKey);
     return () => {
       cancelled = true;
       removeEventListener('keydown', onKey);
+      unswipe();
       release();
       view?.close();
       view?.remove();
