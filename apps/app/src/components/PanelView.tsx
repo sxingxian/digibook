@@ -227,6 +227,7 @@ export function PanelView({
       {/* The same bar, in the same place, as the page number of the PDF reader below. */}
       <div className="pfoot">
         <div className="pager pvbar">
+          <i className="beam" aria-hidden="true" />
           <button className="icon round before" type="button" aria-label="Back to full page" title="Back to full page" onClick={onClose}>
             <CloseIcon />
           </button>
