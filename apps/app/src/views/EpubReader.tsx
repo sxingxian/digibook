@@ -555,6 +555,7 @@ export function EpubReader({
         {error && <div className="status">{error}</div>}
         {panelView && (
           <PanelView
+            id={panelView.url}
             src={panelView.url}
             width={panelView.width}
             height={panelView.height}
