@@ -18,6 +18,8 @@ import { useProgressSaver } from '../lib/progress';
 import { sentences, type SpeechSource } from '../lib/voice';
 import { link } from '../router';
 
+/** How long the page bar takes to turn into the panel view's bar (books.css: --turn). */
+const BAR_TURN = 520;
 const MAX_CANVAS_PIXELS = 12_000_000;
 const FIT_MAX_WIDTH = 920;
 
@@ -39,7 +41,7 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
   const [wide] = useState(() => matchMedia('(min-width: 1100px)').matches);
   // Comic pages: the panels found on the page shown, and the panel view when it is open.
   const [panels, setPanels] = useState<{ page: number; rects: Rect[] }>({ page: 0, rects: [] });
-  const [panelView, setPanelView] = useState<{ id: number; url: string | null; still: HTMLCanvasElement; from: DOMRect; width: number; height: number; rects: Rect[]; start: number } | null>(null);
+  const [panelView, setPanelView] = useState<{ id: number; url: string | null; still: HTMLCanvasElement; from: DOMRect; width: number; height: number; rects: Rect[]; start: number; leaving?: DOMRect } | null>(null);
   const reopen = useRef<1 | -1 | null>(null);
   const opening = useRef(0);
   const sharpening = useRef<{ cancel(): void } | null>(null);
@@ -367,7 +369,11 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
     opening.current++;
     sharpening.current?.cancel();
     reopen.current = null;
-    setPanelView(null);
+    // It glides back to the page while the bars turn over, then goes.
+    const leaving = canvas.current?.getBoundingClientRect();
+    if (!leaving?.width || matchMedia('(prefers-reduced-motion: reduce)').matches) return setPanelView(null);
+    setPanelView((v) => v && { ...v, leaving });
+    setTimeout(() => setPanelView((v) => (v?.leaving ? null : v)), BAR_TURN);
   };
   // After the panel view turned the page: open the new page's panels too. A page with none (a splash page) is one panel.
   useEffect(() => {
@@ -480,7 +486,7 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
   const toggle = (p: typeof panel) => setPanel(panel === p ? null : p);
 
   return (
-    <div className="pdfv" data-night={night}>
+    <div className="pdfv" data-night={night} data-panelview={panelView ? (panelView.leaving ? 'leaving' : 'open') : undefined}>
       <div className="rtop">
         <a className="icon" href="/" onClick={link} aria-label="Back">
           <BackIcon />
@@ -564,6 +570,7 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
           src={panelView.url}
           still={panelView.still}
           from={panelView.from}
+          leaving={panelView.leaving}
           width={panelView.width}
           height={panelView.height}
           panels={panelView.rects}
@@ -613,7 +620,7 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
             </button>
           </div>
           {zoom !== 1 && (
-            <button className="icon zreset" type="button" aria-label="Reset zoom" title="Reset zoom" onClick={() => zoomTo(1)}>
+            <button className="icon round" type="button" aria-label="Reset zoom" title="Reset zoom" onClick={() => zoomTo(1)}>
               <FitIcon />
             </button>
           )}
