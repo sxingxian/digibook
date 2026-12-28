@@ -1,11 +1,19 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { BackIcon, CloseIcon, ForwardIcon } from '../icons';
+import { BackIcon, CloseIcon, FitIcon, ForwardIcon, MinusIcon, PlusIcon } from '../icons';
 import type { Rect } from '../lib/panels';
+import { attachPinch } from '../lib/pinch';
+import { MAX, placePanel, settleZoom, stepZoom } from '../lib/zoom';
+
+const PAD = 12;
+const BAR = 64;
+const WHOLE = { z: 1, x: 0, y: 0 };
 
 /**
  * Panel by panel reading for comic pages: the page fills the screen zoomed onto one panel, the rest dimmed, and moves
  * to the next panel with a short glide. Tap the right side or swipe left for the next panel, the left side or swipe
  * right for the previous one. Past the last panel the reader turns the page (onPastEnd).
+ *
+ * Pinch zooms in on the panel or out to the whole page, and one finger moves a panel that is zoomed in.
  *
  * It must never blink. With `from` (where the page is on screen) it opens by zooming in from there, `still` (the page as
  * already drawn) shows until the sharp picture `src` has loaded over it, and a new page fades in over the one before.
@@ -38,6 +46,10 @@ export function PanelView({
   const i = Math.min(Math.max(0, at), panels.length - 1);
   const [box, setBox] = useState({ w: innerWidth, h: innerHeight });
   const root = useRef<HTMLDivElement>(null);
+  // Zoom on top of the panel's own fit, and where the panel's corner should be. `live`: fingers are on it, so no gliding.
+  const [view, setView] = useState(WHOLE);
+  const [live, setLive] = useState(false);
+  const pan = useRef<{ x: number; y: number; from: { x: number; y: number }; moved: boolean } | null>(null);
   const touch = useRef<{ x: number; y: number; t: number } | null>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
 
@@ -48,6 +60,7 @@ export function PanelView({
   if (page !== id) {
     setPage(id);
     setI(start);
+    setView(WHOLE);
     setGone(last.current);
   }
   useEffect(() => {
@@ -72,7 +85,10 @@ export function PanelView({
   const step = (dir: 1 | -1) => {
     const n = i + dir;
     if (n < 0 || n >= panels.length) onPastEnd(dir);
-    else setI(n);
+    else {
+      setI(n);
+      setView(WHOLE);
+    }
   };
 
   useEffect(() => {
@@ -80,6 +96,9 @@ export function PanelView({
       if (e.key === 'Escape') onClose();
       else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') step(1);
       else if (e.key === 'ArrowLeft' || e.key === 'PageUp') step(-1);
+      else if (!e.ctrlKey && !e.metaKey && (e.key === '+' || e.key === '=')) zoomTo(stepZoom(view.z, 1));
+      else if (!e.ctrlKey && !e.metaKey && e.key === '-') zoomTo(stepZoom(view.z, -1));
+      else if (!e.ctrlKey && !e.metaKey && e.key === '0') setView(WHOLE);
       else return;
       e.preventDefault();
       e.stopPropagation();
@@ -90,16 +109,56 @@ export function PanelView({
 
   // Fit the panel (in page pixels) into the screen, leaving room for the bar at the bottom.
   const p = panels[i]!;
-  const pad = 12;
-  const bar = 64;
-  const pw = p.w * width;
-  const ph = p.h * height;
-  const s = Math.min((box.w - 2 * pad) / pw, (box.h - bar - 2 * pad) / ph);
-  const tx = (box.w - pw * s) / 2 - p.x * width * s;
-  const ty = (box.h - bar - ph * s) / 2 - p.y * height * s;
-  const frame = { left: (box.w - pw * s) / 2, top: (box.h - bar - ph * s) / 2, width: pw * s, height: ph * s };
+  const area = { w: box.w, h: box.h - BAR };
+  const s = Math.min((area.w - 2 * PAD) / (p.w * width), (area.h - 2 * PAD) / (p.h * height));
+  const page1 = { w: width * s, h: height * s };
+  const panel1 = { w: p.w * page1.w, h: p.h * page1.h };
+  const min = Math.min(1, (area.w - 2 * PAD) / page1.w, (area.h - 2 * PAD) / page1.h);
+  const { z } = view;
+  const corner = placePanel(z, view, area, panel1, page1, { x: p.x * page1.w, y: p.y * page1.h }, min);
+  const tx = corner.x - p.x * page1.w * z;
+  const ty = corner.y - p.y * page1.h * z;
+  const frame = { left: corner.x, top: corner.y, width: panel1.w * z, height: panel1.h * z };
 
-  const transform = entering && from ? `translate(${from.left}px, ${from.top}px) scale(${from.width / width})` : `translate(${tx}px, ${ty}px) scale(${s})`;
+  /** Zooms to `next`, with the spot `f` of the panel (fractions) kept at `at`. */
+  const zoomAt = (next: number, f: { x: number; y: number }, at: { x: number; y: number }) => {
+    const to = Math.min(MAX, Math.max(min, next));
+    setView({ z: to, x: at.x - f.x * panel1.w * to, y: at.y - f.y * panel1.h * to });
+  };
+  const spotAt = (at: { x: number; y: number }) => ({ x: (at.x - frame.left) / frame.width, y: (at.y - frame.top) / frame.height });
+  const zoomTo = (next: number) => {
+    const middle = { x: area.w / 2, y: area.h / 2 };
+    zoomAt(next, spotAt(middle), middle);
+  };
+  const now = useRef({ z, zoomAt, spotAt });
+  now.current = { z, zoomAt, spotAt };
+  useEffect(() => {
+    let from = 1;
+    let spot = { x: 0, y: 0 };
+    const el = root.current!;
+    // Nothing here scrolls. Without this a quick flick leaves the browser gliding, and it swallows the next tap.
+    const still = (e: TouchEvent) => e.cancelable && e.preventDefault();
+    el.addEventListener('touchmove', still, { passive: false });
+    const unpinch = attachPinch(el, {
+      start(at) {
+        from = now.current.z;
+        spot = now.current.spotAt(at);
+        pan.current = null;
+        setLive(true);
+      },
+      move: (scale, at) => now.current.zoomAt(from * scale, spot, at),
+      end(scale, at) {
+        now.current.zoomAt(settleZoom(from * scale), spot, at);
+        setLive(false);
+      },
+    });
+    return () => {
+      unpinch();
+      el.removeEventListener('touchmove', still);
+    };
+  }, []);
+
+  const transform = entering && from ? `translate(${from.left}px, ${from.top}px) scale(${from.width / width})` : `translate(${tx}px, ${ty}px) scale(${s * z})`;
   const picture = { id, src, still, width, height, transform };
   useEffect(() => void (last.current = picture));
 
@@ -107,6 +166,8 @@ export function PanelView({
     <div
       className="panelview"
       data-from={Boolean(from)}
+      data-live={live}
+      data-out={z < 1}
       ref={root}
       role="dialog"
       aria-modal="true"
@@ -119,6 +180,7 @@ export function PanelView({
         const a = touch.current;
         const t = e.changedTouches[0];
         touch.current = null;
+        if (z > 1) return; // Zoomed in, a finger moves the panel.
         if (!a || !t || Date.now() - a.t > 600) return;
         const dx = t.clientX - a.x;
         if (Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(t.clientY - a.y)) {
@@ -126,8 +188,24 @@ export function PanelView({
           step(dx < 0 ? 1 : -1);
         }
       }}
+      onPointerDown={(e) => {
+        pan.current = z > 1 && e.isPrimary && !(e.target as HTMLElement).closest('.pvbar') ? { x: e.clientX, y: e.clientY, from: corner, moved: false } : null;
+      }}
+      onPointerMove={(e) => {
+        const a = pan.current;
+        if (!a || !e.isPrimary || !e.buttons) return;
+        const dx = e.clientX - a.x;
+        const dy = e.clientY - a.y;
+        if (!a.moved && Math.hypot(dx, dy) < 6) return;
+        if (!a.moved) setLive(true);
+        a.moved = true;
+        setView({ z, x: a.from.x + dx, y: a.from.y + dy });
+      }}
+      onPointerUp={() => pan.current?.moved && setLive(false)}
+      onPointerCancel={() => pan.current?.moved && setLive(false)}
       onClick={(e) => {
         if ((e.target as HTMLElement).closest('.pvbar')) return;
+        if (pan.current?.moved) return; // The end of a drag, not a tap.
         step(e.clientX < box.w * 0.3 ? -1 : 1);
       }}
     >
@@ -135,17 +213,37 @@ export function PanelView({
         <Picture key={id} {...p} over={n > 0} />
       ))}
       <div className="pvframe" style={frame} aria-hidden="true" />
+      {live && (
+        <div className="zoomtag" role="status">
+          {Math.round(z * 100)}%
+        </div>
+      )}
       <div className="pvbar">
         <button className="icon" type="button" aria-label="Previous panel" onClick={() => step(-1)}>
           <BackIcon />
         </button>
         <span aria-live="polite">
-          Panel {i + 1} of {panels.length}
+          <span className="sr">Panel </span>
+          {i + 1} / {panels.length}
         </span>
         <button className="icon" type="button" aria-label="Next panel" onClick={() => step(1)}>
           <ForwardIcon />
         </button>
         <span className="sp" />
+        <div className="pvzoom hidexs">
+          <button className="icon" type="button" aria-label="Zoom out" disabled={z <= min + 0.001} onClick={() => zoomTo(stepZoom(z, -1))}>
+            <MinusIcon />
+          </button>
+          <span aria-live="polite">{Math.round(z * 100)}%</span>
+          <button className="icon" type="button" aria-label="Zoom in" disabled={z >= MAX} onClick={() => zoomTo(stepZoom(z, 1))}>
+            <PlusIcon />
+          </button>
+        </div>
+        {z !== 1 && (
+          <button className="icon pvreset" type="button" aria-label="Reset zoom" title="Reset zoom" onClick={() => setView(WHOLE)}>
+            <FitIcon />
+          </button>
+        )}
         <button className="btn" type="button" ref={closeBtn} onClick={onClose}>
           <CloseIcon />
           Full page
