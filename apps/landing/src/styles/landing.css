@@ -40,7 +40,7 @@ img,svg{display:block}
 .duo.topped,.duo.plans{align-items:start}
 .three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:48px;margin-top:56px}
 .stack{display:grid;gap:28px}
-h1,.close{font:400 clamp(35px,4.7vw,74px)/1.2 var(--read);letter-spacing:-.022em;text-wrap:pretty}
+h1,.ghost,.close{font:400 clamp(35px,4.7vw,74px)/1.2 var(--read);letter-spacing:-.022em;text-wrap:pretty}
 h2{font:400 clamp(40px,5.6vw,88px)/1.02 var(--serif);letter-spacing:-.03em;text-wrap:balance}
 h3,dt,b{font-weight:600}
 .body{font-size:clamp(17px,1.4vw,20px);max-width:46ch;text-wrap:pretty}
@@ -61,6 +61,14 @@ h3,dt,b{font-weight:600}
 .hero{display:grid;grid-template-columns:clamp(230px,23vw,330px) minmax(0,1fr);gap:64px clamp(40px,5vw,80px);align-items:center;padding-block:32px 64px}
 .cover{width:100%;height:auto;aspect-ratio:2/3;border-radius:4px 8px 8px 4px;box-shadow:0 30px 50px -24px rgba(0,0,0,.6)}
 .say{display:grid;gap:30px}
+.line{display:grid}
+.line>*{grid-area:1/1}
+.ghost{visibility:hidden}
+/* The headline is revealed with a mask, not split into words: split text wraps differently and the lines would jump. */
+.inking{--m:linear-gradient(165deg,#000 var(--inked),transparent calc(var(--inked) + 40%));-webkit-mask-image:var(--m);mask-image:var(--m)}
+/* Waits for landing.ts. If the script never comes, the first screen shows by itself. */
+[data-enter] :is(#cover,#headline,[data-hero]){opacity:0;animation:show .4s 3s forwards}
+@keyframes show{to{opacity:1}}
 .acts{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
 .picks{grid-column:1/-1;display:grid;gap:14px}
 .strip{display:flex;gap:22px;padding-top:18px}
@@ -82,7 +90,7 @@ h3,dt,b{font-weight:600}
 .top{background:#F6F8F6}
 .book canvas{position:absolute;left:-90px;top:-90px;width:calc(100% + 180px);height:calc(100% + 180px);pointer-events:none}
 .turns{display:flex;align-items:center;justify-content:center;gap:16px;margin-top:22px;font-weight:500;font-variant-numeric:tabular-nums}
-.turns[hidden]{display:none}
+.turns[hidden]{visibility:hidden}
 
 .comic{display:flex;gap:44px;align-items:center;justify-content:flex-end}
 .sheet{position:relative;flex:1;max-width:420px}
@@ -128,7 +136,7 @@ h3,dt,b{font-weight:600}
 dt{margin-bottom:6px}
 
 .seg{display:inline-flex;padding:4px;border-radius:26px;background:color-mix(in srgb,var(--i) 13%,transparent)}
-.seg button{min-height:44px;padding:0 20px;border-radius:22px;font-weight:500;transition:background-color .2s,color .2s}
+.seg button{min-height:44px;padding:0 clamp(10px,3.4vw,20px);white-space:nowrap;border-radius:22px;font-weight:500;transition:background-color .2s,color .2s}
 .seg button[aria-pressed=true]{background:var(--i);color:var(--g)}
 #save{margin-left:8px;font-weight:400}
 #save[hidden]{display:none}
