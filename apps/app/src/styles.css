@@ -317,6 +317,9 @@ input[type='range'] {
 .tabbar {
   display: none;
 }
+.getapp {
+  display: none;
+}
 .offline-bar {
   padding: 8px 16px;
   padding-top: max(8px, env(safe-area-inset-top));
@@ -444,6 +447,10 @@ h2 + .li {
 .li .tx span {
   font-size: 15px;
   color: var(--mute);
+}
+.li .tx span b {
+  font-weight: 600;
+  color: var(--i);
 }
 .acts {
   display: flex;
@@ -616,6 +623,44 @@ h2 + .li {
     padding-bottom: calc(120px + env(safe-area-inset-bottom));
   }
   /* The same glass as the page bar in a book (books.css, .pager), larger because it is the main way around. Icons only, and the place you are in opens to show its name. */
+  /* Offers to install the app, in the same glass, just above the menu. */
+  .getapp {
+    position: absolute;
+    left: 50%;
+    bottom: calc(92px + env(safe-area-inset-bottom));
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: min(334px, calc(100% - 32px));
+    height: 60px;
+    padding: 0 6px 0 10px;
+    border-radius: 30px;
+    transform: translateX(-50%);
+    animation: toast-in 0.2s var(--ease-out);
+  }
+  .getapp img {
+    border-radius: 12px;
+  }
+  .getapp b {
+    flex: 1;
+    font-weight: 600;
+  }
+  .getapp .btn {
+    min-height: 44px;
+    padding: 0 20px;
+  }
+  @media (max-width: 350px) {
+    .getapp {
+      padding-left: 20px;
+    }
+    .getapp img {
+      display: none;
+    }
+  }
+  .app:has(> .getapp) .scroll {
+    padding-bottom: calc(188px + env(safe-area-inset-bottom));
+  }
   .tabbar {
     position: absolute;
     left: 50%;

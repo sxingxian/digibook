@@ -1,6 +1,7 @@
 import { api, authClient, Logo, SignIn, type Theme } from '@digibook/ui';
 import { useEffect, useState } from 'react';
 import { Ribbon, ThemeButton } from './components/Bits';
+import { InstallBar } from './components/InstallBar';
 import { Starting } from './components/Waiting';
 import { LibraryIcon, PlusIcon, ReadingIcon, SearchIcon, SettingsIcon } from './icons';
 import type { PlanState } from './lib/library';
@@ -183,6 +184,7 @@ export function App() {
           </button>
         </div>
       )}
+      {path === '/' && !updated && <InstallBar />}
       {!reading && (
         <nav className="tabbar" aria-label="Main">
           {NAV.map((n) => (
