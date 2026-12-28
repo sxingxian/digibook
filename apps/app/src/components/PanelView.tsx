@@ -31,8 +31,12 @@ export function PanelView({
   const touch = useRef<{ x: number; y: number; t: number } | null>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
 
-  // A new page (the reader turned it): start at the panel asked for.
-  useEffect(() => setI(start), [src, start]);
+  // A new page (the reader turned it): start at the panel asked for, before anything of it is shown.
+  const [page, setPage] = useState(src);
+  if (page !== src) {
+    setPage(src);
+    setI(start);
+  }
 
   useLayoutEffect(() => {
     const el = root.current;
@@ -100,8 +104,9 @@ export function PanelView({
         step(e.clientX < box.w * 0.3 ? -1 : 1);
       }}
     >
-      <img src={src} alt="" draggable={false} style={{ width, height, transform: `translate(${tx}px, ${ty}px) scale(${s})` }} />
-      <div className="pvframe" style={frame} aria-hidden="true" />
+      {/* Keyed by page, so a new page fades in at its panel instead of gliding there from the old one's. */}
+      <img key={src} src={src} alt="" draggable={false} style={{ width, height, transform: `translate(${tx}px, ${ty}px) scale(${s})` }} />
+      <div key={`${src}-frame`} className="pvframe" style={frame} aria-hidden="true" />
       <div className="pvbar">
         <button className="icon" type="button" aria-label="Previous panel" onClick={() => step(-1)}>
           <BackIcon />

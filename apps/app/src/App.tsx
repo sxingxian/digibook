@@ -98,7 +98,7 @@ export function App() {
   }, [isPending, session, path, offlineMe]);
 
   const user = me ?? offlineMe;
-  if (isPending || (session && !me)) return <Starting path={path} />;
+  if (isPending || (session && !me)) return <Starting path={path} known={Boolean(session ?? cachedMe())} />;
   if (!user) {
     return (
       <div className="door">

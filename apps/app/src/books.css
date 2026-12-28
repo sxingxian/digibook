@@ -33,7 +33,7 @@
 .sk-library .sk:not(.skc){height:12px;margin-top:10px}
 [data-boot=library].boot:not(:has(>.shell)){margin-top:4px}
 [data-boot=library] .shell .grid{margin-top:120px}
-html[data-boot=none] .shell,html[data-boot=read] .shell>:not(.sk-read),.boot[data-boot=read]>.shell>:not(.sk-read){visibility:hidden}
+[data-boot=none] .shell,html[data-boot=read] .shell>:not(.sk-read),.boot[data-boot=read]>.shell>:not(.sk-read){visibility:hidden}
 [data-boot=read] .sk-read{display:block;position:absolute;left:0;right:0}
 [data-boot=reading] .n-reading,[data-boot=library] .n-library{font-weight:700}
 [data-boot=reading] .nv.n-reading,[data-boot=library] .nv.n-library{font-weight:500;background:color-mix(in srgb,var(--i) 15%,transparent)}
@@ -66,6 +66,13 @@ html[data-boot=none] .shell,html[data-boot=read] .shell>:not(.sk-read),.boot[dat
 .opening[data-open]::before{opacity:0}
 .opening[data-open] :is(.say,.icon){opacity:0;transition:opacity .12s}
 .opening[data-open] .meter{transform:rotateY(-105deg);opacity:0}
+@media (max-height:640px){
+  .opening,.sk-read{--book:min(210px,24dvh)}
+  .bookup,.sk-read .skc{margin-top:64px}
+  .say h1{font-size:26px;margin-top:20px}
+  .say .now{margin-top:12px}
+  .say .do{margin-top:16px}
+}
 @media (min-width:900px) and (min-height:560px){
   .opening{flex-direction:row;justify-content:center;gap:72px;text-align:left}
   .opening,.sk-read{--book:min(300px,44dvh)}
@@ -191,7 +198,7 @@ h1.passage{margin:0}
 .qi p{margin:0;font-weight:600;overflow-wrap:anywhere}
 .qi span{color:var(--mute);font-size:15px}
 .qi .pbar{margin-top:10px;color:var(--i)}
-.tally{margin:0 0 16px;font-weight:600;font-variant-numeric:tabular-nums}
+.tally{margin:16px 0;font-weight:600;font-variant-numeric:tabular-nums}
 .qi .st{font-weight:600;color:var(--i);font-variant-numeric:tabular-nums;white-space:nowrap}
 .qi .st.bad{color:var(--bad)}
 
@@ -291,7 +298,7 @@ textarea.input{min-height:120px;resize:vertical;padding:14px 16px;line-height:1.
 .pdfv[data-night=true] canvas{filter:invert(.9) hue-rotate(180deg)}
 .pbody{position:relative;display:flex;flex:1;min-height:0}
 .pstrip{width:150px;flex:none;padding-left:24px}
-.sheet{position:relative;flex:1;min-width:0;overflow:auto;padding:18px 28px 116px;display:grid;justify-items:start;align-content:start}
+.sheet{position:relative;flex:1;min-width:0;overflow:auto;scrollbar-gutter:stable;padding:18px 28px 116px;display:grid;justify-items:start;align-content:start}
 .sheet>canvas:not(.ghost),.blankpage{grid-area:1/1}
 .blankpage{z-index:1;margin-inline:auto;padding:12% 11%;background:#fff;overflow:hidden;animation:fade .15s}
 .blankpage .sk{background:#dedee4}
@@ -316,6 +323,8 @@ textarea.input{min-height:120px;resize:vertical;padding:14px 16px;line-height:1.
 .pager .of>*{grid-area:1/1}
 .pager .of[data-late]>:not(.spin){visibility:hidden}
 .pager .zoom{display:flex;align-items:center;gap:2px;margin-left:14px}
+.pager .zreset{margin-left:6px}
+.pager .zreset:disabled{opacity:.5}
 .pager .zoom span{min-width:48px;text-align:center}
 .pager :focus-visible{outline-color:var(--g);outline-offset:-3px}
 .pager .icon:disabled{opacity:.5}
@@ -363,12 +372,17 @@ textarea.input{min-height:120px;resize:vertical;padding:14px 16px;line-height:1.
 /* Panel view (comics): the page zoomed onto one panel, everything else dimmed. */
 .sheet[data-panels=true] canvas{cursor:zoom-in}
 .panelview{position:fixed;inset:0;z-index:30;overflow:hidden;background:#050609;touch-action:none;user-select:none;-webkit-user-select:none;animation:fade .2s}
-.panelview img{position:absolute;left:0;top:0;max-width:none;transform-origin:0 0;transition:transform .38s cubic-bezier(.2,.8,.2,1);will-change:transform}
+.panelview img{position:absolute;left:0;top:0;max-width:none;transform-origin:0 0;transition:transform .38s cubic-bezier(.2,.8,.2,1);will-change:transform;animation:fade .2s}
 .panelview .pvframe{position:absolute;border-radius:2px;box-shadow:0 0 0 200vmax rgba(5,6,9,.9);pointer-events:none;transition:left .38s cubic-bezier(.2,.8,.2,1),top .38s cubic-bezier(.2,.8,.2,1),width .38s cubic-bezier(.2,.8,.2,1),height .38s cubic-bezier(.2,.8,.2,1)}
 .panelview .pvbar{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:6px;padding:10px max(14px,env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));color:#DEDFE8;font-size:14px;font-variant-numeric:tabular-nums}
 .panelview .pvbar .sp{flex:1}
 .panelview .pvbar .btn{background:rgba(255,255,255,.14);color:#fff}
 .panelview :focus-visible{outline-color:#fff}
+
+@media (max-width: 360px){
+  .pager .pn{gap:6px;padding:0 2px}
+  .pager .pn input{width:44px}
+}
 
 @media (max-width: 1000px){
   .open{grid-template-columns:220px minmax(0,1fr);column-gap:40px;min-height:380px}
@@ -432,7 +446,9 @@ textarea.input{min-height:120px;resize:vertical;padding:14px 16px;line-height:1.
   .drop .do .sub{margin:0}
   .drop .big{width:100%}
   .dest select{width:100%}
-  .hidexs,.pager .hide{display:none!important}
+  .pager{padding:0 6px}
+  .pager .zreset{margin-left:0;padding:0 12px}
+  .hidexs,.pager .hide,.pager .zreset:disabled{display:none!important}
   .onlyxs{display:inline-grid!important}
   .rtop{gap:0;padding:8px 6px;padding-top:max(8px,env(safe-area-inset-top))}
   .rtop .icon{width:42px}
