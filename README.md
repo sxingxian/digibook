@@ -10,7 +10,7 @@ A private ebook library: upload EPUB and PDF, keep the files on storage you choo
 | API | No public address; reached through service bindings | `workers/api` (Hono, Better Auth) |
 | Database | Neon Postgres, Singapore | `packages/db` |
 
-Plan and mockups: the digibook Product and Technical Plan (Claude Docs) and the landing, app and admin mockups. Design system "Midnight Ink": `packages/ui/src/tokens.css`.
+Plan and mockups: the digibook Product and Technical Plan (Claude Docs) and the landing, app and admin mockups. Design system "Midnight Ink": `packages/ui/src/tokens.css`. The reader app maps those tokens onto two colours taken from the cover of the book being read ("Open page": `apps/app/src/styles.css`, `apps/app/src/lib/room.ts`).
 
 ## Repository layout
 

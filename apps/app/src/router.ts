@@ -17,6 +17,21 @@ export function go(path: string, replace = false) {
   dispatchEvent(new PopStateEvent('popstate'));
 }
 
+/** The part after #, for pages with sections. */
+export function useHash(): string {
+  const [hash, setHash] = useState(location.hash.slice(1));
+  useEffect(() => {
+    const on = () => setHash(location.hash.slice(1));
+    addEventListener('popstate', on);
+    addEventListener('hashchange', on);
+    return () => {
+      removeEventListener('popstate', on);
+      removeEventListener('hashchange', on);
+    };
+  }, []);
+  return hash;
+}
+
 /** onClick for <a href>: same-tab navigation without a reload, but keeps cmd/ctrl-click working. */
 export function link(e: React.MouseEvent<HTMLAnchorElement>) {
   if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;

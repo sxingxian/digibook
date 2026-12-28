@@ -42,16 +42,14 @@ export function NotesList({ notes, bookId, canHighlight, go, onDelete, onEdit }:
           </li>
         ))}
       </ul>
-      <p className="meta pad">
-        Export:{' '}
-        <a href={notesExportUrl('md', bookId)} download>
-          Markdown
-        </a>{' '}
-        ·{' '}
-        <a href={notesExportUrl('json', bookId)} download>
+      <div className="acts">
+        <a className="btn line" href={notesExportUrl('md', bookId)} download>
+          Export as Markdown
+        </a>
+        <a className="btn line" href={notesExportUrl('json', bookId)} download>
           JSON
         </a>
-      </p>
+      </div>
     </>
   );
 }
@@ -117,9 +115,9 @@ export function SearchPanel({
             <button type="button" onClick={() => go(h)}>
               <span className="nk">{h.label}</span>
               <span>
-                …{h.pre}
+                …{h.pre.replace(/^…/, '')}
                 <mark>{h.match}</mark>
-                {h.post}…
+                {h.post.replace(/…$/, '')}…
               </span>
             </button>
           </li>
@@ -165,7 +163,7 @@ export function NoteEditor({ note, onSave, onClose }: { note: Pick<Note, 'quote'
           <button className="btn pri" type="submit">
             Save note
           </button>
-          <button className="btn" type="button" onClick={onClose}>
+          <button className="btn line" type="button" onClick={onClose}>
             Cancel
           </button>
         </div>
@@ -179,7 +177,7 @@ export function ColorDots({ value, onPick }: { value?: NoteColor | null; onPick:
   return (
     <>
       {(Object.keys(NOTE_COLORS) as NoteColor[]).map((c) => (
-        <button key={c} type="button" className="dot" aria-label={`Highlight ${c}`} aria-pressed={value === c} style={{ background: NOTE_COLORS[c] }} onClick={() => onPick(c)} />
+        <button key={c} type="button" className="hdot" aria-label={`Highlight ${c}`} aria-pressed={value === c} style={{ '--c': NOTE_COLORS[c] } as React.CSSProperties} onClick={() => onPick(c)} />
       ))}
     </>
   );

@@ -2,17 +2,31 @@ import { api, ApiError, authClient, formatDateTime, ThemeSwitch, type Theme } fr
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Me } from '../App';
 import { StoragePanel } from '../components/StoragePanel';
+import { BackIcon } from '../icons';
 import { describeAgent, endSession, getBilling, listSessions, notesExportUrl, openPortal, price, startCheckout, type BillingPlan, type PlanState, type SessionRow } from '../lib/library';
 import { clearOffline } from '../lib/offline';
 import { useInstall } from '../lib/pwa';
+import { setCoverColor } from '../lib/room';
 import { nikoAsked, showNiko } from '../lib/superior-niko';
-import { READING_DEFAULTS, THEMES, type ReadingPrefs } from './EpubReader';
+import { link, useHash } from '../router';
+import { FONTS, PageColours, READING_DEFAULTS, type ReadingPrefs } from './EpubReader';
 
 interface Passkey {
   id: string;
   name?: string | null;
   createdAt: string | Date;
 }
+
+type Section = 'plan' | 'appearance' | 'reading' | 'account' | 'security' | 'storage' | 'data';
+const SECTIONS: [Section, string][] = [
+  ['plan', 'Plan'],
+  ['appearance', 'Appearance'],
+  ['reading', 'Reading'],
+  ['account', 'Account'],
+  ['security', 'Sign-in and security'],
+  ['storage', 'Storage'],
+  ['data', 'Your data'],
+];
 
 /** Ends this session and removes every offline copy and cached title from the device. */
 export async function signOutHere() {
@@ -29,6 +43,10 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
   const [toast, setToast] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  // The address picks the section, so emails and Stripe can link to one. A phone without one shows the list.
+  const hash = useHash();
+  const open = hash === 'superior-niko' ? 'data' : SECTIONS.find(([id]) => id === hash)?.[0];
+  const section = open ?? 'plan';
 
   const say = (msg: string) => {
     setToast(msg);
@@ -41,8 +59,6 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
   };
   useEffect(() => void reload(), []);
   useEffect(() => {
-    const id = location.hash.slice(1);
-    if (id) document.getElementById(id)?.scrollIntoView();
     if (new URLSearchParams(location.search).get('billing') === 'done') say('Thanks. Plus turns on as soon as Stripe confirms the payment.');
   }, []);
 
@@ -75,18 +91,37 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
     }
   }
 
-  return (
-    <>
-      <div className="top page">
-        <b style={{ fontWeight: 500 }}>Settings</b>
-      </div>
-      <div className="scroll">
-        <h1>Settings</h1>
-        <p className="sub">Plan, appearance, reading, account, security and storage</p>
-        <div className="sgrid">
-          <PlanPanel plan={me.plan} say={say} />
+  const prefs: ReadingPrefs = { ...READING_DEFAULTS, ...(me.readingPrefs as Partial<ReadingPrefs>) };
+  const paid = me.plan?.planName;
+  const now: Record<Section, string> = {
+    plan: paid || (me.plan?.plus ? 'Staff' : 'Free'),
+    appearance: me.readingPrefs.coverColor === false ? 'Plain light or dark' : 'Colour from cover',
+    reading: `${FONTS[prefs.font]} font, ${prefs.size} px`,
+    account: me.name || me.email,
+    security: sessions.length ? `${sessions.length} ${sessions.length === 1 ? 'device' : 'devices'} signed in` : 'Passkeys and devices',
+    storage: 'Where your books are kept',
+    data: 'Export and delete',
+  };
 
-          <section className="panel" aria-labelledby="s-look">
+  return (
+    <main className="scroll set" data-list={!open}>
+      <nav aria-label="Settings sections">
+        <h1>Settings</h1>
+        {SECTIONS.map(([id, label]) => (
+          <a key={id} href={`#${id}`} aria-current={id === section ? 'true' : undefined}>
+            <b>{label}</b>
+            <span>{now[id]}</span>
+          </a>
+        ))}
+      </nav>
+      <div className="setbody" key={section}>
+        <a className="btn line back" href="/settings" onClick={link}>
+          <BackIcon />
+          All settings
+        </a>
+        {section === 'plan' && <PlanPanel plan={me.plan} say={say} />}
+        {section === 'appearance' && (
+          <section aria-labelledby="s-look">
             <h2 id="s-look">Appearance</h2>
             <div className="li">
               <div className="tx">
@@ -95,14 +130,15 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
               </div>
               <ThemeSwitch label="App theme" onChange={onTheme} key={me.theme} />
             </div>
+            <CoverColorRow me={me} onChanged={onChanged} say={say} />
             <InstallRow say={say} />
           </section>
-
-          <ReadingPanel me={me} onChanged={onChanged} say={say} />
-
-          <section className="panel" aria-labelledby="s-acc">
+        )}
+        {section === 'reading' && <ReadingPanel me={me} onChanged={onChanged} say={say} />}
+        {section === 'account' && (
+          <section aria-labelledby="s-acc">
             <h2 id="s-acc">Account</h2>
-            <form onSubmit={saveName}>
+            <form className="narrow" onSubmit={saveName}>
               <div className="field">
                 <label htmlFor="name">Name</label>
                 <input id="name" className="input" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
@@ -111,21 +147,22 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
                 <label htmlFor="em">Email</label>
                 <input id="em" className="input" value={me.email} readOnly />
               </div>
-              <button className="btn" type="submit" disabled={name.trim() === me.name}>
-                Save
+              <button className="btn pri" type="submit" disabled={name.trim() === me.name}>
+                Save name
               </button>
             </form>
           </section>
-
-          <section className="panel" aria-labelledby="s-sec">
+        )}
+        {section === 'security' && (
+          <section aria-labelledby="s-sec">
             <h2 id="s-sec">Sign-in and security</h2>
             {passkeys.map((p) => (
               <div className="li" key={p.id}>
                 <div className="tx">
-                  <p>Passkey · {p.name || 'Unnamed device'}</p>
+                  <p>Passkey, {p.name || 'Unnamed device'}</p>
                   <span>Added {formatDateTime(String(p.createdAt))}</span>
                 </div>
-                <button className="link" type="button" onClick={() => removePasskey(p.id)}>
+                <button className="btn line" type="button" onClick={() => removePasskey(p.id)}>
                   Remove
                 </button>
               </div>
@@ -144,12 +181,12 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
                 <div className="tx">
                   <p>{describeAgent(s.userAgent)}</p>
                   <span>
-                    {s.current ? 'This device · ' : ''}Active {formatDateTime(s.updatedAt)}
+                    {s.current ? 'This device, active' : 'Active'} {formatDateTime(s.updatedAt)}
                   </span>
                 </div>
                 {!s.current && (
                   <button
-                    className="link"
+                    className="btn line"
                     type="button"
                     onClick={async () => {
                       await endSession(s.id).catch(() => {});
@@ -166,15 +203,15 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
               <button className="btn pri" type="button" onClick={addPasskey} disabled={busy}>
                 {busy ? 'Waiting for your device…' : 'Add a passkey'}
               </button>
-              <button className="btn" type="button" onClick={() => void signOutHere()}>
+              <button className="btn line" type="button" onClick={() => void signOutHere()}>
                 Sign out
               </button>
             </div>
           </section>
-
-          <StoragePanel say={say} />
-
-          <section className="panel" aria-labelledby="s-data" id="data">
+        )}
+        {section === 'storage' && <StoragePanel say={say} />}
+        {section === 'data' && (
+          <section aria-labelledby="s-data">
             <h2 id="s-data">Your data</h2>
             <div className="li">
               <div className="tx">
@@ -182,10 +219,10 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
                 <span>Every highlight, note and bookmark, grouped by book.</span>
               </div>
               <span className="acts tight">
-                <a className="btn" href={notesExportUrl('md')} download>
+                <a className="btn line" href={notesExportUrl('md')} download>
                   Markdown
                 </a>
-                <a className="btn" href={notesExportUrl('json')} download>
+                <a className="btn line" href={notesExportUrl('json')} download>
                   JSON
                 </a>
               </span>
@@ -195,7 +232,7 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
                 <p>Account export</p>
                 <span>Your account, books list, reading positions, highlights and collections as JSON. Download book files from each book's details.</span>
               </div>
-              <a className="btn" href="/api/me/export" download>
+              <a className="btn line" href="/api/me/export" download>
                 Export
               </a>
             </div>
@@ -210,7 +247,7 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
               </button>
             </div>
           </section>
-        </div>
+        )}
       </div>
       {deleting && <DeleteAccount email={me.email} onClose={() => setDeleting(false)} />}
       {toast && (
@@ -218,7 +255,27 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
           {toast}
         </div>
       )}
-    </>
+    </main>
+  );
+}
+
+/** "Colour from cover": the app's colours follow the book you are reading, or stay plain. Saved on the account. */
+function CoverColorRow({ me, onChanged, say }: { me: Me; onChanged: (m: Me) => void; say: (m: string) => void }) {
+  const on = me.readingPrefs.coverColor !== false;
+  const flip = () => {
+    const readingPrefs = { ...me.readingPrefs, coverColor: !on };
+    setCoverColor(!on);
+    onChanged({ ...me, readingPrefs });
+    void api('/me', { method: 'PATCH', body: { readingPrefs } }).catch(() => say('Not saved. Try again.'));
+  };
+  return (
+    <div className="li">
+      <div className="tx">
+        <p>Colour from cover</p>
+        <span>The app takes its colours from the book you are reading. Off gives plain light or dark.</span>
+      </div>
+      <button className="sw2" type="button" role="switch" aria-checked={on} aria-label="Colour from cover" onClick={flip} />
+    </div>
   );
 }
 
@@ -246,11 +303,11 @@ function NikoLink({ say }: { say: (m: string) => void }) {
     <>
       <div className="li" ref={showNiko}>
         <div className="tx">
-          <p>Superior Niko{linked ? ' · Linked' : ''}</p>
+          <p>Superior Niko{linked ? ', linked' : ''}</p>
           <span>It can see which books you're reading, how far you are, and your highlights and notes. Its AI reads your highlights and notes only if you say yes there. It never sees the rest of a book's text, and can't change anything.</span>
         </div>
         <span className="acts tight">
-          <button className="btn" type="button" disabled={busy} onClick={() => void make()}>
+          <button className="btn line" type="button" disabled={busy} onClick={() => void make()}>
             {code ? 'New code' : 'Make a code'}
           </button>
           {linked && (
@@ -290,7 +347,7 @@ function PlanPanel({ plan: initial, say }: { plan: PlanState | null; say: (m: st
 
   const paid = plan?.planName;
   return (
-    <section className="panel" aria-labelledby="s-plan" id="plan">
+    <section aria-labelledby="s-plan">
       <h2 id="s-plan">Plan</h2>
       <div className="li">
         <div className="tx">
@@ -308,7 +365,7 @@ function PlanPanel({ plan: initial, say }: { plan: PlanState | null; say: (m: st
           </span>
         </div>
         {plan?.hasCustomer && (
-          <button className="btn" type="button" disabled={busy !== null} onClick={() => void go(openPortal, 'portal')}>
+          <button className="btn line" type="button" disabled={busy !== null} onClick={() => void go(openPortal, 'portal')}>
             {busy === 'portal' ? 'Opening…' : 'Manage billing'}
           </button>
         )}
@@ -344,20 +401,14 @@ function ReadingPanel({ me, onChanged, say }: { me: Me; onChanged: (m: Me) => vo
     await api('/me', { method: 'PATCH', body: { readingPrefs: next } }).catch(() => say('Not saved. Try again.'));
   };
   return (
-    <section className="panel" aria-labelledby="s-read">
+    <section aria-labelledby="s-read">
       <h2 id="s-read">Reading defaults</h2>
       <p className="meta" style={{ marginTop: 0 }}>
         Used for every EPUB on every device. Changes made in a book are saved here too.
       </p>
       <div className="field">
-        <span className="lbl">Page theme</span>
-        <div className="sw">
-          {THEMES.map(([id, label, bg, ink]) => (
-            <button key={id} type="button" aria-pressed={prefs.theme === id} style={{ background: bg, color: ink }} onClick={() => void set({ theme: id })}>
-              {label}
-            </button>
-          ))}
-        </div>
+        <span className="lbl">Page colour</span>
+        <PageColours value={prefs.theme} onPick={(theme) => void set({ theme })} />
       </div>
       <div className="field">
         <label htmlFor="rd-size">Text size: {prefs.size}px</label>
@@ -368,7 +419,7 @@ function ReadingPanel({ me, onChanged, say }: { me: Me; onChanged: (m: Me) => vo
         <div className="seg" role="group" aria-label="Font">
           {(['book', 'literata', 'inter'] as const).map((f) => (
             <button key={f} type="button" aria-pressed={prefs.font === f} onClick={() => void set({ font: f })}>
-              {f === 'book' ? "Book's own" : f === 'literata' ? 'Literata' : 'Inter'}
+              {FONTS[f]}
             </button>
           ))}
         </div>
@@ -433,7 +484,7 @@ function DeleteAccount({ email, onClose }: { email: string; onClose: () => void 
               {busy ? 'Deleting…' : 'Delete everything'}
             </button>
           )}
-          <button className="btn" type="button" onClick={onClose}>
+          <button className="btn line" type="button" onClick={onClose}>
             Cancel
           </button>
         </div>
@@ -470,7 +521,7 @@ function InstallRow({ say }: { say: (msg: string) => void }) {
         </span>
       </div>
       {state === 'prompt' && (
-        <button className="btn" type="button" onClick={() => void install().then((ok) => ok && say('digibook is installed'))}>
+        <button className="btn line" type="button" onClick={() => void install().then((ok) => ok && say('digibook is installed'))}>
           Install
         </button>
       )}

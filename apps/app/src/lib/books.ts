@@ -30,6 +30,16 @@ export interface Source {
   usable: boolean;
 }
 
+/** The library as last seen on this device, to show at once while the fresh list loads. */
+export const cachedBooks = (): Book[] | null => {
+  try {
+    return JSON.parse(localStorage.getItem('db-books-cache') ?? 'null') as Book[] | null;
+  } catch {
+    return null;
+  }
+};
+export const finished = (b: Pick<Book, 'progress'>) => (b.progress ?? 0) >= 0.995;
+
 /** The library, and a copy kept for when the device is offline (titles only; files stay encrypted). */
 export const listBooks = () =>
   api<{ books: Book[] }>('/books').then(
@@ -38,8 +48,8 @@ export const listBooks = () =>
       return r.books;
     },
     (err) => {
-      const cached = err instanceof ApiError && err.status === 0 ? localStorage.getItem('db-books-cache') : null;
-      if (cached) return JSON.parse(cached) as Book[];
+      const cached = err instanceof ApiError && err.status === 0 ? cachedBooks() : null;
+      if (cached) return cached;
       throw err;
     },
   );

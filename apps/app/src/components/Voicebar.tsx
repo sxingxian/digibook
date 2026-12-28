@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { Cover } from './Cover';
 import { NextIcon, PauseIcon, PlayIcon, PrevIcon } from '../icons';
+import type { OpenedBook } from '../lib/books';
 import { getTts, listCloudVoices, type TtsState } from '../lib/library';
 import { CloudSpeaker, Speaker, speechAvailable, voicesFor, type SpeechSource } from '../lib/voice';
 
@@ -10,7 +12,8 @@ const RATES = [0.8, 1, 1.2, 1.5, 2];
  * private. On Plus, cloud voices appear in the same list; the first time one is used in a book, the reader is asked,
  * because the text being read is sent to the voice provider.
  */
-export function Voicebar({ source, lang, chapters, bookId }: { source: SpeechSource; lang: string | null; chapters: boolean; bookId: string }) {
+export function Voicebar({ source, lang, chapters, book, place, auto }: { source: SpeechSource; lang: string | null; chapters: boolean; book: OpenedBook; place: string; auto?: boolean }) {
+  const bookId = book.id;
   const [playing, setPlaying] = useState(false);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>(() => voicesFor(lang));
   const [cloud, setCloud] = useState<{ state: TtsState; voices: { id: string; name: string }[] } | null>(null);
@@ -71,6 +74,14 @@ export function Voicebar({ source, lang, chapters, bookId }: { source: SpeechSou
     }
   }, [isCloud, cloud]);
 
+  // Opened with "Listen": start at once. Only when the bar opens, not when the voice or text source changes later.
+  useEffect(() => {
+    if (!auto) return;
+    const t = setTimeout(() => void speaker.current?.play(), 150);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Sleep timer: minutes count down while playing; "chapter" stops at the end of the current chapter.
   useEffect(() => {
     const s = speaker.current;
@@ -105,6 +116,8 @@ export function Voicebar({ source, lang, chapters, bookId }: { source: SpeechSou
   }
 
   const s = speaker.current;
+  const status =
+    left !== null ? `Stops in ${Math.ceil(left / 60)} min` : playing ? 'Reading aloud' : isCloud && cloud ? `${Math.max(0, Math.round((cloud.state.cap - cloud.state.used) / 1000))}k characters left` : 'Paused';
   return (
     <div className="vwrap">
       {asking && (
@@ -125,7 +138,7 @@ export function Voicebar({ source, lang, chapters, bookId }: { source: SpeechSou
             >
               Use cloud voice
             </button>
-            <button className="btn" type="button" onClick={() => setAsking(null)}>
+            <button className="btn line" type="button" onClick={() => setAsking(null)}>
               Keep device voice
             </button>
           </div>
@@ -137,6 +150,13 @@ export function Voicebar({ source, lang, chapters, bookId }: { source: SpeechSou
         </p>
       )}
       <div className="vbar" role="region" aria-label="Voiceover">
+        <div className="vhead">
+          <Cover book={book} ribbon={false} />
+          <div>
+            <b>{place || book.title}</b>
+            <span>{status}</span>
+          </div>
+        </div>
         <button className="icon" type="button" aria-label="Previous sentence" onClick={() => s?.skip(-1)}>
           <PrevIcon />
         </button>
@@ -174,14 +194,12 @@ export function Voicebar({ source, lang, chapters, bookId }: { source: SpeechSou
         <label className="sr" htmlFor="sleep">
           Sleep timer
         </label>
-        <select id="sleep" className="hidesm" value={sleep} onChange={(e) => setSleep(e.target.value)}>
+        <select id="sleep" value={sleep} onChange={(e) => setSleep(e.target.value)}>
           <option value="off">No sleep timer</option>
           <option value="15">15 minutes</option>
           <option value="30">30 minutes</option>
           {chapters && <option value="chapter">End of chapter</option>}
         </select>
-        <span className="sp" />
-        <span className="vt hidesm">{left !== null ? `${Math.ceil(left / 60)} min left` : playing ? 'Reading' : isCloud && cloud ? `${Math.max(0, Math.round((cloud.state.cap - cloud.state.used) / 1000))}k characters left` : 'Paused'}</span>
       </div>
     </div>
   );
