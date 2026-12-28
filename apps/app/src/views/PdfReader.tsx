@@ -185,7 +185,14 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
       for (const n of [page + 1, page - 1]) if (n >= 1 && n <= pdf.numPages && !cancelled) await renderOff(n);
     };
     void draw();
-    const ro = new ResizeObserver(() => zoom === 'fit' && void draw());
+    // The observer also reports once when it starts. Drawing then would put the new page up before a turn has its picture of the old one.
+    let width = sheet.current.clientWidth;
+    const ro = new ResizeObserver(([e]) => {
+      const now = e!.target.clientWidth;
+      if (now === width) return;
+      width = now;
+      if (zoom === 'fit') void draw();
+    });
     ro.observe(sheet.current);
     return () => {
       cancelled = true;
