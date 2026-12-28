@@ -361,13 +361,6 @@ input[type='range'] {
   color: var(--i);
   font-weight: 600;
 }
-.loading {
-  height: 100dvh;
-  display: grid;
-  place-items: center;
-  color: var(--mute);
-}
-
 /* Settings: sections on the left, one open. On a phone the list comes first, then the section. */
 .set {
   display: grid;
@@ -640,7 +633,7 @@ h2 + .li {
     box-shadow: 0 18px 34px -14px rgba(0, 0, 0, 0.6);
     transition: background-color 0.5s var(--ease-out), color 0.3s;
   }
-  .tabbar a {
+  .tabbar :is(a, span) {
     display: grid;
     justify-items: center;
     gap: 2px;

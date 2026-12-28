@@ -9,6 +9,81 @@
 .pbar{display:block;height:4px;border-radius:2px;background:color-mix(in srgb,currentColor 22%,transparent);overflow:hidden}
 .pbar i{display:block;height:100%;border-radius:2px;background:currentColor;transition:width .2s}
 
+/* Waiting: pale shapes that breathe slowly, where the real thing will be. One look for every wait (components/Waiting.tsx). */
+.sk{display:block;height:.8em;border-radius:7px;background:color-mix(in srgb,var(--i) 13%,var(--g));animation:breathe 1.8s ease-in-out infinite}
+@keyframes breathe{50%{opacity:.5}}
+.sk.w9{width:90%}.sk.w6{width:60%}.sk.w5{width:50%}.sk.w4{width:42%}
+.skc{height:auto;aspect-ratio:2/3;border-radius:3px 6px 6px 3px}
+.skb{width:220px;height:56px;border-radius:28px}
+.lines{display:grid;gap:16px;padding:14px 0}
+.lines .sk{height:12px}
+.lines .sk:nth-child(3n){width:84%}
+.lines .sk:nth-child(4n){width:62%}
+.shell,.boot[data-boot]:has(>.shell){position:relative;height:100dvh;display:flex;flex-direction:column}
+.shell{--side:max(40px,calc((100% - 1200px)/2));flex:1;overflow:hidden}
+.shell .scroll{overflow:hidden}
+.shell .logo svg{width:32px;height:32px}
+.sk-reading,.sk-library,.sk-read{display:none}
+[data-boot=reading] .sk-reading,[data-boot=library] .sk-library{display:block}
+[data-boot=reading] .sk-reading .open{animation:none}
+.sk-reading .head{display:grid;gap:10px}
+.sk-reading .head .tall{height:1.3em}
+.sk-reading .passage{display:grid;gap:.62em;width:100%}
+.sk-reading .strip .skc{width:98px;flex:none}
+.sk-library .sk:not(.skc){height:12px;margin-top:10px}
+[data-boot=library].boot:not(:has(>.shell)){margin-top:4px}
+[data-boot=library] .shell .grid{margin-top:120px}
+[data-boot=none] .shell,html[data-boot=read] .shell>:not(.sk-read),.boot[data-boot=read]>.shell>:not(.sk-read){visibility:hidden}
+[data-boot=read] .sk-read{display:block;position:absolute;left:0;right:0}
+[data-boot=reading] .n-reading,[data-boot=library] .n-library{font-weight:700}
+[data-boot=reading] .nv.n-reading,[data-boot=library] .nv.n-library{font-weight:500;background:color-mix(in srgb,var(--i) 15%,transparent)}
+.again{display:grid;justify-items:start;gap:14px;margin:8px 0 20px}
+.cover.wait{color:var(--i);background:color-mix(in srgb,var(--i) 20%,var(--g))}
+.pbar.any i{width:36%;animation:along 1.3s ease-in-out infinite}
+@keyframes along{from{transform:translateX(-100%)}to{transform:translateX(280%)}}
+@media (prefers-reduced-motion:reduce){.pbar.any i{width:100%;opacity:.5}}
+
+/* Opening a book (components/Opening.tsx): the cover fills in as it downloads, then opens onto the first page below it. */
+.under{display:contents}
+.opening{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;padding:0 28px 24px;overflow:auto;perspective:1400px;text-align:center}
+.opening::before{content:"";position:fixed;inset:0;z-index:-1;background:var(--g);transition:opacity .22s ease-out .16s,background-color .5s var(--ease-out)}
+.opening>.icon{position:absolute;left:12px;top:max(10px,env(safe-area-inset-top))}
+.opening,.sk-read{--book:min(210px,31dvh)}
+.bookup,.sk-read .skc{flex:none;width:var(--book);margin-top:max(72px,17dvh)}
+.sk-read .skc{margin-inline:auto}
+.bookup{transform-origin:0 0}
+.meter{position:relative;aspect-ratio:2/3;border-radius:4px 9px 9px 4px;overflow:hidden;background:color-mix(in srgb,var(--i) 14%,var(--g));box-shadow:0 28px 46px -22px rgba(0,0,0,.6);transform-origin:0 50%;transition:transform .4s var(--ease-out),opacity .16s linear .2s}
+.meter .cover{border-radius:0;box-shadow:none}
+.pale{opacity:.28;filter:grayscale(1)}
+.full,.meter i{position:absolute;inset:0;transition:clip-path .25s linear,transform .25s linear}
+.meter i{border-top:2px solid var(--i)}
+.say{width:100%;max-width:460px;animation:fade .3s}
+.say h1{font-size:30px;line-height:1.12;margin:30px 0 6px;text-wrap:balance;overflow-wrap:anywhere}
+.say .now{display:flex;align-items:center;justify-content:center;gap:10px;min-height:24px;margin:20px 0 6px;font-weight:600;font-variant-numeric:tabular-nums}
+.say .now svg{width:20px;height:20px}
+.say .do{justify-content:center;margin-top:24px}
+.opening[data-open]{pointer-events:none;overflow:hidden}
+.opening[data-open]::before{opacity:0}
+.opening[data-open] :is(.say,.icon){opacity:0;transition:opacity .12s}
+.opening[data-open] .meter{transform:rotateY(-105deg);opacity:0}
+@media (max-height:640px){
+  .opening,.sk-read{--book:min(210px,24dvh)}
+  .bookup,.sk-read .skc{margin-top:64px}
+  .say h1{font-size:26px;margin-top:20px}
+  .say .now{margin-top:12px}
+  .say .do{margin-top:16px}
+}
+@media (min-width:900px) and (min-height:560px){
+  .opening{flex-direction:row;justify-content:center;gap:72px;text-align:left}
+  .opening,.sk-read{--book:min(300px,44dvh)}
+  .bookup{margin-top:0}
+  .say{width:420px}
+  .say h1{font-size:clamp(40px,4.4vw,56px);line-height:1.05;margin-top:0}
+  .say .now{justify-content:flex-start;margin-top:40px;font-size:18px}
+  .say .do{justify-content:flex-start}
+  .sk-read .skc{position:absolute;left:calc(50% - 246px - var(--book)/2);top:calc(50dvh - var(--book)*.75);margin:0}
+}
+
 /* Reading: the book open at the line you left */
 .open{display:grid;grid-template-columns:300px minmax(0,1fr);grid-template-rows:1fr auto auto auto 1fr;column-gap:64px;min-height:470px;animation:openbook .45s var(--ease-out)}
 @keyframes openbook{from{opacity:0;transform:translateY(10px)}}
@@ -123,6 +198,7 @@ h1.passage{margin:0}
 .qi p{margin:0;font-weight:600;overflow-wrap:anywhere}
 .qi span{color:var(--mute);font-size:15px}
 .qi .pbar{margin-top:10px;color:var(--i)}
+.tally{margin:16px 0;font-weight:600;font-variant-numeric:tabular-nums}
 .qi .st{font-weight:600;color:var(--i);font-variant-numeric:tabular-nums;white-space:nowrap}
 .qi .st.bad{color:var(--bad)}
 
@@ -223,12 +299,17 @@ textarea.input{min-height:120px;resize:vertical;padding:14px 16px;line-height:1.
 .pbody{position:relative;display:flex;flex:1;min-height:0}
 .pstrip{width:150px;flex:none;padding-left:24px}
 .sheet{position:relative;flex:1;min-width:0;overflow:auto;scrollbar-gutter:stable;padding:18px 28px 116px;display:grid;justify-items:start;align-content:start}
+.sheet>canvas:not(.ghost),.blankpage{grid-area:1/1}
+.blankpage{z-index:1;margin-inline:auto;padding:12% 11%;background:#fff;overflow:hidden;animation:fade .15s}
+.blankpage .sk{background:#dedee4}
+.pdfv[data-night=true] .blankpage{filter:invert(.9) hue-rotate(180deg)}
 .sheet .ghost{position:absolute;margin:0;pointer-events:none}
 .sheet canvas{margin-inline:auto;background:#fff;box-shadow:0 26px 50px -22px rgba(0,0,0,.55);max-width:none}
 .pside{width:330px;flex:none;overflow:auto;margin:0 0 16px 16px;padding:14px;border-radius:32px;background:var(--bg2)}
 .pside .thumbs{grid-template-columns:repeat(2,1fr);max-height:calc(100dvh - 190px)}
 .pside .seg button{padding:0 6px}
 .thumbs{display:grid;gap:14px;justify-items:center;height:100%;overflow:auto;padding:6px;scrollbar-width:none}
+.thumbs canvas:not([data-drawn]){animation:breathe 1.8s ease-in-out infinite}
 .thumbs button{display:grid;gap:6px;justify-items:center;border:0;background:none;padding:4px;border-radius:6px;font-size:14px;color:inherit;font-variant-numeric:tabular-nums}
 .thumbs canvas{width:92px;height:auto;background:#fff;border-radius:3px;box-shadow:0 8px 18px -10px rgba(0,0,0,.5)}
 .thumbs button[aria-current=true]{font-weight:700}
@@ -244,6 +325,9 @@ textarea.input{min-height:120px;resize:vertical;padding:14px 16px;line-height:1.
 .pager .pn{display:flex;align-items:center}
 .pager .pn label{padding:12px 8px 12px 0}
 .pager .pn input{height:44px;padding:0 6px;box-sizing:border-box;text-align:right;border:0;border-radius:12px;background:none;color:inherit;font-size:16px;font-weight:600}
+.pager .of{display:grid;place-items:center}
+.pager .of>*{grid-area:1/1}
+.pager .of[data-late]>:not(.spin){visibility:hidden}
 .pager .zoom{display:flex;align-items:center;margin-left:8px}
 /* Beside the bar, so the bar itself stays put when it comes and goes. */
 .pager .zreset,.pager .zreset:hover{position:absolute;left:calc(100% + 8px);width:52px;height:52px;border-radius:26px;background:none;animation:fade .15s}
@@ -310,6 +394,11 @@ textarea.input{min-height:120px;resize:vertical;padding:14px 16px;line-height:1.
   .drop{min-height:320px}
 }
 @media (max-width: 720px){
+  .shell{--side:22px}
+  .sk-reading .strip .skc{width:66px}
+  .sk-reading .skb{flex:1}
+  .sk-reading .strip{overflow:hidden}
+  [data-boot=library] .shell .grid{margin-top:170px}
   .reading{display:flex;flex-direction:column}
   .reading>*{flex:none}
   .open{grid-template-columns:104px minmax(0,1fr);grid-template-rows:auto auto auto;column-gap:18px;min-height:0}

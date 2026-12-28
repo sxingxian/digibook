@@ -1,7 +1,8 @@
-import { api, ApiError, authClient, formatDateTime, ThemeSwitch, type Theme } from '@digibook/ui';
+import { api, ApiError, authClient, formatDateTime, ThemeSwitch, Working, type Theme } from '@digibook/ui';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Me } from '../App';
 import { StoragePanel } from '../components/StoragePanel';
+import { Lines } from '../components/Waiting';
 import { BackIcon } from '../icons';
 import { describeAgent, endSession, getBilling, listSessions, notesExportUrl, openPortal, price, startCheckout, type BillingPlan, type PlanState, type SessionRow } from '../lib/library';
 import { clearOffline } from '../lib/offline';
@@ -37,7 +38,7 @@ export async function signOutHere() {
 }
 
 export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Theme) => void; onChanged: (m: Me) => void }) {
-  const [passkeys, setPasskeys] = useState<Passkey[]>([]);
+  const [passkeys, setPasskeys] = useState<Passkey[] | null>(null);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
   const [name, setName] = useState(me.name);
   const [toast, setToast] = useState<string | null>(null);
@@ -156,7 +157,8 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
         {section === 'security' && (
           <section aria-labelledby="s-sec">
             <h2 id="s-sec">Sign-in and security</h2>
-            {passkeys.map((p) => (
+            {!passkeys && <Lines n={3} label="Loading your passkeys and devices" />}
+            {passkeys?.map((p) => (
               <div className="li" key={p.id}>
                 <div className="tx">
                   <p>Passkey, {p.name || 'Unnamed device'}</p>
@@ -167,7 +169,7 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
                 </button>
               </div>
             ))}
-            {passkeys.length === 0 && (
+            {passkeys?.length === 0 && (
               <div className="li">
                 <div className="tx">
                   <p>No passkeys yet</p>
@@ -201,7 +203,9 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
             ))}
             <div className="acts">
               <button className="btn pri" type="button" onClick={addPasskey} disabled={busy}>
-                {busy ? 'Waiting for your device…' : 'Add a passkey'}
+                <Working on={busy} label="Waiting for your device">
+                  Add a passkey
+                </Working>
               </button>
               <button className="btn line" type="button" onClick={() => void signOutHere()}>
                 Sign out
@@ -308,7 +312,9 @@ function NikoLink({ say }: { say: (m: string) => void }) {
         </div>
         <span className="acts tight">
           <button className="btn line" type="button" disabled={busy} onClick={() => void make()}>
-            {code ? 'New code' : 'Make a code'}
+            <Working on={busy} label="Working">
+              {code ? 'New code' : 'Make a code'}
+            </Working>
           </button>
           {linked && (
             <button className="btn danger" type="button" disabled={busy} onClick={() => void end()}>
@@ -366,7 +372,9 @@ function PlanPanel({ plan: initial, say }: { plan: PlanState | null; say: (m: st
         </div>
         {plan?.hasCustomer && (
           <button className="btn line" type="button" disabled={busy !== null} onClick={() => void go(openPortal, 'portal')}>
-            {busy === 'portal' ? 'Opening…' : 'Manage billing'}
+            <Working on={busy === 'portal'} label="Opening Stripe">
+              Manage billing
+            </Working>
           </button>
         )}
       </div>
@@ -382,7 +390,11 @@ function PlanPanel({ plan: initial, say }: { plan: PlanState | null; say: (m: st
                   <button key={p.id} type="button" className="plancard" disabled={busy !== null} onClick={() => void go(() => startCheckout(p.id), p.id)}>
                     <b>{price(p.priceMinor, p.currency)}</b>
                     <span>{p.interval === 'year' ? 'a year' : 'a month'}</span>
-                    <small>{busy === p.id ? 'Opening Stripe…' : `Get ${p.name}`}</small>
+                    <small>
+                      <Working on={busy === p.id} label="Opening Stripe">
+                        Get {p.name}
+                      </Working>
+                    </small>
                   </button>
                 ))}
           </div>
@@ -481,7 +493,9 @@ function DeleteAccount({ email, onClose }: { email: string; onClose: () => void 
             </button>
           ) : (
             <button className="btn danger" type="submit" disabled={busy || typed.trim().toLowerCase() !== email.toLowerCase()}>
-              {busy ? 'Deleting…' : 'Delete everything'}
+              <Working on={busy} label="Deleting">
+                Delete everything
+              </Working>
             </button>
           )}
           <button className="btn line" type="button" onClick={onClose}>

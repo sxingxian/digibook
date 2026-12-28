@@ -1,10 +1,12 @@
-import { api, ApiError, formatBytes, formatDateTime } from '@digibook/ui';
+import { api, ApiError, formatBytes, formatDateTime, Working } from '@digibook/ui';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CloseIcon } from '../icons';
 import { keepOffline, openBook, type OpenedBook } from '../lib/books';
 import { createCollection, download, fileName, listCollections, setInCollection, type Collection } from '../lib/library';
 import { getOffline, OFFLINE_DAYS, removeOffline } from '../lib/offline';
 import { removePlace } from '../lib/place';
+import { ofBytes } from '../lib/wait';
+import { Progress } from './Bits';
 import { Cover } from './Cover';
 
 /** The file is there when the book is open; from the library it is fetched only if asked for. */
@@ -32,7 +34,7 @@ export function BookDialog({
   const [saving, setSaving] = useState<number | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [fetching, setFetching] = useState(false);
+  const [fetching, setFetching] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const first = useRef<HTMLInputElement>(null);
 
@@ -115,13 +117,13 @@ export function BookDialog({
 
   async function saveFile() {
     setError(null);
-    setFetching(true);
+    setFetching(0);
     try {
-      download(book.file ?? (await openBook(book.id, userId)).file, fileName(title || book.title, book.format));
+      download(book.file ?? (await openBook(book.id, userId, { onProgress: setFetching })).file, fileName(title || book.title, book.format));
     } catch (err) {
       fail(err, 'Not downloaded. Try again.');
     } finally {
-      setFetching(false);
+      setFetching(null);
     }
   }
 
@@ -184,21 +186,25 @@ export function BookDialog({
             <p>Keep on this device</p>
             <span>
               {saving !== null
-                ? `Saving, ${Math.round(saving * 100)}%`
+                ? `Downloading, ${ofBytes(saving, book.size)}`
                 : offlineUntil
                   ? `Opens without a connection until ${new Date(offlineUntil).toLocaleDateString()}.`
                   : `Read without a connection for ${OFFLINE_DAYS} days. The copy stays encrypted.`}
             </span>
+            {saving !== null && <Progress value={saving} label="Downloading" />}
           </div>
           <button className="sw2" type="button" role="switch" aria-checked={Boolean(offlineUntil) || saving !== null} aria-label="Keep on this device" disabled={saving !== null} onClick={() => void toggleOffline()} />
         </div>
         <div className="li">
           <div className="tx">
             <p>Original file</p>
-            <span>Decrypted on this device.</span>
+            <span>{fetching === null ? 'Decrypted on this device.' : `Downloading, ${ofBytes(fetching, book.size)}`}</span>
+            {fetching !== null && <Progress value={fetching} label="Downloading" />}
           </div>
-          <button className="btn line" type="button" disabled={fetching} onClick={() => void saveFile()}>
-            {fetching ? 'Downloading…' : 'Download'}
+          <button className="btn line" type="button" disabled={fetching !== null} onClick={() => void saveFile()}>
+            <Working on={fetching !== null} label="Downloading">
+              Download
+            </Working>
           </button>
         </div>
 
@@ -208,7 +214,9 @@ export function BookDialog({
           {confirming ? (
             <>
               <button className="btn danger" type="button" disabled={busy} onClick={remove}>
-                Delete for good
+                <Working on={busy} label="Deleting">
+                  Delete for good
+                </Working>
               </button>
               <button className="btn line" type="button" onClick={() => setConfirming(false)}>
                 Keep it
@@ -217,7 +225,9 @@ export function BookDialog({
           ) : (
             <>
               <button className="btn pri" type="submit" disabled={busy || !title.trim()}>
-                Save changes
+                <Working on={busy} label="Saving">
+                  Save changes
+                </Working>
               </button>
               <button className="btn line" type="button" onClick={() => setConfirming(true)}>
                 Delete book

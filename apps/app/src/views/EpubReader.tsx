@@ -143,8 +143,11 @@ export function EpubReader({
   prefs: saved,
   onPrefs,
   onTheme,
+  onReady,
   listen,
 }: {
+  /** The first page is on screen, or there is an error to show in its place. */
+  onReady: () => void;
   book: OpenedBook;
   onInfo: () => void;
   prefs: Partial<ReadingPrefs>;
@@ -306,7 +309,12 @@ export function EpubReader({
       setToc(parsed.toc ?? []);
       setStarts(view.getSectionFractions());
       await view.init({ lastLocation: book.locator, showTextStart: !book.locator });
-    })().catch(() => !cancelled && setError("This book couldn't be opened. The file may be damaged."));
+      if (!cancelled) onReady();
+    })().catch(() => {
+      if (cancelled) return;
+      setError("This book couldn't be opened. The file may be damaged.");
+      onReady();
+    });
     const inPages = () => viewRef.current?.renderer?.getAttribute('flow') === 'paginated';
     /** Turns to the page on the left or right, as paper bound on the side the book opens from. */
     const turnTo = (side: Side, drag?: Drag) => {

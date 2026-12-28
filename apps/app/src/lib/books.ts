@@ -62,17 +62,29 @@ export function deviceName(): string {
   return os;
 }
 
-async function putPart(id: string, n: number, body: ArrayBuffer): Promise<void> {
+/** XMLHttpRequest, because fetch can't say how much of an upload has gone. Null when the connection failed. */
+const put = (url: string, body: ArrayBuffer, onSent: (bytes: number) => void) =>
+  new Promise<{ status: number; text: string } | null>((resolve) => {
+    const x = new XMLHttpRequest();
+    x.open('PUT', url);
+    x.setRequestHeader('Content-Type', 'application/octet-stream');
+    x.upload.onprogress = (e) => onSent(Math.min(e.loaded, body.byteLength));
+    x.onload = () => resolve({ status: x.status, text: x.responseText });
+    x.onerror = x.onabort = x.ontimeout = () => resolve(null);
+    x.send(body);
+  });
+
+async function putPart(id: string, n: number, body: ArrayBuffer, onSent: (bytes: number) => void): Promise<void> {
   for (let attempt = 0; ; attempt++) {
-    let res: Response | null = null;
-    try {
-      res = await fetch(`/api/books/${id}/parts/${n}`, { method: 'PUT', body, credentials: 'same-origin', headers: { 'Content-Type': 'application/octet-stream' } });
-    } catch {
-      /* offline or dropped: retry below */
-    }
-    if (res?.ok) return;
+    const res = await put(`/api/books/${id}/parts/${n}`, body, onSent); // Null when offline or dropped: retried below.
+    if (res && res.status >= 200 && res.status < 300) return;
     if (res && res.status < 500 && res.status !== 429) {
-      const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+      let data: { error?: string; message?: string } = {};
+      try {
+        data = JSON.parse(res.text);
+      } catch {
+        /* not our API's answer: the general message below */
+      }
       throw new ApiError(res.status, data.error ?? 'error', data.message ?? 'The upload was refused.');
     }
     if (attempt >= 2) throw new ApiError(res?.status ?? 0, 'upload_failed', 'The upload kept failing. Check your connection and try again.');
@@ -80,7 +92,7 @@ async function putPart(id: string, n: number, body: ArrayBuffer): Promise<void> 
   }
 }
 
-/** Encrypts and uploads one checked book, part by part. `onProgress` gets 0 to 1. Cleans up if anything fails. */
+/** Encrypts and uploads one checked book, part by part. `onProgress` gets 0 to 1; at 1 every part is stored and only the finishing is left. Cleans up if anything fails. */
 export async function uploadBook(
   file: File,
   meta: { format: 'epub' | 'pdf'; title: string; authors: string; language?: string; cover?: Blob },
@@ -96,7 +108,7 @@ export async function uploadBook(
     const total = chunkCount(file.size, start.chunkSize);
     for (let i = 0; i < total; i++) {
       const plain = await file.slice(i * start.chunkSize, (i + 1) * start.chunkSize).arrayBuffer();
-      await putPart(start.id, i + 1, await sealChunk(key, start.id, i, total, plain));
+      await putPart(start.id, i + 1, await sealChunk(key, start.id, i, total, plain), (sent) => onProgress(Math.min(0.999, (i * start.chunkSize + sent) / file.size)));
       onProgress((i + 1) / total);
     }
     const cover = meta.cover ? { cover: toB64(new Uint8Array(await meta.cover.arrayBuffer())), coverType: meta.cover.type } : {};
@@ -108,7 +120,6 @@ export async function uploadBook(
   }
 }
 
-/** Downloads a book and decrypts it in this browser. `onProgress` gets 0 to 1 while downloading. */
 export interface OpenedBook {
   id: string;
   file: File;
@@ -128,8 +139,27 @@ export interface OpenedBook {
 
 type KeyMeta = Omit<OpenedBook, 'id' | 'file' | 'offline'> & { key: string; nonce: string; chunkSize: number };
 
-async function downloadCipher(id: string, expected: number, onProgress?: (fraction: number) => void): Promise<ArrayBuffer> {
-  const res = await fetch(`/api/books/${id}/file`, { credentials: 'same-origin' }).catch(() => null);
+const QUIET_TICKS = 3;
+const TICK_MS = 10_000;
+
+/** Downloads the encrypted file. Gives up when nothing has arrived for half a minute, so a dead connection doesn't look like a slow one. */
+async function downloadCipher(id: string, expected: number, onProgress?: (fraction: number) => void, signal?: AbortSignal): Promise<ArrayBuffer> {
+  const stop = new AbortController();
+  let quiet = 0; // Counted in ticks, not by the clock: a phone that slept is not a silent connection.
+  const watch = setInterval(() => ++quiet >= QUIET_TICKS && stop.abort(), TICK_MS);
+  signal?.addEventListener('abort', () => stop.abort(), { once: true });
+  try {
+    return await receive(id, expected, stop.signal, (f) => ((quiet = 0), onProgress?.(f)));
+  } finally {
+    clearInterval(watch);
+  }
+}
+
+const stopped = () => new ApiError(0, 'stopped', 'The download stopped. Check your connection, then try again.');
+
+async function receive(id: string, expected: number, signal: AbortSignal, onProgress: (fraction: number) => void): Promise<ArrayBuffer> {
+  const res = await fetch(`/api/books/${id}/file`, { credentials: 'same-origin', signal }).catch(() => null);
+  if (!res && navigator.onLine) throw stopped();
   if (!res) throw new ApiError(0, 'offline', "You're offline, and this book isn't kept on this device.");
   if (!res.ok || !res.body) {
     const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
@@ -139,21 +169,25 @@ async function downloadCipher(id: string, expected: number, onProgress?: (fracti
   let at = 0;
   const reader = res.body.getReader();
   for (;;) {
-    const { done, value } = await reader.read();
+    const { done, value } = await reader.read().catch(() => {
+      throw stopped();
+    });
     if (done) break;
     if (at + value.length > expected) throw new Error('The downloaded file is larger than expected.');
     buf.set(value, at);
     at += value.length;
-    onProgress?.(at / expected);
+    onProgress(at / expected);
   }
-  return buf.buffer.slice(0, at);
+  if (at < expected) throw stopped();
+  return buf.buffer;
 }
 
 /**
  * Opens a book: the offline copy on this device when there is one (no download), otherwise a download. Decrypted in
- * this browser either way. Works with no connection when the book is kept offline.
+ * this browser either way. Works with no connection when the book is kept offline. `onInfo` gets the title and the rest as
+ * soon as they are known, and whether the copy on this device is used; `onProgress` gets 0 to 1 while downloading.
  */
-export async function openBook(id: string, userId: string, onProgress?: (fraction: number) => void): Promise<OpenedBook> {
+export async function openBook(id: string, userId: string, on: { onInfo?: (info: Pick<OpenedBook, 'format' | 'title' | 'authors' | 'hasCover' | 'size' | 'locator' | 'progress'>, local: boolean) => void; onProgress?: (fraction: number) => void; signal?: AbortSignal } = {}): Promise<OpenedBook> {
   const copy = await getOffline(id, userId).catch(() => null);
   let meta: KeyMeta | null = null;
   try {
@@ -163,9 +197,10 @@ export async function openBook(id: string, userId: string, onProgress?: (fractio
     if (!copy || !(err instanceof ApiError) || err.status !== 0) throw err;
   }
   const info = meta ?? copy!.meta;
+  on.onInfo?.({ format: info.format, title: info.title, authors: info.authors, hasCover: info.hasCover, size: info.size, locator: info.locator, progress: info.progress }, Boolean(copy));
   const pending = pendingProgress(id);
   const key = copy ? copy.key : await importBookKey(meta!.key, meta!.nonce, meta!.chunkSize, 'decrypt');
-  const cipher = copy ? copy.cipher : await downloadCipher(id, meta!.size + chunkCount(meta!.size, meta!.chunkSize) * 16, onProgress);
+  const cipher = copy ? copy.cipher : await downloadCipher(id, meta!.size + chunkCount(meta!.size, meta!.chunkSize) * 16, on.onProgress, on.signal);
   const blob = await openFile(key, id, info.size, cipher);
   const type = info.format === 'epub' ? 'application/epub+zip' : 'application/pdf';
   const { key: _k, nonce: _n, chunkSize: _c, ...rest } = (meta ?? { ...copy!.meta, key: '', nonce: '', chunkSize: 0 }) as KeyMeta;

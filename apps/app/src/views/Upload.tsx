@@ -1,13 +1,15 @@
-import { ApiError, formatBytes } from '@digibook/ui';
+import { ApiError, formatBytes, Spin } from '@digibook/ui';
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { Progress, Ribbon } from '../components/Bits';
 import { Cover } from '../components/Cover';
+import { Lines } from '../components/Waiting';
 import { LockIcon } from '../icons';
 import { listSources, uploadBook, type Source } from '../lib/books';
 import { inspectBook, MAX_BOOK_BYTES } from '../lib/inspect';
+import { ofBytes } from '../lib/wait';
 import { link } from '../router';
 
-type State = 'waiting' | 'checking' | 'uploading' | 'added' | 'refused';
+type State = 'waiting' | 'checking' | 'uploading' | 'saving' | 'added' | 'refused';
 interface Item {
   key: string;
   file: File;
@@ -29,13 +31,19 @@ export function Upload() {
   const busy = useRef(false);
   const queue = useRef<Item[]>([]);
 
-  useEffect(() => {
-    void listSources().then(({ sources }) => {
-      setSources(sources);
-      const usable = sources.filter((s) => s.usable);
-      setSourceId(localStorage.getItem('db-source') && usable.some((s) => s.id === localStorage.getItem('db-source')) ? localStorage.getItem('db-source')! : (usable[0]?.id ?? ''));
-    });
-  }, []);
+  const [unread, setUnread] = useState<string | null>(null);
+  const load = () => {
+    setUnread(null);
+    void listSources().then(
+      ({ sources }) => {
+        setSources(sources);
+        const usable = sources.filter((s) => s.usable);
+        setSourceId(localStorage.getItem('db-source') && usable.some((s) => s.id === localStorage.getItem('db-source')) ? localStorage.getItem('db-source')! : (usable[0]?.id ?? ''));
+      },
+      (e: Error) => setUnread(e.message),
+    );
+  };
+  useEffect(load, []);
   useEffect(() => {
     if (sourceId) localStorage.setItem('db-source', sourceId);
   }, [sourceId]);
@@ -55,7 +63,7 @@ export function Upload() {
       }
       patch(item.key, { state: 'uploading', title: result.title, format: result.format });
       try {
-        const id = await uploadBook(item.file, result, target, (f) => patch(item.key, { progress: f }));
+        const id = await uploadBook(item.file, result, target, (f) => patch(item.key, f < 1 ? { progress: f } : { progress: 1, state: 'saving' }));
         patch(item.key, { state: 'added', bookId: id, progress: 1 });
       } catch (err) {
         patch(item.key, { state: 'refused', message: err instanceof ApiError ? err.message : 'The upload failed. Check your connection and try again.' });
@@ -119,8 +127,15 @@ export function Upload() {
         />
       </label>
       <section>
-        {sources === null ? (
-          <p className="meta">Loading your storage…</p>
+        {unread ? (
+          <div className="again">
+            <p className="error">{unread}</p>
+            <button className="btn line" type="button" onClick={load}>
+              Try again
+            </button>
+          </div>
+        ) : sources === null ? (
+          <Lines n={2} label="Loading your storage" />
         ) : usable.length === 0 ? (
           <div className="nostore">
             <h2>Connect storage first</h2>
@@ -145,7 +160,12 @@ export function Upload() {
           </div>
         )}
         {target?.status === 'failing' && <p className="error">This source failed its last check. Uploads may not work until it is fixed in Settings.</p>}
-        <div className="queue" aria-live="polite">
+        {items.length > 0 && (
+          <p className="tally" role="status">
+            {items.filter((i) => i.state === 'added').length} of {items.length} added
+          </p>
+        )}
+        <div className="queue">
           {items.map((it) => (
             <QueueItem key={it.key} item={it} />
           ))}
@@ -159,30 +179,25 @@ export function Upload() {
   );
 }
 
-const LABEL: Record<State, string> = { waiting: 'Waiting', checking: 'Checking', uploading: 'Uploading', added: 'Added', refused: 'Not added' };
-
 function QueueItem({ item }: { item: Item }) {
   const detail =
     item.state === 'refused'
       ? item.message
       : item.state === 'checking'
-        ? 'checking format and DRM'
+        ? 'Checking format and DRM'
         : item.state === 'uploading'
-          ? 'encrypting and uploading'
-          : item.state === 'added'
-            ? 'in your library'
-            : 'in the queue';
+          ? `Uploading, ${ofBytes(item.progress, item.file.size)}`
+          : item.state === 'saving'
+            ? 'Saving to your library'
+            : `${formatBytes(item.file.size)}, ${item.state === 'added' ? 'in your library' : 'in the queue'}`;
+  const moving = item.state === 'checking' || item.state === 'saving';
   return (
     <div className="qi">
       <Cover book={{ id: item.key, title: item.title ?? item.file.name, authors: '', format: item.format ?? 'epub', hasCover: false, progress: null }} ribbon={false} />
       <div>
         <p>{item.title ?? item.file.name}</p>
-        <span>
-          {item.state === 'refused' ? detail : `${formatBytes(item.file.size)}, ${detail}`}
-        </span>
-        {item.state === 'uploading' && (
-          <Progress value={item.progress} label={`Uploading ${item.file.name}`} />
-        )}
+        <span>{detail}</span>
+        {(moving || item.state === 'uploading') && <Progress value={item.state === 'checking' ? null : item.progress} label={`Adding ${item.file.name}`} />}
       </div>
       {item.state === 'added' ? (
         <a className="btn pri" href={`/read/${item.bookId}`} onClick={link}>
@@ -190,7 +205,7 @@ function QueueItem({ item }: { item: Item }) {
         </a>
       ) : (
         <span className={`st${item.state === 'refused' ? ' bad' : ''}`}>
-          {item.state === 'uploading' ? `${Math.round(item.progress * 100)}%` : LABEL[item.state]}
+          {item.state === 'uploading' ? `${Math.floor(item.progress * 100)}%` : moving ? <Spin /> : item.state === 'refused' ? 'Not added' : 'Waiting'}
         </span>
       )}
     </div>

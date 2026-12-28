@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { Me } from '../App';
 import { Progress, Ribbon } from '../components/Bits';
 import { Cover } from '../components/Cover';
+import { Shapes } from '../components/Waiting';
 import { HeadphonesIcon, KeyIcon } from '../icons';
 import { cachedBooks, finished, listBooks, type Book } from '../lib/books';
 import { placeOf } from '../lib/place';
@@ -36,7 +37,11 @@ export function Reading({ me }: { me: Me }) {
   const [error, setError] = useState<string | null>(null);
   const [pick, setPick] = useState<string | null>(null);
 
-  useEffect(() => void listBooks().then(setBooks, (e: Error) => setError(e.message)), [me.id]);
+  const load = () => {
+    setError(null);
+    void listBooks().then(setBooks, (e: Error) => setError(e.message));
+  };
+  useEffect(load, [me.id]);
 
   const table = useMemo(() => onTheTable((books ?? []).map(withPlace)), [books]);
   const book = table.find((b) => b.id === pick) ?? table[0];
@@ -44,7 +49,21 @@ export function Reading({ me }: { me: Me }) {
     if (book) void setRoom(book);
   }, [book?.id, book?.hasCover]);
 
-  if (!books) return <main className="scroll">{error ? <p className="error">{error}</p> : <p className="meta">Opening your books…</p>}</main>;
+  if (!books)
+    return (
+      <main className="scroll">
+        {error ? (
+          <div className="again">
+            <p className="error">{error}</p>
+            <button className="btn line" type="button" onClick={load}>
+              Try again
+            </button>
+          </div>
+        ) : (
+          <Shapes of="reading" />
+        )}
+      </main>
+    );
   if (!book) return <Welcome name={me.name} />;
 
   return (
