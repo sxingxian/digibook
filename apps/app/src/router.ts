@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { noteCover } from './lib/wait';
 
 /** Minimal client-side routing: the path is the state. Links call go() so the page never reloads. */
 export function usePath(): string {
@@ -36,5 +37,8 @@ export function useHash(): string {
 export function link(e: React.MouseEvent<HTMLAnchorElement>) {
   if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
   e.preventDefault();
-  go(e.currentTarget.getAttribute('href')!);
+  const href = e.currentTarget.getAttribute('href')!;
+  const book = /^\/read\/([0-9a-f-]{36})/.exec(href)?.[1];
+  if (book) noteCover(book);
+  go(href);
 }

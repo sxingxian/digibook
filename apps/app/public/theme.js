@@ -1,4 +1,6 @@
 // Runs before first paint (a blocking script in <head>) so the saved theme and book colours never flash. A file, not
 // inline, so the Content-Security-Policy can stay script-src 'self'. Same keys as packages/ui/src/theme.ts and
-// src/lib/room.ts, which repaint once the app has loaded. The status bar gets the ground colour too.
+// src/lib/room.ts, which repaint once the app has loaded. The status bar gets the ground colour too. data-boot picks the
+// placeholder in index.html (as src/lib/shell.ts does later); someone not signed in here gets none, as the door comes next.
 try{var d=document,e=d.documentElement,t=localStorage.getItem("db-theme"),r=localStorage.getItem("db-plain")?["#0a0b10","#ecebf2","#fafaf7","#14151b"]:JSON.parse(localStorage.getItem("db-room")||"null")||["#141a36","#e3e8ff","#d3dbff","#12172e"];if(t==="light"||t==="dark")e.dataset.theme=t;if(r.length===4&&r.every(function(c){return/^#[0-9a-f]{6}$/.test(c)})){["--dg","--di","--lg","--li"].forEach(function(v,i){e.style.setProperty(v,r[i])});d.querySelectorAll('meta[name="theme-color"]').forEach(function(m){m.content=r[(t==="light"||t==="dark"?t==="dark":m.media.includes("dark"))?0:2]})}}catch(x){}
+try{var p=location.pathname;document.documentElement.dataset.boot=!localStorage.getItem("db-me")?"none":p==="/"?"reading":p==="/library"?"library":p.indexOf("/read/")===0?"read":"other"}catch(x){}

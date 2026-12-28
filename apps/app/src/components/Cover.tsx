@@ -1,19 +1,34 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { Book } from '../lib/books';
 import { hueOf } from '../lib/room';
 
-/** The book's own cover when it has one; otherwise a cloth binding with the title. The ribbon marks books in progress. */
+/** The book's own cover when it has one; otherwise a cloth binding with the title. Until the picture arrives, its title stands in on a pale block. The ribbon marks books in progress. */
 export function Cover({ book, ribbon = true }: { book: Pick<Book, 'id' | 'title' | 'authors' | 'format' | 'hasCover' | 'progress'>; ribbon?: boolean }) {
+  const [here, setHere] = useState(false);
+  const born = useRef(performance.now());
   const [missing, setMissing] = useState(false); // Offline, the picture may not load: the cloth cover stands in.
+  const picture = book.hasCover && !missing;
   return (
-    <div className={`cover${book.format === 'pdf' ? ' pdf' : ''}`} style={{ '--h': hueOf(book.id) } as React.CSSProperties} aria-hidden="true">
-      {book.hasCover && !missing ? (
-        <img src={`/api/books/${book.id}/cover`} alt="" loading="lazy" decoding="async" onError={() => setMissing(true)} />
-      ) : (
+    <div className={`cover${book.format === 'pdf' ? ' pdf' : ''}${picture && !here ? ' wait' : ''}`} data-cover={book.id} style={{ '--h': hueOf(book.id) } as React.CSSProperties} aria-hidden="true">
+      {!(picture && here) && (
         <>
           <b>{book.title}</b>
           {book.authors && <small>{book.authors}</small>}
         </>
+      )}
+      {picture && (
+        <img
+          src={`/api/books/${book.id}/cover`}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onError={() => setMissing(true)}
+          onLoad={(e) => {
+            setHere(true);
+            // A picture that took a while fades in; one the browser already had just shows.
+            if (performance.now() - born.current > 150) e.currentTarget.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
+          }}
+        />
       )}
       {ribbon && book.progress !== null && book.progress > 0 && book.progress < 0.995 && <span className="rb" />}
     </div>

@@ -1,6 +1,7 @@
-import { api, ApiError, formatBytes, formatDateTime } from '@digibook/ui';
+import { api, ApiError, formatBytes, formatDateTime, Working } from '@digibook/ui';
 import { useEffect, useState, type FormEvent } from 'react';
 import { listSources, type Source } from '../lib/books';
+import { Lines } from './Waiting';
 
 const EMPTY = { name: '', endpoint: '', bucket: '', region: 'auto', accessKeyId: '', secretAccessKey: '' };
 
@@ -10,10 +11,16 @@ export function StoragePanel({ say }: { say: (msg: string) => void }) {
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState(EMPTY);
   const [busy, setBusy] = useState<string | null>(null);
+  const [leaving, setLeaving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [unread, setUnread] = useState<string | null>(null);
   const reload = () => listSources().then(({ sources }) => setSources(sources));
-  useEffect(() => void reload(), []);
+  const load = () => {
+    setUnread(null);
+    reload().catch((e: Error) => setUnread(e.message));
+  };
+  useEffect(load, []);
 
   async function add(e: FormEvent) {
     e.preventDefault();
@@ -46,7 +53,8 @@ export function StoragePanel({ say }: { say: (msg: string) => void }) {
   }
 
   async function remove(s: Source) {
-    setBusy(s.id);
+    setBusy('remove');
+    setLeaving(s.id);
     try {
       await api(`/storage/${s.id}`, { method: 'DELETE' });
       await reload();
@@ -67,6 +75,15 @@ export function StoragePanel({ say }: { say: (msg: string) => void }) {
   return (
     <section aria-labelledby="s-sto">
       <h2 id="s-sto">Storage</h2>
+      {!sources && !unread && <Lines n={3} label="Loading your storage" />}
+      {unread && (
+        <div className="again">
+          <p className="error">{unread}</p>
+          <button className="btn line" type="button" onClick={load}>
+            Try again
+          </button>
+        </div>
+      )}
       {sources?.map((s) => (
         <div className="li" key={s.id}>
           <span className={`dot ${s.kind === 'r2' ? (s.usable ? 'ok' : 'warn') : s.status === 'ok' ? 'ok' : 'bad'}`} aria-hidden="true" />
@@ -81,10 +98,14 @@ export function StoragePanel({ say }: { say: (msg: string) => void }) {
           {s.kind === 's3' && (
             <>
               <button className="btn line" type="button" disabled={busy !== null} onClick={() => check(s)}>
-                {busy === s.id ? 'Checking…' : 'Check'}
+                <Working on={busy === s.id} label="Checking">
+                  Check
+                </Working>
               </button>
               <button className="btn line" type="button" disabled={busy !== null || s.books > 0} title={s.books > 0 ? 'Delete its books first' : undefined} onClick={() => remove(s)}>
-                Remove
+                <Working on={busy === 'remove' && leaving === s.id} label="Removing">
+                  Remove
+                </Working>
               </button>
             </>
           )}
@@ -101,7 +122,9 @@ export function StoragePanel({ say }: { say: (msg: string) => void }) {
           {error && <p className="error">{error}</p>}
           <div className="acts">
             <button className="btn pri" type="submit" disabled={busy !== null}>
-              {busy === 'add' ? 'Testing write, read and delete…' : 'Test and connect'}
+              <Working on={busy === 'add'} label="Testing write, read and delete">
+                Test and connect
+              </Working>
             </button>
             <button className="btn line" type="button" onClick={() => setAdding(false)}>
               Cancel

@@ -13,8 +13,9 @@ export function ThemeButton({ onTheme, className = '' }: { onTheme: (t: Theme) =
   );
 }
 
-export const Progress = ({ value, label }: { value: number; label: string }) => (
-  <span className="pbar" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(value * 100)}>
-    <i style={{ width: `${Math.max(3, value * 100)}%` }} />
+/** Null: something is going on, and nobody can say how far it is. */
+export const Progress = ({ value, label }: { value: number | null; label: string }) => (
+  <span className={`pbar${value === null ? ' any' : ''}`} role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value === null ? undefined : Math.round(value * 100)}>
+    <i style={value === null ? undefined : { width: `${Math.max(3, value * 100)}%` }} />
   </span>
 );

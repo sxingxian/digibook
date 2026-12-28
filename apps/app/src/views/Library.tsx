@@ -5,6 +5,7 @@ import { Progress } from '../components/Bits';
 import { BookDialog } from '../components/BookDialog';
 import { Cover } from '../components/Cover';
 import { CollectionsDialog } from '../components/CollectionsDialog';
+import { Shapes } from '../components/Waiting';
 import { MoreIcon, OfflineIcon, SearchIcon } from '../icons';
 import { cachedBooks, finished, listBooks, type Book } from '../lib/books';
 import { listCollections, type Collection } from '../lib/library';
@@ -36,6 +37,7 @@ export function Library({ me }: { me: Me }) {
   const hash = useHash();
 
   const reload = useCallback(() => {
+    setError(null);
     listBooks().then(setBooks, (e: Error) => setError(e.message));
     void listCollections().then(setCollections, () => {});
     void listOffline(me.id).then(setOffline, () => {});
@@ -79,7 +81,17 @@ export function Library({ me }: { me: Me }) {
           </label>
         )}
       </div>
-      {books === null && <p className={error ? 'error' : 'meta'}>{error ?? 'Loading…'}</p>}
+      {books === null &&
+        (error ? (
+          <div className="again">
+            <p className="error">{error}</p>
+            <button className="btn line" type="button" onClick={reload}>
+              Try again
+            </button>
+          </div>
+        ) : (
+          <Shapes of="library" />
+        ))}
 
       {books?.length === 0 && (
         <div className="empty">

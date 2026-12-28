@@ -1,6 +1,7 @@
 import { api, authClient, Logo, SignIn, type Theme } from '@digibook/ui';
 import { useEffect, useState } from 'react';
 import { Ribbon, ThemeButton } from './components/Bits';
+import { Starting } from './components/Waiting';
 import { LibraryIcon, PlusIcon, ReadingIcon, SearchIcon, SettingsIcon } from './icons';
 import type { PlanState } from './lib/library';
 import { flushProgress } from './lib/offline';
@@ -97,7 +98,7 @@ export function App() {
   }, [isPending, session, path, offlineMe]);
 
   const user = me ?? offlineMe;
-  if (isPending || (session && !me)) return <div className="loading">Opening your library…</div>;
+  if (isPending || (session && !me)) return <Starting path={path} />;
   if (!user) {
     return (
       <div className="door">

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { BASE } from './api';
 import { authClient, codeErrorMessage } from './auth-client';
-import { Logo } from './components';
+import { Logo, Working } from './components';
 import { Turnstile } from './turnstile';
 
 const CODE_LENGTH = 6;
@@ -69,7 +69,11 @@ export function SignIn(props: {
     setToken(null);
     setResetKey((k) => k + 1);
     if (res.error) {
-      return setError(res.error.status === 429 ? 'Too many codes asked for. Wait a few minutes and try again.' : (res.error.message ?? "We couldn't send the code. Try again."));
+      return setError(
+        res.error.status === 429
+          ? 'Too many codes asked for. Wait a few minutes and try again.'
+          : (res.error.message ?? "We couldn't send the code. Try again."),
+      );
     }
     setCode('');
     setWrong(0);
@@ -175,8 +179,14 @@ export function SignIn(props: {
                   {[3, 4, 5].map(slot)}
                 </div>
               </div>
-              <button type="submit" className="btn pri" disabled={locked || busy !== null || code.length !== CODE_LENGTH}>
-                {busy === 'verify' ? 'Checking…' : 'Sign in'}
+              <button
+                type="submit"
+                className="btn pri"
+                disabled={locked || busy !== null || code.length !== CODE_LENGTH}
+              >
+                <Working on={busy === 'verify'} label="Checking">
+                  Sign in
+                </Working>
               </button>
             </form>
             <div id="code-msg" aria-live="polite">
@@ -187,10 +197,21 @@ export function SignIn(props: {
               )}
               {notice && <p className="ok-note">{notice}</p>}
             </div>
-            {props.turnstileSiteKey && wait <= 0 && <Turnstile siteKey={props.turnstileSiteKey} onToken={setToken} resetKey={resetKey} />}
+            {props.turnstileSiteKey && wait <= 0 && (
+              <Turnstile siteKey={props.turnstileSiteKey} onToken={setToken} resetKey={resetKey} />
+            )}
             <div className="auth-links">
-              <button type="button" className="link" onClick={() => void sendCode(true)} disabled={wait > 0 || busy !== null}>
-                {wait > 0 ? `Send a new code in 0:${String(wait).padStart(2, '0')}` : busy === 'send' ? 'Sending…' : 'Send a new code'}
+              <button
+                type="button"
+                className="link"
+                onClick={() => void sendCode(true)}
+                disabled={wait > 0 || busy !== null}
+              >
+                {wait > 0
+                  ? `Send a new code in 0:${String(wait).padStart(2, '0')}`
+                  : busy === 'send'
+                    ? 'Sending a new code'
+                    : 'Send a new code'}
               </button>
               <button type="button" className="link" onClick={back}>
                 Use a different email
@@ -226,18 +247,24 @@ export function SignIn(props: {
                   onChange={(e) => setEmail(e.target.value)}
                 />
               </div>
-              {props.turnstileSiteKey && <Turnstile siteKey={props.turnstileSiteKey} onToken={setToken} resetKey={resetKey} />}
+              {props.turnstileSiteKey && (
+                <Turnstile siteKey={props.turnstileSiteKey} onToken={setToken} resetKey={resetKey} />
+              )}
               <button type="submit" className="btn pri" disabled={busy !== null}>
-                {busy === 'send' ? 'Sending code…' : 'Send code'}
+                <Working on={busy === 'send'} label="Sending code">
+                  Send code
+                </Working>
               </button>
             </form>
             <div className="or">or</div>
             <button type="button" className="btn" onClick={passkey} disabled={busy !== null}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                <circle cx="9" cy="8" r="4" />
-                <path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5 1.4 0 2.7.4 3.8 1.2M17 11a3 3 0 1 1 0 6 3 3 0 0 1 0-6zm0 6v4m0-2h2" />
-              </svg>
-              {busy === 'passkey' ? 'Waiting for your passkey…' : 'Use a passkey'}
+              <Working on={busy === 'passkey'} label="Waiting for your passkey">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                  <circle cx="9" cy="8" r="4" />
+                  <path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5 1.4 0 2.7.4 3.8 1.2M17 11a3 3 0 1 1 0 6 3 3 0 0 1 0-6zm0 6v4m0-2h2" />
+                </svg>
+                Use a passkey
+              </Working>
             </button>
             {error && (
               <p className="error" role="alert">

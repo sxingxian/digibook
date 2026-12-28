@@ -1,69 +1,78 @@
 import { ApiError, type Theme } from '@digibook/ui';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { Me } from '../App';
 import { BookDialog } from '../components/BookDialog';
-import { openBook, type OpenedBook } from '../lib/books';
+import { Opening, type Failure, type Known } from '../components/Opening';
+import { cachedBooks, openBook, type OpenedBook } from '../lib/books';
 import { setRoom } from '../lib/room';
-import { go, link } from '../router';
+import { go } from '../router';
 import { EpubReader, type ReadingPrefs } from './EpubReader';
 import { PdfReader } from './PdfReader';
 
+/** What the library already knows of this book, so its cover and title show at once. */
+function known(id: string): Known | null {
+  const b = cachedBooks()?.find((b) => b.id === id);
+  return b ? { ...b, size: b.sizeBytes } : null;
+}
+
 /** Opens the book (from this device's offline copy, or a download), decrypts it here, then the reader for its format. */
 export function Read({ id, me, onMe, onTheme }: { id: string; me: Me; onMe: (m: Me) => void; onTheme: (t: Theme) => void }) {
+  const [info, setInfo] = useState<Known | null>(() => known(id));
   const [book, setBook] = useState<OpenedBook | null>(null);
-  const [progress, setProgress] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const [info, setInfo] = useState(false);
+  const [fraction, setFraction] = useState(0);
+  const [here, setHere] = useState(false);
+  const [failed, setFailed] = useState<Failure | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  // The first page is drawn under the opening screen, which then opens onto it.
+  const [ready, setReady] = useState(false);
+  const [covered, setCovered] = useState(true);
+  const [details, setDetails] = useState(false);
   const [listen] = useState(() => new URLSearchParams(location.search).has('listen'));
 
   useEffect(() => {
-    let live = true;
-    setBook(null);
-    setError(null);
-    openBook(id, me.id, (f) => live && setProgress(f)).then(
-      (b) => {
-        if (!live) return;
-        setBook(b);
-        void setRoom(b);
-      },
-      (err) => live && setError(err instanceof ApiError ? err.message : "This book couldn't be opened. Check your connection and try again."),
-    );
-    return () => {
-      live = false;
-    };
-  }, [id, me.id]);
+    if (info) void setRoom(info);
+  }, [info]);
 
-  if (!book) {
-    return (
-      <div className="reader" data-t="cover">
-        <div className="status" role="status">
-          {error ? (
-            <>
-              <p>{error}</p>
-              <a className="btn line" href="/library" onClick={link}>
-                Back to library
-              </a>
-            </>
-          ) : (
-            <>
-              <p>Opening your book…</p>
-              <div className="pbar">
-                <i style={{ width: `${Math.max(4, progress * 100)}%` }} />
-              </div>
-            </>
-          )}
-        </div>
-      </div>
+  useEffect(() => {
+    const leave = new AbortController();
+    const live = () => !leave.signal.aborted;
+    setBook(null);
+    setFailed(null);
+    setFraction(0);
+    openBook(id, me.id, {
+      signal: leave.signal,
+      onInfo: (b, local) => {
+        if (!live()) return;
+        setInfo((old) => ({ readAt: old?.readAt, ...b, id }));
+        setHere(local);
+      },
+      onProgress: (f) => live() && setFraction(Math.floor(f * 500) / 500),
+    }).then(
+      (b) => live() && setBook(b),
+      (err) => {
+        if (!live()) return;
+        const api = err instanceof ApiError ? err : null;
+        setFailed({ message: api?.message ?? "This book couldn't be opened. Try again in a moment.", again: !api || api.status === 0 || api.status === 429 || api.status >= 500 });
+      },
     );
-  }
+    return () => leave.abort(); // Leaving stops the download too.
+  }, [id, me.id, attempt]);
+
+  const onReady = useCallback(() => setReady(true), []);
+
   return (
     <>
-      {book.format === 'epub' ? (
-        <EpubReader book={book} listen={listen} onTheme={onTheme} onInfo={() => setInfo(true)} prefs={me.readingPrefs as Partial<ReadingPrefs>} onPrefs={(p) => onMe({ ...me, readingPrefs: { ...me.readingPrefs, ...p } })} />
-      ) : (
-        <PdfReader book={book} listen={listen} onInfo={() => setInfo(true)} />
+      {book && (
+        <div className="under" inert={!ready}>
+          {book.format === 'epub' ? (
+            <EpubReader book={book} listen={listen} onReady={onReady} onTheme={onTheme} onInfo={() => setDetails(true)} prefs={me.readingPrefs as Partial<ReadingPrefs>} onPrefs={(p) => onMe({ ...me, readingPrefs: { ...me.readingPrefs, ...p } })} />
+          ) : (
+            <PdfReader book={book} listen={listen} onReady={onReady} onInfo={() => setDetails(true)} />
+          )}
+        </div>
       )}
-      {info && <BookDialog book={book} userId={me.id} onClose={() => setInfo(false)} onSaved={(p) => setBook({ ...book, ...p })} onDeleted={() => go('/library', true)} />}
+      {covered && <Opening id={id} book={info} fraction={fraction} here={here} failed={failed} open={ready} onRetry={() => setAttempt((n) => n + 1)} onGone={() => setCovered(false)} />}
+      {details && book && <BookDialog book={book} userId={me.id} onClose={() => setDetails(false)} onSaved={(p) => setBook({ ...book, ...p })} onDeleted={() => go('/library', true)} />}
     </>
   );
 }

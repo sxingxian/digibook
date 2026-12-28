@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Spin } from '@digibook/ui';
+import { Lines } from '../components/Waiting';
 import { NotesList, SearchPanel, type SearchHit } from '../components/ReaderPanels';
 import { Voicebar } from '../components/Voicebar';
 import { BackIcon, BookmarkIcon, ContentsIcon, ForwardIcon, HeadphonesIcon, InfoIcon, MinusIcon, MoonIcon, PanelsIcon, PlusIcon, SearchIcon } from '../icons';
@@ -28,7 +30,7 @@ interface OutlineItem {
 }
 
 /** One page at a time, drawn to a canvas. Fit width by default; zoom steps; night mode inverts the page. */
-export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: () => void; listen: boolean }) {
+export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook; onInfo: () => void; onReady: () => void; listen: boolean }) {
   const [pdf, setPdf] = useState<PdfDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(() => Math.max(1, Number(book.locator) || 1));
@@ -51,6 +53,12 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
   const shownRef = useRef(1);
   // After a pinch, the spot under the fingers (as a fraction of the page) is kept under the fingers.
   const anchor = useRef<{ fx: number; fy: number; x: number; y: number } | null>(null);
+  // A page that takes a while to draw (a jump far away, a heavy scan) shows as an empty sheet until it is there.
+  const drawn = useRef(0);
+  const lateRef = useRef(false);
+  const [late, setLateState] = useState<{ w: number; h: number } | null>(null);
+  const setLate = (v: typeof late) => ((lateRef.current = Boolean(v)), setLateState(v));
+  const [zooming, setZooming] = useState(false);
   const texts = useRef(new Map<number, string>());
   const save = useProgressSaver(book.id);
 
@@ -67,12 +75,16 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
         setPdf(d);
         setPage((p) => Math.min(p, d.numPages));
       })
-      .catch(() => setError("This PDF couldn't be opened. The file may be damaged."));
+      .catch(() => {
+        if (cancelled) return;
+        setError("This PDF couldn't be opened. The file may be damaged.");
+        onReady();
+      });
     return () => {
       cancelled = true;
       void doc?.loadingTask.destroy();
     };
-  }, [book]);
+  }, [book, onReady]);
 
   // Pages are drawn off screen, so the old page stays up until the new one is ready, then the old one turns over like paper.
   // The next page (and the one before) is drawn ahead of time, so turning is instant; any other page is let go.
@@ -143,6 +155,9 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
       const off = await renderOff(page);
       if (!off || cancelled) return;
       const c = canvas.current!;
+      clearTimeout(waiting);
+      const jumped = lateRef.current; // The old page is covered already, so there is nothing left to turn over.
+      if (jumped) (turn.current = 0), sheet.current?.scrollTo({ top: 0 });
       const dir = turn.current;
       const held = drag.current;
       turn.current = 0;
@@ -169,6 +184,9 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
         painted.current?.();
       }
       if (cancelled) return;
+      drawn.current = page;
+      if (jumped) setLate(null);
+      onReady();
       const a = anchor.current;
       anchor.current = null;
       if (a && sheet.current) {
@@ -185,7 +203,17 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
       if (off.width * off.height > MAX_CANVAS_PIXELS / 2) return; // Very large zooms: no room to draw ahead.
       for (const n of [page + 1, page - 1]) if (n >= 1 && n <= pdf.numPages && !cancelled) await renderOff(n);
     };
-    void draw();
+    // A page under a finger is never covered: it has to be able to fall back.
+    const waiting = setTimeout(() => {
+      const c = canvas.current;
+      if (c && drawn.current && drawn.current !== page && !drag.current && !holding()) setLate({ w: c.clientWidth, h: c.clientHeight });
+    }, 250);
+    void draw().catch(() => {
+      if (cancelled) return;
+      clearTimeout(waiting);
+      setLate(null);
+      onReady();
+    });
     // The observer also reports once when it starts. Drawing then would put the new page up before a turn has its picture of the old one.
     let width = sheet.current.clientWidth;
     const ro = new ResizeObserver(([e]) => {
@@ -197,6 +225,7 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
     ro.observe(sheet.current);
     return () => {
       cancelled = true;
+      clearTimeout(waiting);
       for (const t of tasks) t.cancel();
       ro.disconnect();
     };
@@ -324,12 +353,18 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
     [panelView],
   );
 
+  const showPanels = (start: number) => {
+    if (zooming) return;
+    setZooming(true);
+    void openPanels(start).finally(() => setZooming(false));
+  };
+
   const onSheetClick = (e: React.MouseEvent) => {
     const c = canvas.current;
     if (!c || panels.page !== page || !panels.rects.length) return;
     const r = c.getBoundingClientRect();
     const hit = panelAt(panels.rects, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
-    if (hit >= 0) void openPanels(hit);
+    if (hit >= 0) showPanels(hit);
   };
 
   // Swipe left or right on the page to turn it, unless the page is zoomed wider than the screen (then it scrolls).
@@ -435,8 +470,8 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
           <BookmarkIcon filled={Boolean(bookmark)} />
         </button>
         {panels.page === page && panels.rects.length > 0 && (
-          <button className="icon" type="button" aria-label="Read panel by panel" onClick={() => void openPanels(0)}>
-            <PanelsIcon />
+          <button className="icon" type="button" aria-label="Read panel by panel" aria-busy={zooming} onClick={() => showPanels(0)}>
+            {zooming ? <Spin /> : <PanelsIcon />}
           </button>
         )}
         <button className="icon" type="button" aria-label="Night mode" aria-pressed={night} onClick={() => setNight(!night)}>
@@ -478,7 +513,7 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
                     Bookmarks
                   </button>
                 </div>
-                {panel === 'outline' && (outline === null ? <p className="meta pad">Loading…</p> : outline.length ? <Outline items={outline} go={go} current={page} /> : <p className="meta pad">This PDF has no outline. Use Pages instead.</p>)}
+                {panel === 'outline' && (outline === null ? <Lines n={7} label="Loading the outline" /> : outline.length ? <Outline items={outline} go={go} current={page} /> : <p className="meta pad">This PDF has no outline. Use Pages instead.</p>)}
                 {panel === 'pages' && pdf && <Thumbs pdf={pdf} current={page} go={go} />}
                 {panel === 'notes' && <NotesList notes={sortedNotes} bookId={book.id} canHighlight={false} go={(n) => go(Number(n.locator))} onEdit={() => {}} onDelete={(n) => void deleteNote(n.id).then(() => setNotes((x) => x.filter((y) => y.id !== n.id)))} />}
               </>
@@ -487,6 +522,11 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
         )}
         <div className="sheet" ref={sheet} onClick={onSheetClick} data-panels={panels.page === page && panels.rects.length > 0}>
           {error ? <p className="meta">{error}</p> : <canvas ref={canvas} aria-label={`Page ${page} of ${total}`} role="img" />}
+          {late && (
+            <div className="blankpage" style={{ width: late.w, height: late.h }} aria-hidden="true">
+              <Lines n={12} label="" />
+            </div>
+          )}
         </div>
       </div>
       {panelView && (
@@ -522,7 +562,13 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
               Page
             </label>
             <input id="pg" inputMode="numeric" enterKeyHint="go" value={input} onChange={(e) => setInput(e.target.value.replace(/\D/g, '').slice(0, 5))} onBlur={() => go(Number(input) || page)} />
-            <span>of {total || '…'}</span>
+            <span className="of" data-late={Boolean(late) || undefined}>
+              <span>of {total || '…'}</span>
+              {late && <Spin />}
+            </span>
+            <span className="sr" role="status">
+              {late ? `Loading page ${page}` : ''}
+            </span>
           </form>
           <button className="icon" type="button" aria-label="Next page" disabled={page >= total} onClick={() => go(page + 1)}>
             <ForwardIcon />
@@ -578,6 +624,7 @@ function Thumbs({ pdf, current, go }: { pdf: PdfDoc; current: number; go: (n: nu
         c.width = Math.floor(vp.width);
         c.height = Math.floor(vp.height);
         await p.render({ canvas: c, viewport: vp }).promise.catch(() => {});
+        c.dataset.drawn = '';
       }
       busy = false;
     };

@@ -19,7 +19,32 @@
     <script src="/theme.js"></script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><!--
+      What shows until the app and its first data are here. Written once: src/lib/shell.ts reads it from this file, and
+      books.css ("Waiting") picks the parts by data-boot, set by public/theme.js. No titles here, and no inline styles.
+      --><div class="shell">
+        <p class="sr" role="status">Opening digibook</p>
+        <div class="bar" aria-hidden="true">
+          <span class="logo"><svg viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#0A0B10"/><g transform="translate(256 256) scale(1.18) translate(-260 -256)"><rect x="120" y="150" width="72" height="236" rx="10" fill="#FAFAF7"/><rect x="206" y="112" width="72" height="274" rx="10" fill="#C9D2FF"/><rect x="329" y="140" width="72" height="246" rx="10" fill="#FF5533" transform="rotate(-12 329 386)"/><rect x="104" y="392" width="312" height="14" rx="7" fill="#4A4F63"/></g></svg>digibook</span>
+          <nav><span class="nv n-reading">Reading</span><span class="nv n-library">Library</span><span class="nv n-add">Add books</span><span class="nv n-settings">Settings</span></nav>
+        </div>
+        <div class="scroll" aria-hidden="true">
+          <div class="sk-reading">
+            <div class="open">
+              <div class="cv"><span class="sk skc"></span></div>
+              <div class="head"><span class="sk w9 tall"></span><span class="sk w6"></span><span class="sk w4"></span></div>
+              <div class="passage"><span class="sk"></span><span class="sk w9"></span><span class="sk"></span><span class="sk w9"></span><span class="sk w5"></span></div>
+              <div class="do"><span class="sk skb"></span></div>
+            </div>
+            <div class="strip"><span class="sk skc"></span><span class="sk skc"></span><span class="sk skc"></span><span class="sk skc"></span><span class="sk skc"></span><span class="sk skc"></span></div>
+          </div>
+          <div class="sk-library">
+            <div class="grid"><div><span class="sk skc"></span><span class="sk w9"></span><span class="sk w5"></span></div><div><span class="sk skc"></span><span class="sk w9"></span><span class="sk w5"></span></div><div><span class="sk skc"></span><span class="sk w9"></span><span class="sk w5"></span></div><div><span class="sk skc"></span><span class="sk w9"></span><span class="sk w5"></span></div><div><span class="sk skc"></span><span class="sk w9"></span><span class="sk w5"></span></div><div><span class="sk skc"></span><span class="sk w9"></span><span class="sk w5"></span></div><div><span class="sk skc"></span><span class="sk w9"></span><span class="sk w5"></span></div><div><span class="sk skc"></span><span class="sk w9"></span><span class="sk w5"></span></div><div><span class="sk skc"></span><span class="sk w9"></span><span class="sk w5"></span></div><div><span class="sk skc"></span><span class="sk w9"></span><span class="sk w5"></span></div><div><span class="sk skc"></span><span class="sk w9"></span><span class="sk w5"></span></div><div><span class="sk skc"></span><span class="sk w9"></span><span class="sk w5"></span></div></div>
+          </div>
+        </div>
+        <div class="tabbar" aria-hidden="true"><span class="n-reading"><svg fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.5 3.5 4.5v14c3.5 0 6.5.5 8.5 2 2-1.5 5-2 8.5-2v-14c-3.5 0-6.5.5-8.5 2zM12 6.5v14" /></svg>Reading</span><span class="n-library"><svg fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M4 4h4v16H4zM10 4h4v16h-4zM16.5 5l3.5-1 3 15-3.5 1z" /></svg>Library</span><span class="n-add"><svg fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>Add</span><span class="n-settings"><svg fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /> <path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" /></svg>Settings</span></div>
+        <div class="sk-read" aria-hidden="true"><span class="sk skc"></span></div>
+      </div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
