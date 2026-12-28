@@ -1,0 +1,19 @@
+---
+// A comic page drawn for this site. It is on the page twice, so each copy names its own clip paths.
+import { PANELS } from '../scripts/panels';
+const { id } = Astro.props as { id: string };
+---
+<svg viewBox="0 0 600 840" aria-hidden="true">
+  <defs>{PANELS.map(([x, y, width, height], i) => <clipPath id={`${id}${i}`}><rect {x} {y} {width} {height} /></clipPath>)}</defs>
+  <rect width="600" height="840" fill="#FFFDF2"/>
+  <g clip-path={`url(#${id}0)`}><rect x="20" y="20" width="560" height="240" fill="#2F7E86"/><circle cx="470" cy="88" r="40" fill="#FFF9DC"/><path d="M20 260V214l90-34 60 26 70-58 90 52 110-40 140 60v40z" fill="#17150C"/><path d="M226 168V84h18V66h16v18h22V52h20v32h20v84zM232 66l20-34 20 34z" fill="#17150C"/><rect x="250" y="102" width="12" height="20" fill="#F2D43A"/><rect x="288" y="118" width="12" height="20" fill="#F2D43A"/><path d="M60 40l-18 60M110 34l-22 74M160 44l-16 54M380 36l-20 66M540 130l-14 46M424 140l-14 46" stroke="#FFF9DC" stroke-width="4"/></g>
+  <rect x="20" y="20" width="560" height="240" fill="none" stroke="#17150C" stroke-width="6"/>
+  <g clip-path={`url(#${id}1)`}><rect x="20" y="276" width="270" height="250" fill="#17150C"/><path d="M190 276l-76 116h50l-44 134 128-170h-58l54-80z" fill="#F2D43A"/><path d="M50 300l28 28M44 420l32-14M256 480l-28-14" stroke="#FFF9DC" stroke-width="6"/></g>
+  <rect x="20" y="276" width="270" height="250" fill="none" stroke="#17150C" stroke-width="6"/>
+  <g clip-path={`url(#${id}2)`}><rect x="306" y="276" width="274" height="250" fill="#FFF9DC"/><path d="M306 470h274v56H306z" fill="#2F7E86"/><path d="M306 452h104c14-30 26-60 42-78 8-9 20-2 16 9l-14 36 46-66c8-10 22-1 17 10l-34 62 46-50c9-9 21 2 14 12l-42 58 34-24c10-7 19 5 11 14l-44 45c-14 13-30 18-50 18H306z" fill="#8DB56B" stroke="#17150C" stroke-width="6" stroke-linejoin="round"/><path d="M420 330l-10-28M470 318v-30M520 326l14-26" stroke="#17150C" stroke-width="6" stroke-linecap="round"/></g>
+  <rect x="306" y="276" width="274" height="250" fill="none" stroke="#17150C" stroke-width="6"/>
+  <g clip-path={`url(#${id}3)`}><rect x="20" y="542" width="340" height="278" fill="#8DB56B"/><path d="M20 610c60-46 260-46 340 0v-68H20z" fill="#17150C"/><path d="M52 706c50-76 212-76 262 0-50 62-212 62-262 0z" fill="#FFF9DC" stroke="#17150C" stroke-width="9"/><circle cx="184" cy="700" r="42" fill="#F2D43A" stroke="#17150C" stroke-width="7"/><circle cx="184" cy="700" r="16" fill="#17150C"/><path d="M286 600l40 66M280 640l34-18M298 662l34-18" stroke="#17150C" stroke-width="6"/></g>
+  <rect x="20" y="542" width="340" height="278" fill="none" stroke="#17150C" stroke-width="6"/>
+  <g clip-path={`url(#${id}4)`}><rect x="376" y="542" width="204" height="278" fill="#F2D43A"/><path d="M396 566h164v112h-70l-30 40 4-40h-68z" fill="#FFF9DC" stroke="#17150C" stroke-width="6" stroke-linejoin="round"/><text x="478" y="614" text-anchor="middle" font-family="Geist Variable, Geist, sans-serif" font-weight="600" font-size="27" fill="#17150C">What have</text><text x="478" y="648" text-anchor="middle" font-family="Geist Variable, Geist, sans-serif" font-weight="600" font-size="27" fill="#17150C">I done?</text><path d="M396 820c4-60 40-74 70-74s66 14 70 74z" fill="#17150C"/><circle cx="462" cy="738" r="30" fill="#E8B48A" stroke="#17150C" stroke-width="6"/><path d="M430 734c0-34 64-34 64 0-20-14-44-14-64 0z" fill="#17150C"/></g>
+  <rect x="376" y="542" width="204" height="278" fill="none" stroke="#17150C" stroke-width="6"/>
+</svg>

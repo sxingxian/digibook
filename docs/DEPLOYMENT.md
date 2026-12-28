@@ -259,4 +259,4 @@ Not needed to deploy. See the README. `pnpm db:test` runs every migration twice 
 - `DATABASE_URL_MIGRATE` is a build secret. The running API connects as `digibook_app` through Hyperdrive and has no rights to change the schema, the audit log, or the migrations table.
 - Workers serve only their custom domains (`workers_dev` and `preview_urls` are off). The API and the admin Worker have no route at all.
 - The admin portal shares a host with the landing page, so the landing page stays fully static with a strict CSP (`script-src 'self'`, no inline scripts, no third parties). Admin cookies are HttpOnly, SameSite=Strict and limited to `/admin`, admin sessions last 8 hours, and changes to people and settings ask for the passkey again after 15 minutes.
-- Every page is first-party only: no CDNs, no Google Fonts, no trackers. Fonts are self-hosted, and three.js, GSAP and Lenis are bundled with the landing page.
+- Every page is first-party only: no CDNs, no Google Fonts, no trackers. Fonts are self-hosted, and GSAP and Lenis are bundled with the landing page.

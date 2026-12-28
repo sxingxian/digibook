@@ -28,16 +28,16 @@ export type PricingCopy = z.infer<typeof pricingCopySchema>;
 
 /** Matches the words built into apps/landing/src/pages/index.astro, which the landing shows if the API is down. */
 export const DEFAULT_PRICING_COPY: PricingCopy = {
-  heading: 'Free with your storage. Plus when you want us to hold it.',
+  heading: 'Free with your storage. Plus with ours.',
   free: {
     title: 'Free',
     priceNote: 'forever',
-    features: ['Your own NAS or S3-compatible bucket', 'DRM-free EPUB and PDF', "Voiceover with your device's voices", 'Sync, highlights, light and dark themes'],
+    features: ['Your own NAS or S3-compatible bucket', 'EPUB and PDF without DRM', 'Read aloud with your device’s voices', 'Your place, highlights and notes on every device'],
     cta: 'Start free',
   },
   plus: {
     title: 'Plus',
-    features: ['Everything in Free', 'Hosted storage on Cloudflare R2, nothing to set up', 'Protected EPUB with Readium LCP', 'Natural cloud voices, {voice} characters a month'],
+    features: ['Everything in Free', 'Hosted storage, nothing to set up', 'Natural cloud voices, {voice} characters a month'],
     cta: 'Choose Plus',
   },
   footnote: 'Hosted storage is shared fairly across readers, and your account shows how much you use. Cancel any time; hosted books stay readable for 30 days so you can move them.',

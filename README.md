@@ -4,7 +4,7 @@ A private ebook library: upload EPUB and PDF, keep the files on storage you choo
 
 | Part | Address | Folder |
 | --- | --- | --- |
-| Landing page | https://digibook.midnightpoetry.studio | `apps/landing` (Astro, three.js, GSAP, Lenis) |
+| Landing page | https://digibook.midnightpoetry.studio | `apps/landing` (Astro, GSAP, Lenis) |
 | Reader app | https://digibookapp.midnightpoetry.studio | `apps/app` (React + Vite) |
 | Admin portal | https://digibook.midnightpoetry.studio/admin | `apps/admin` (React + Vite, behind Cloudflare Access) |
 | API | No public address; reached through service bindings | `workers/api` (Hono, Better Auth) |
