@@ -20,6 +20,8 @@ import { link } from '../router';
 
 /** How long the page bar takes to turn into the panel view's bar (books.css: --turn). */
 const BAR_TURN = 520;
+/** Opening, the light and the round buttons land a little after the bar. */
+const BAR_LANDED = 620;
 const MAX_CANVAS_PIXELS = 12_000_000;
 const FIT_MAX_WIDTH = 920;
 
@@ -41,6 +43,18 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
   const [wide] = useState(() => matchMedia('(min-width: 1100px)').matches);
   // Comic pages: the panels found on the page shown, and the panel view when it is open.
   const [panels, setPanels] = useState<{ page: number; rects: Rect[] }>({ page: 0, rects: [] });
+  /** The bars are turning over, on the way into or out of the panel view. */
+  const [turning, setTurning] = useState(false);
+  const turnTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const turnBars = (ms: number, then: () => void) => {
+    clearTimeout(turnTimer.current);
+    setTurning(true);
+    turnTimer.current = setTimeout(() => {
+      setTurning(false);
+      then();
+    }, ms);
+  };
+  useEffect(() => () => clearTimeout(turnTimer.current), []);
   const [panelView, setPanelView] = useState<{ id: number; url: string | null; still: HTMLCanvasElement; from: DOMRect; width: number; height: number; rects: Rect[]; start: number; leaving?: DOMRect } | null>(null);
   const reopen = useRef<1 | -1 | null>(null);
   const opening = useRef(0);
@@ -337,7 +351,10 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
     const sharp = Math.min(3000 / Math.max(fit.w, fit.h), Math.sqrt(MAX_CANVAS_PIXELS / (fit.w * fit.h)));
     reopen.current = null;
     setPanelView({ id, url: null, still: c, from: c.getBoundingClientRect(), width: Math.floor(fit.w * sharp), height: Math.floor(fit.h * sharp), rects, start: start < 0 ? rects.length - 1 : start });
-    void sharpPage(pageRef.current, id);
+    // The bars turn first: drawing the sharp page takes the phone a few frames, and the turn would stop for them.
+    if (panelView || matchMedia('(prefers-reduced-motion: reduce)').matches) return void sharpPage(pageRef.current, id);
+    const n = pageRef.current;
+    turnBars(BAR_LANDED, () => id === opening.current && void sharpPage(n, id)); // Unless another page is shown by then.
   }
   async function sharpPage(n: number, id: number) {
     const p = await pdf!.getPage(n);
@@ -373,7 +390,7 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
     const leaving = canvas.current?.getBoundingClientRect();
     if (!leaving?.width || matchMedia('(prefers-reduced-motion: reduce)').matches) return setPanelView(null);
     setPanelView((v) => v && { ...v, leaving });
-    setTimeout(() => setPanelView((v) => (v?.leaving ? null : v)), BAR_TURN);
+    turnBars(BAR_TURN, () => setPanelView((v) => (v?.leaving ? null : v)));
   };
   // After the panel view turned the page: open the new page's panels too. A page with none (a splash page) is one panel.
   useEffect(() => {
@@ -486,7 +503,7 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
   const toggle = (p: typeof panel) => setPanel(panel === p ? null : p);
 
   return (
-    <div className="pdfv" data-night={night} data-panelview={panelView ? (panelView.leaving ? 'leaving' : 'open') : undefined}>
+    <div className="pdfv" data-night={night} data-panelview={panelView ? (panelView.leaving ? 'leaving' : 'open') : undefined} data-turning={turning || undefined}>
       <div className="rtop">
         <a className="icon" href="/" onClick={link} aria-label="Back">
           <BackIcon />
@@ -588,6 +605,7 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
       <div className="pfoot">
         {voice && pdf && <Voicebar source={speech} lang={book.language} chapters={false} book={book} place={`Page ${page}`} auto />}
         <div className="pager">
+          <i className="beam" aria-hidden="true" />
           <button className="icon" type="button" aria-label="Previous page" disabled={page <= 1} onClick={() => go(page - 1)}>
             <BackIcon />
           </button>

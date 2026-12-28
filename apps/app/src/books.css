@@ -380,34 +380,45 @@ textarea.input{min-height:120px;resize:vertical;padding:14px 16px;line-height:1.
 .sheet[data-panels=true] canvas{cursor:zoom-in}
 .panelview{position:fixed;inset:0;z-index:30;overflow:hidden;background:#050609;touch-action:none;user-select:none;-webkit-user-select:none;animation:fade .2s}
 /* Opened from the page on screen: only the dark around it fades in, never the page itself. */
-.panelview[data-from=true]{animation-name:pvdark;animation-duration:.38s}
-.panelview[data-from=true] .pvframe{animation:fade .38s}
-@keyframes pvdark{from{background-color:transparent}}
-.panelview[data-leaving=true]{background-color:transparent;transition:background-color .38s}
-.panelview[data-leaving=true] :is(.pvframe,.zoomtag){opacity:0;transition:opacity .2s}
+.panelview[data-from=true]{background:none;animation:none}
+.panelview[data-from=true]::before{content:'';position:absolute;inset:0;background:#050609;transition:opacity .38s;animation:fade .38s}
+/* The shade round the panel waits until the page has nearly landed: before that it would cut across it. */
+.panelview[data-from=true] .pvframe{animation:fade .24s .2s backwards}
+.panelview[data-leaving=true]::before{opacity:0}
+.panelview[data-leaving=true] :is(.pvframe,.zoomtag){opacity:0;transition:opacity .1s}
 
 /* The page bar turns over into the panel view's bar, and back: two sides of one block of glass, rolling round an axis
-   half the bar's height behind it. Light runs across the side that arrives, then the round buttons slide out of it. */
+   half the bar's height behind it. Light runs across the side that arrives, then the round buttons slide out of it.
+   Animate only transform and opacity here: anything else leaves the compositor, and the two sides drift apart. */
 .pdfv{--turn:.52s cubic-bezier(.65,0,.2,1) both;--beam:color-mix(in srgb,#7fe9ff 75%,var(--i))}
 .pdfv .pfoot{perspective:520px}
 .pdfv .pager{transform-origin:50% 50% -26px;backface-visibility:hidden}
 .pdfv[data-panelview]>.pfoot{z-index:31}
 .pdfv[data-panelview]>.pfoot>:not(.pager){visibility:hidden}
 .pdfv[data-panelview]>.pfoot *{pointer-events:none}
-.pdfv[data-panelview=open]>.pfoot>.pager{visibility:hidden;animation:rollup var(--turn)}
+.pdfv[data-panelview=open]>.pfoot>.pager{animation:rollup var(--turn)}
+.pdfv[data-panelview=open]:not([data-turning])>.pfoot>.pager{visibility:hidden}
+/* Blurring behind a turning bar is what a phone can't keep up with, so the glass is thicker for that moment. */
+.pdfv[data-turning] .pager::before,.pdfv[data-turning] .pager .round::before{-webkit-backdrop-filter:none;backdrop-filter:none;background:color-mix(in srgb,var(--g) 88%,transparent)}
 .pdfv[data-panelview=leaving]>.pfoot>.pager{animation:unroll var(--turn)}
 .pdfv .pvbar{animation:rollin var(--turn)}
 .pdfv [data-leaving=true] .pvbar{animation:rollout var(--turn)}
-@keyframes rollup{from{visibility:visible}to{transform:rotateX(90deg);visibility:hidden}}
-@keyframes rollin{from{transform:rotateX(-90deg)}}
-@keyframes rollout{to{transform:rotateX(-90deg)}}
-@keyframes unroll{from{transform:rotateX(90deg)}}
-.pdfv .pvbar::after,.pdfv[data-panelview=leaving]>.pfoot>.pager::after{content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(105deg,transparent 38%,var(--beam) 50%,transparent 62%) 130% 0/260% 100% no-repeat;opacity:0;animation:beam .62s .16s ease-out}
-.pdfv[data-panelview=leaving]>.pfoot>.pager::after{animation-duration:.38s;animation-delay:.12s}
+/* Edge-on, a side is a line of squashed text, so it fades there. */
+@keyframes rollup{50%{opacity:1}72%{opacity:0}to{transform:rotateX(90deg);opacity:0}}
+@keyframes rollin{from{transform:rotateX(-90deg);opacity:0}22%{opacity:0}42%{opacity:1}}
+@keyframes rollout{50%{opacity:1}72%{opacity:0}to{transform:rotateX(-90deg);opacity:0}}
+@keyframes unroll{from{transform:rotateX(90deg);opacity:0}22%{opacity:0}42%{opacity:1}}
+.beam{position:absolute;inset:0;overflow:hidden;border-radius:inherit;pointer-events:none;opacity:0;box-shadow:0 0 26px 2px var(--beam)}
+.beam::after{content:'';position:absolute;inset:0 40% 0 0;background:linear-gradient(105deg,transparent 20%,var(--beam) 50%,transparent 80%);transform:translateX(-100%)}
+.pdfv .pvbar .beam{animation:glow .5s .1s ease-out}
+.pdfv .pvbar .beam::after{animation:beam .5s .1s ease-out}
+.pdfv[data-panelview=leaving]>.pfoot .beam{animation:glow .38s .12s ease-out}
+.pdfv[data-panelview=leaving]>.pfoot .beam::after{animation:beam .38s .12s ease-out}
 .panelview:focus{outline:0}
-@keyframes beam{0%{opacity:.9;background-position:130% 0;box-shadow:0 0 26px 2px var(--beam)}100%{opacity:0;background-position:-30% 0;box-shadow:0 0 26px 2px transparent}}
-.pvbar .round,.pvbar .round:hover{animation:bud .34s cubic-bezier(.2,1.5,.4,1) backwards}
-.pvbar .round.before{--from:70px;animation-delay:.36s}
+@keyframes glow{from{opacity:.9}}
+@keyframes beam{to{transform:translateX(170%)}}
+.pvbar .round,.pvbar .round:hover{animation:bud .3s cubic-bezier(.2,1.5,.4,1) backwards}
+.pvbar .round.before{--from:70px;animation-delay:.3s}
 @keyframes bud{from{transform:translateX(var(--from,-70px)) scale(0)}}
 [data-leaving=true] .pvbar .round{transform:scale(0);transition:transform .14s;animation:none}
 .pvpage{position:absolute;left:0;top:0;transform-origin:0 0;transition:transform .38s cubic-bezier(.2,.8,.2,1);will-change:transform}
