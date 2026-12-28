@@ -379,7 +379,14 @@ textarea.input{min-height:120px;resize:vertical;padding:14px 16px;line-height:1.
 /* Panel view (comics): the page zoomed onto one panel, everything else dimmed. */
 .sheet[data-panels=true] canvas{cursor:zoom-in}
 .panelview{position:fixed;inset:0;z-index:30;overflow:hidden;background:#050609;touch-action:none;user-select:none;-webkit-user-select:none;animation:fade .2s}
-.panelview img{position:absolute;left:0;top:0;max-width:none;transform-origin:0 0;transition:transform .38s cubic-bezier(.2,.8,.2,1);will-change:transform;animation:fade .2s}
+/* Opened from the page on screen: only the dark around it fades in, never the page itself. */
+.panelview[data-from=true]{animation-name:pvdark;animation-duration:.38s}
+.panelview[data-from=true] :is(.pvframe,.pvbar){animation:fade .38s}
+@keyframes pvdark{from{background-color:transparent}}
+.pvpage{position:absolute;left:0;top:0;transform-origin:0 0;transition:transform .38s cubic-bezier(.2,.8,.2,1);will-change:transform}
+.pvpage[data-over=true]{animation:fade .22s}
+.pvpage :is(canvas,img){position:absolute;inset:0;width:100%;height:100%;max-width:none}
+.pdfv[data-night=true] .pvpage img{filter:invert(.9) hue-rotate(180deg)}
 .panelview .pvframe{position:absolute;border-radius:2px;box-shadow:0 0 0 200vmax rgba(5,6,9,.9);pointer-events:none;transition:left .38s cubic-bezier(.2,.8,.2,1),top .38s cubic-bezier(.2,.8,.2,1),width .38s cubic-bezier(.2,.8,.2,1),height .38s cubic-bezier(.2,.8,.2,1)}
 .panelview .pvbar{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:6px;padding:10px max(14px,env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));color:#DEDFE8;font-size:14px;font-variant-numeric:tabular-nums}
 .panelview .pvbar .sp{flex:1}

@@ -39,9 +39,10 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
   const [wide] = useState(() => matchMedia('(min-width: 1100px)').matches);
   // Comic pages: the panels found on the page shown, and the panel view when it is open.
   const [panels, setPanels] = useState<{ page: number; rects: Rect[] }>({ page: 0, rects: [] });
-  const [panelView, setPanelView] = useState<{ url: string; width: number; height: number; rects: Rect[]; start: number } | null>(null);
+  const [panelView, setPanelView] = useState<{ id: number; url: string | null; still: HTMLCanvasElement; from: DOMRect; width: number; height: number; rects: Rect[]; start: number } | null>(null);
   const reopen = useRef<1 | -1 | null>(null);
   const opening = useRef(0);
+  const sharpening = useRef<{ cancel(): void } | null>(null);
   const [panel, setPanel] = useState<'outline' | 'pages' | 'notes' | 'search' | null>(null);
   const [outline, setOutline] = useState<OutlineItem[] | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
@@ -57,7 +58,6 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
   const lateRef = useRef(false);
   const [late, setLateState] = useState<{ w: number; h: number } | null>(null);
   const setLate = (v: typeof late) => ((lateRef.current = Boolean(v)), setLateState(v));
-  const [finding, setFinding] = useState(false);
   const texts = useRef(new Map<number, string>());
   const save = useProgressSaver(book.id);
 
@@ -326,66 +326,69 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
     return () => removeEventListener('keydown', onKey);
   });
 
-  // Panel view: the page drawn once at high resolution, then zoomed panel by panel.
-  async function openPanels(start: number, rects = panels.rects) {
-    if (!pdf || !rects.length) return;
+  // Panel view: opens at once with the page as it is on screen, then gets a sharper picture of the page to zoom into.
+  function openPanels(start: number, rects = panels.rects) {
+    const c = canvas.current;
+    if (!pdf || !rects.length || !c?.width) return;
     const id = ++opening.current;
-    const p = await pdf.getPage(pageRef.current);
+    const fit = fitSize.current;
+    const sharp = Math.min(3000 / Math.max(fit.w, fit.h), Math.sqrt(MAX_CANVAS_PIXELS / (fit.w * fit.h)));
+    reopen.current = null;
+    setPanelView({ id, url: null, still: c, from: c.getBoundingClientRect(), width: Math.floor(fit.w * sharp), height: Math.floor(fit.h * sharp), rects, start: start < 0 ? rects.length - 1 : start });
+    void sharpPage(pageRef.current, id);
+  }
+  async function sharpPage(n: number, id: number) {
+    const p = await pdf!.getPage(n);
     const base = p.getViewport({ scale: 1 });
     const scale = Math.min(3000 / Math.max(base.width, base.height), Math.sqrt(MAX_CANVAS_PIXELS / (base.width * base.height)));
     const vp = p.getViewport({ scale });
     const c = document.createElement('canvas');
     c.width = Math.floor(vp.width);
     c.height = Math.floor(vp.height);
-    const done = await p.render({ canvas: c, viewport: vp }).promise.then(
+    const task = p.render({ canvas: c, viewport: vp });
+    sharpening.current?.cancel();
+    sharpening.current = task;
+    const done = await task.promise.then(
       () => true,
       () => false,
     );
-    const blob = done ? await new Promise<Blob | null>((r) => c.toBlob(r, 'image/jpeg', 0.9)) : null;
+    const blob = done && id === opening.current ? await new Promise<Blob | null>((r) => c.toBlob(r, 'image/jpeg', 0.9)) : null;
     c.width = c.height = 0;
-    if (id !== opening.current) return; // Closed, or another page asked for, in the meantime.
-    if (!blob) return closePanels();
+    if (!blob) return; // The page as drawn on screen stays.
     const url = URL.createObjectURL(blob);
     const img = new Image();
     img.src = url;
-    await img.decode().catch(() => {}); // Ready to show, so the old panel is replaced without a blank moment.
-    if (id !== opening.current) return URL.revokeObjectURL(url);
-    reopen.current = null;
-    setPanelView({ url, width: vp.width, height: vp.height, rects, start: start < 0 ? rects.length - 1 : start });
+    await img.decode().catch(() => {});
+    if (id !== opening.current) return URL.revokeObjectURL(url); // Closed, or another page shown, in the meantime.
+    setPanelView((v) => v && { ...v, url });
   }
   // The picture that is no longer shown is let go by the effect below.
   const closePanels = () => {
     opening.current++;
+    sharpening.current?.cancel();
     reopen.current = null;
     setPanelView(null);
   };
-  // After the panel view turned the page: open the new page's panels too, or show it whole if it has none.
+  // After the panel view turned the page: open the new page's panels too. A page with none (a splash page) is one panel.
   useEffect(() => {
     const dir = reopen.current;
     if (!dir || panels.page !== page) return;
-    if (panels.rects.length) void openPanels(dir > 0 ? 0 : -1, panels.rects);
-    else closePanels();
+    openPanels(dir > 0 ? 0 : -1, panels.rects.length ? panels.rects : [{ x: 0, y: 0, w: 1, h: 1 }]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [panels, page]);
   useEffect(
     () => () => {
-      if (panelView) URL.revokeObjectURL(panelView.url);
+      if (panelView?.url) URL.revokeObjectURL(panelView.url);
     },
     [panelView],
   );
-
-  const showPanels = (start: number) => {
-    if (finding) return;
-    setFinding(true);
-    void openPanels(start).finally(() => setFinding(false));
-  };
 
   const onSheetClick = (e: React.MouseEvent) => {
     const c = canvas.current;
     if (!c || panels.page !== page || !panels.rects.length) return;
     const r = c.getBoundingClientRect();
     const hit = panelAt(panels.rects, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
-    if (hit >= 0) showPanels(hit);
+    if (hit >= 0 && !holding()) openPanels(hit);
   };
 
   // Swipe left or right on the page to turn it, unless the page is zoomed wider than the screen (then it scrolls).
@@ -495,8 +498,8 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
           <BookmarkIcon filled={Boolean(bookmark)} />
         </button>
         {panels.page === page && panels.rects.length > 0 && (
-          <button className="icon" type="button" aria-label="Read panel by panel" aria-busy={finding} onClick={() => showPanels(0)}>
-            {finding ? <Spin /> : <PanelsIcon />}
+          <button className="icon" type="button" aria-label="Read panel by panel" onClick={() => openPanels(0)}>
+            <PanelsIcon />
           </button>
         )}
         <button className="icon" type="button" aria-label="Night mode" aria-pressed={night} onClick={() => setNight(!night)}>
@@ -557,7 +560,10 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
       </div>
       {panelView && (
         <PanelView
+          id={panelView.id}
           src={panelView.url}
+          still={panelView.still}
+          from={panelView.from}
           width={panelView.width}
           height={panelView.height}
           panels={panelView.rects}
