@@ -318,10 +318,10 @@ textarea.input{min-height:120px;resize:vertical;padding:14px 16px;line-height:1.
 .pfoot>*{pointer-events:auto}
 .pager{position:relative;display:flex;align-items:center;height:52px;padding:0 4px;border-radius:26px;color:var(--i);font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
 /* Frosted glass. It is a layer behind the bar, not the bar itself, or the reset button inside it could not blur the page too. */
-.pager::before,.pager .zreset::before{content:'';position:absolute;inset:0;z-index:-1;border-radius:inherit;background:color-mix(in srgb,var(--g) 74%,transparent);-webkit-backdrop-filter:blur(18px) saturate(1.7);backdrop-filter:blur(18px) saturate(1.7);border:1px solid color-mix(in srgb,var(--i) 22%,transparent);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 14px 32px -12px rgba(0,0,0,.5)}
+.pager::before,.pager .round::before{content:'';position:absolute;inset:0;z-index:-1;border-radius:inherit;background:color-mix(in srgb,var(--g) 74%,transparent);-webkit-backdrop-filter:blur(18px) saturate(1.7);backdrop-filter:blur(18px) saturate(1.7);border:1px solid color-mix(in srgb,var(--i) 22%,transparent);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 14px 32px -12px rgba(0,0,0,.5)}
 /* The browser can't blur behind the bar while a page turns, so the glass is thicker for that moment. */
-[data-flip] .pager::before,[data-flip] .pager .zreset::before{background:color-mix(in srgb,var(--g) 88%,transparent)}
-@media (prefers-reduced-transparency:reduce){.pager::before,.pager .zreset::before{background:var(--g)}}
+[data-flip] .pager::before,[data-flip] .pager .round::before{background:color-mix(in srgb,var(--g) 88%,transparent)}
+@media (prefers-reduced-transparency:reduce){.pager::before,.pager .round::before{background:var(--g)}}
 .pager .pn{display:flex;align-items:center}
 .pager .pn label{padding:12px 8px 12px 0}
 .pager .pn input{height:44px;padding:0 6px;box-sizing:border-box;text-align:right;border:0;border-radius:12px;background:none;color:inherit;font-size:16px;font-weight:600}
@@ -330,8 +330,9 @@ textarea.input{min-height:120px;resize:vertical;padding:14px 16px;line-height:1.
 .pager .of[data-late]>:not(.spin){visibility:hidden}
 .pager .zoom{display:flex;align-items:center;margin-left:8px}
 /* Beside the bar, so the bar itself stays put when it comes and goes. */
-.pager .zreset,.pager .zreset:hover{position:absolute;left:calc(100% + 8px);width:52px;height:52px;border-radius:26px;background:none;animation:fade .15s}
-.pager .zreset:active{background:color-mix(in srgb,var(--i) 14%,transparent)}
+.pager .round,.pager .round:hover{position:absolute;left:calc(100% + 8px);width:52px;height:52px;border-radius:26px;background:none;animation:fade .15s}
+.pager .round.before{left:auto;right:calc(100% + 8px)}
+.pager .round:active{background:color-mix(in srgb,var(--i) 14%,transparent)}
 .pager .zoom span{min-width:48px;text-align:center}
 .pager :focus-visible{outline-color:var(--i);outline-offset:-3px}
 .pager .icon:disabled{opacity:.5}
@@ -381,8 +382,35 @@ textarea.input{min-height:120px;resize:vertical;padding:14px 16px;line-height:1.
 .panelview{position:fixed;inset:0;z-index:30;overflow:hidden;background:#050609;touch-action:none;user-select:none;-webkit-user-select:none;animation:fade .2s}
 /* Opened from the page on screen: only the dark around it fades in, never the page itself. */
 .panelview[data-from=true]{animation-name:pvdark;animation-duration:.38s}
-.panelview[data-from=true] :is(.pvframe,.pvbar){animation:fade .38s}
+.panelview[data-from=true] .pvframe{animation:fade .38s}
 @keyframes pvdark{from{background-color:transparent}}
+.panelview[data-leaving=true]{background-color:transparent;transition:background-color .38s}
+.panelview[data-leaving=true] :is(.pvframe,.zoomtag){opacity:0;transition:opacity .2s}
+
+/* The page bar turns over into the panel view's bar, and back: two sides of one block of glass, rolling round an axis
+   half the bar's height behind it. Light runs across the side that arrives, then the round buttons slide out of it. */
+.pdfv{--turn:.52s cubic-bezier(.65,0,.2,1) both;--beam:color-mix(in srgb,#7fe9ff 75%,var(--i))}
+.pdfv .pfoot{perspective:520px}
+.pdfv .pager{transform-origin:50% 50% -26px;backface-visibility:hidden}
+.pdfv[data-panelview]>.pfoot{z-index:31}
+.pdfv[data-panelview]>.pfoot>:not(.pager){visibility:hidden}
+.pdfv[data-panelview]>.pfoot *{pointer-events:none}
+.pdfv[data-panelview=open]>.pfoot>.pager{visibility:hidden;animation:rollup var(--turn)}
+.pdfv[data-panelview=leaving]>.pfoot>.pager{animation:unroll var(--turn)}
+.pdfv .pvbar{animation:rollin var(--turn)}
+.pdfv [data-leaving=true] .pvbar{animation:rollout var(--turn)}
+@keyframes rollup{from{visibility:visible}to{transform:rotateX(90deg);visibility:hidden}}
+@keyframes rollin{from{transform:rotateX(-90deg)}}
+@keyframes rollout{to{transform:rotateX(-90deg)}}
+@keyframes unroll{from{transform:rotateX(90deg)}}
+.pdfv .pvbar::after,.pdfv[data-panelview=leaving]>.pfoot>.pager::after{content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(105deg,transparent 38%,var(--beam) 50%,transparent 62%) 130% 0/260% 100% no-repeat;opacity:0;animation:beam .62s .16s ease-out}
+.pdfv[data-panelview=leaving]>.pfoot>.pager::after{animation-duration:.38s;animation-delay:.12s}
+.panelview:focus{outline:0}
+@keyframes beam{0%{opacity:.9;background-position:130% 0;box-shadow:0 0 26px 2px var(--beam)}100%{opacity:0;background-position:-30% 0;box-shadow:0 0 26px 2px transparent}}
+.pvbar .round,.pvbar .round:hover{animation:bud .34s cubic-bezier(.2,1.5,.4,1) backwards}
+.pvbar .round.before{--from:70px;animation-delay:.36s}
+@keyframes bud{from{transform:translateX(var(--from,-70px)) scale(0)}}
+[data-leaving=true] .pvbar .round{transform:scale(0);transition:transform .14s;animation:none}
 .pvpage{position:absolute;left:0;top:0;transform-origin:0 0;transition:transform .38s cubic-bezier(.2,.8,.2,1);will-change:transform}
 .pvpage[data-over=true]{animation:fade .22s}
 .pvpage :is(canvas,img){position:absolute;inset:0;width:100%;height:100%;max-width:none}
@@ -392,13 +420,9 @@ textarea.input{min-height:120px;resize:vertical;padding:14px 16px;line-height:1.
 .panelview[data-out=true] .pvframe{box-shadow:0 0 0 200vmax rgba(5,6,9,.45)}
 .panelview[data-live=true] .pvpage{transition:none}
 .panelview[data-live=true] .pvframe{transition:box-shadow .2s}
-.panelview .pvbar{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:6px;padding:10px max(14px,env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));background:rgba(5,6,9,.78);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);color:#DEDFE8;font-size:14px;white-space:nowrap;font-variant-numeric:tabular-nums}
-.panelview .pvbar .sp{flex:1}
-.panelview .pvzoom{display:flex;align-items:center}
-.panelview .pvzoom>span{min-width:48px;text-align:center}
-.panelview .pvbar .icon:disabled{opacity:.5}
-.panelview .pvbar :is(.btn,.pvreset){background:rgba(255,255,255,.14);color:#fff}
-.panelview :focus-visible{outline-color:#fff}
+.pvcount{min-width:77px;text-align:center}
+.pvcount b{font-weight:600}
+
 
 @media (max-width: 1000px){
   .open{grid-template-columns:220px minmax(0,1fr);column-gap:40px;min-height:380px}

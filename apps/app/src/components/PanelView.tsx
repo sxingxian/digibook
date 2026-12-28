@@ -5,7 +5,7 @@ import { attachPinch } from '../lib/pinch';
 import { MAX, placePanel, settleZoom, stepZoom } from '../lib/zoom';
 
 const PAD = 12;
-const BAR = 64;
+const BAR = 80;
 const WHOLE = { z: 1, x: 0, y: 0 };
 
 /**
@@ -23,6 +23,7 @@ export function PanelView({
   src,
   still,
   from,
+  leaving = null,
   width,
   height,
   panels,
@@ -35,6 +36,8 @@ export function PanelView({
   src: string | null;
   still?: HTMLCanvasElement;
   from?: { left: number; top: number; width: number };
+  /** Closing: where the page is on screen now, to glide back to. */
+  leaving?: { left: number; top: number; width: number } | null;
   width: number;
   height: number;
   panels: Rect[];
@@ -51,7 +54,6 @@ export function PanelView({
   const [live, setLive] = useState(false);
   const pan = useRef<{ x: number; y: number; from: { x: number; y: number }; moved: boolean } | null>(null);
   const touch = useRef<{ x: number; y: number; t: number } | null>(null);
-  const closeBtn = useRef<HTMLButtonElement>(null);
 
   // A new page (the reader turned it): start at the panel asked for, and keep the old page below until the new one has faded in.
   const last = useRef<PictureProps & { id: string | number }>(null);
@@ -78,7 +80,7 @@ export function PanelView({
     setEntering(false);
     const ro = new ResizeObserver(measure);
     ro.observe(el);
-    closeBtn.current?.focus();
+    el.focus(); // The dialog itself, so no button starts out with a ring round it.
     return () => ro.disconnect();
   }, []);
 
@@ -93,6 +95,7 @@ export function PanelView({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (leaving) return e.stopPropagation();
       if (e.key === 'Escape') onClose();
       else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') step(1);
       else if (e.key === 'ArrowLeft' || e.key === 'PageUp') step(-1);
@@ -158,7 +161,8 @@ export function PanelView({
     };
   }, []);
 
-  const transform = entering && from ? `translate(${from.left}px, ${from.top}px) scale(${from.width / width})` : `translate(${tx}px, ${ty}px) scale(${s * z})`;
+  const onPage = entering ? from : leaving;
+  const transform = onPage ? `translate(${onPage.left}px, ${onPage.top}px) scale(${onPage.width / width})` : `translate(${tx}px, ${ty}px) scale(${s * z})`;
   const picture = { id, src, still, width, height, transform };
   useEffect(() => void (last.current = picture));
 
@@ -168,7 +172,9 @@ export function PanelView({
       data-from={Boolean(from)}
       data-live={live}
       data-out={z < 1}
+      data-leaving={Boolean(leaving)}
       ref={root}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label={`Panel ${i + 1} of ${panels.length}`}
@@ -218,36 +224,37 @@ export function PanelView({
           {Math.round(z * 100)}%
         </div>
       )}
-      <div className="pvbar">
-        <button className="icon" type="button" aria-label="Previous panel" onClick={() => step(-1)}>
-          <BackIcon />
-        </button>
-        <span aria-live="polite">
-          <span className="sr">Panel </span>
-          {i + 1} / {panels.length}
-        </span>
-        <button className="icon" type="button" aria-label="Next panel" onClick={() => step(1)}>
-          <ForwardIcon />
-        </button>
-        <span className="sp" />
-        <div className="pvzoom hidexs">
-          <button className="icon" type="button" aria-label="Zoom out" disabled={z <= min + 0.001} onClick={() => zoomTo(stepZoom(z, -1))}>
-            <MinusIcon />
+      {/* The same bar, in the same place, as the page number of the PDF reader below. */}
+      <div className="pfoot">
+        <div className="pager pvbar">
+          <button className="icon round before" type="button" aria-label="Back to full page" title="Back to full page" onClick={onClose}>
+            <CloseIcon />
           </button>
-          <span aria-live="polite">{Math.round(z * 100)}%</span>
-          <button className="icon" type="button" aria-label="Zoom in" disabled={z >= MAX} onClick={() => zoomTo(stepZoom(z, 1))}>
-            <PlusIcon />
+          <button className="icon" type="button" aria-label="Previous panel" onClick={() => step(-1)}>
+            <BackIcon />
           </button>
+          <span className="pvcount" aria-live="polite">
+            <span className="sr">Panel </span>
+            <b>{i + 1}</b> / {panels.length}
+          </span>
+          <button className="icon" type="button" aria-label="Next panel" onClick={() => step(1)}>
+            <ForwardIcon />
+          </button>
+          <div className="zoom hide">
+            <button className="icon" type="button" aria-label="Zoom out" disabled={z <= min + 0.001} onClick={() => zoomTo(stepZoom(z, -1))}>
+              <MinusIcon />
+            </button>
+            <span aria-live="polite">{Math.round(z * 100)}%</span>
+            <button className="icon" type="button" aria-label="Zoom in" disabled={z >= MAX} onClick={() => zoomTo(stepZoom(z, 1))}>
+              <PlusIcon />
+            </button>
+          </div>
+          {z !== 1 && (
+            <button className="icon round" type="button" aria-label="Reset zoom" title="Reset zoom" onClick={() => setView(WHOLE)}>
+              <FitIcon />
+            </button>
+          )}
         </div>
-        {z !== 1 && (
-          <button className="icon pvreset" type="button" aria-label="Reset zoom" title="Reset zoom" onClick={() => setView(WHOLE)}>
-            <FitIcon />
-          </button>
-        )}
-        <button className="btn" type="button" ref={closeBtn} onClick={onClose}>
-          <CloseIcon />
-          Full page
-        </button>
       </div>
     </div>
   );
