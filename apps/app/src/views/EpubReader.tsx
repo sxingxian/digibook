@@ -11,7 +11,7 @@ import type { OpenedBook } from '../lib/books';
 import { addNote, deleteNote, listNotes, NOTE_COLORS, updateNote, type Note, type NoteColor } from '../lib/library';
 import { PanelView } from '../components/PanelView';
 import { panelAt, panelsOf, type Rect } from '../lib/panels';
-import { attachSwipe, canSlide, flip, type Side } from '../lib/flip';
+import { attachDrag, canSlide, flip, holding, stopFlip, touches, type Drag, type Side } from '../lib/flip';
 import { attachPinch } from '../lib/pinch';
 import { passageAt, savePlace } from '../lib/place';
 import { useProgressSaver } from '../lib/progress';
@@ -249,7 +249,7 @@ export function EpubReader({
       view.renderer.setAttribute('flow', prefs.flow);
       view.renderer.setAttribute('max-inline-size', '720px');
       view.renderer.setAttribute('gap', '6%');
-      // Pages turn like a leaf (turnTo). Where the browser can't do that, they slide.
+      // Pages turn like paper (turnTo). Where the browser can't do that, they slide.
       view.renderer.toggleAttribute('animated', canSlide());
       // Fixed-layout books (comics, picture books) have no styles to set: their pages show as designed.
       view.renderer.setStyles?.(bookCss(prefs, room));
@@ -278,7 +278,7 @@ export function EpubReader({
       view.addEventListener('load', (e) => {
         const { doc, index } = (e as CustomEvent<{ doc: Document; index: number }>).detail;
         doc.addEventListener('keydown', onKey);
-        attachSwipe(doc.defaultView!, { ready: () => inPages() && (doc.getSelection()?.isCollapsed ?? true), turn: turnTo, hold: true });
+        attachDrag(doc.defaultView!, { ready: () => inPages() && (doc.getSelection()?.isCollapsed ?? true), turn: turnTo, hold: true });
         doc.addEventListener('click', (e) => void openComicPanel(e, doc));
         const pinchTo = (scale: number) => Math.round(Math.min(MAX_SIZE, Math.max(MIN_SIZE, sizeRef.current * scale)));
         attachPinch(doc, {
@@ -308,23 +308,38 @@ export function EpubReader({
       await view.init({ lastLocation: book.locator, showTextStart: !book.locator });
     })().catch(() => !cancelled && setError("This book couldn't be opened. The file may be damaged."));
     const inPages = () => viewRef.current?.renderer?.getAttribute('flow') === 'paginated';
-    /** Turns to the page on the left or right, as a leaf bound on the side the book opens from. */
-    const turnTo = (side: Side) => {
+    /** Turns to the page on the left or right, as paper bound on the side the book opens from. */
+    const turnTo = (side: Side, drag?: Drag) => {
       const v = viewRef.current;
-      if (!v) return;
+      if (!v || holding()) return;
       const go = () => (side === 'left' ? v.goLeft() : v.goRight());
       // An open menu lies over the page, and a turning page would cover it.
       if (!inPages() || root.current!.querySelector('.pop')) return void go();
       const rtl = v.book.dir === 'rtl';
-      void flip(stage.current!, { on: (side === 'right') !== rtl, hinge: rtl ? 'right' : 'left', paper: getComputedStyle(root.current!).backgroundColor }, async () => {
-        // The engine waits a little after a turn; the new page is in place as soon as it reports where it is.
-        let moved = false;
-        const there = new Promise<void>((r) => v.addEventListener('relocate', () => ((moved = true), r()), { once: true }));
-        await Promise.race([go(), there]);
-        return moved;
-      });
+      const el = stage.current!;
+      let going: Promise<void>;
+      void flip(
+        el,
+        {
+          on: (side === 'right') !== rtl,
+          hinge: rtl ? 'right' : 'left',
+          seeThrough: true,
+          paper: () => ({ x: 0, y: 0, w: el.clientWidth, h: el.clientHeight, color: getComputedStyle(root.current!).backgroundColor }),
+          drag,
+          // The engine ignores a turn while it is still finishing the last one.
+          undo: () => going.then(() => (side === 'left' ? v.goRight() : v.goLeft())),
+        },
+        async () => {
+          // The engine waits a little after a turn; the new page is in place as soon as it reports where it is.
+          let moved = false;
+          const there = new Promise<void>((r) => v.addEventListener('relocate', () => ((moved = true), r()), { once: true }));
+          going = go();
+          await Promise.race([going, there]);
+          return moved;
+        },
+      );
     };
-    const unswipe = attachSwipe(stage.current!, { ready: inPages, turn: turnTo, hold: true });
+    const undrag = attachDrag(window, { ready: (e) => inPages() && touches(stage.current!, e), turn: turnTo, hold: true });
     const onKey = (e: KeyboardEvent) => {
       const v = viewRef.current;
       if (e.key === 'Escape') {
@@ -340,7 +355,8 @@ export function EpubReader({
     return () => {
       cancelled = true;
       removeEventListener('keydown', onKey);
-      unswipe();
+      undrag();
+      stopFlip();
       release();
       view?.close();
       view?.remove();
