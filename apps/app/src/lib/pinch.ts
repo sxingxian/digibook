@@ -4,6 +4,8 @@
  * sections live in frames). The reader decides what zoom means: page size for a PDF, text size for an EPUB.
  */
 export interface PinchHandlers {
+  /** When a pinch begins, with the point between the fingers. */
+  start?(at: { x: number; y: number }): void;
   /** While pinching: the scale since the pinch began (1 = unchanged) and the point between the fingers. */
   move(scale: number, at: { x: number; y: number }): void;
   /** When the pinch ends, with the final scale. */
@@ -26,11 +28,12 @@ export function attachPinch(target: HTMLElement | Document, h: PinchHandlers, to
     start = gap(t);
     scale = 1;
     at = toPage(mid(t));
+    h.start?.(at);
   };
   const onMove = (e: Event) => {
     const t = (e as TouchEvent).touches;
     if (t.length !== 2 || !start) return;
-    e.preventDefault(); // The browser must not zoom the app as well.
+    if (e.cancelable) e.preventDefault(); // The browser must not zoom the app as well.
     scale = gap(t) / start;
     at = toPage(mid(t));
     h.move(scale, at);
@@ -38,16 +41,19 @@ export function attachPinch(target: HTMLElement | Document, h: PinchHandlers, to
   const onEnd = (e: Event) => {
     if (!start || (e as TouchEvent).touches.length >= 2) return;
     start = 0;
-    if (Math.abs(scale - 1) > 0.02) h.end(scale, at);
+    h.end(scale, at);
   };
   // Trackpad pinches arrive as wheel events with ctrlKey set, as does Ctrl + scroll wheel.
   const onWheel = (e: Event) => {
     const w = e as WheelEvent;
     if (!w.ctrlKey) return;
     w.preventDefault();
-    if (!wheelTimer) scale = 1;
-    scale = Math.min(8, Math.max(0.125, scale * Math.exp(-w.deltaY * 0.01)));
     at = toPage({ x: w.clientX, y: w.clientY });
+    if (!wheelTimer) {
+      scale = 1;
+      h.start?.(at);
+    }
+    scale = Math.min(8, Math.max(0.125, scale * Math.exp(-w.deltaY * 0.01)));
     h.move(scale, at);
     clearTimeout(wheelTimer);
     wheelTimer = window.setTimeout(() => {

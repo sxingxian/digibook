@@ -10,6 +10,7 @@ import { loadPdf, type PdfDoc } from '../lib/pdf';
 import type { Paper } from '@digibook/ui/curl';
 import { attachDrag, canSlide, flip, holding, stopFlip, touches, type Drag } from '../lib/flip';
 import { attachPinch } from '../lib/pinch';
+import { clampZoom, settleZoom, stepZoom } from '../lib/zoom';
 import { savePlace } from '../lib/place';
 import { useProgressSaver } from '../lib/progress';
 import { sentences, type SpeechSource } from '../lib/voice';
@@ -17,9 +18,6 @@ import { link } from '../router';
 
 const MAX_CANVAS_PIXELS = 12_000_000;
 const FIT_MAX_WIDTH = 920;
-const MIN_ZOOM = 0.5;
-const MAX_ZOOM = 4;
-const ZOOMS = [0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
 
 interface OutlineItem {
   title: string;
@@ -27,14 +25,13 @@ interface OutlineItem {
   items: OutlineItem[];
 }
 
-/** One page at a time, drawn to a canvas. Fit width by default; zoom steps; night mode inverts the page. */
+/** One page at a time, drawn to a canvas. Zoom is relative to fit width (1); night mode inverts the page. */
 export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: () => void; listen: boolean }) {
   const [pdf, setPdf] = useState<PdfDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(() => Math.max(1, Number(book.locator) || 1));
   const [input, setInput] = useState(String(page));
-  const [zoom, setZoom] = useState<number | 'fit'>('fit');
-  const [shown, setShown] = useState(1);
+  const [zoom, setZoom] = useState(1);
   const [night, setNight] = useState(() => localStorage.getItem('db-pdf-night') === '1');
   const [voice, setVoice] = useState(listen);
   const [wide] = useState(() => matchMedia('(min-width: 1100px)').matches);
@@ -42,15 +39,17 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
   const [panels, setPanels] = useState<{ page: number; rects: Rect[] }>({ page: 0, rects: [] });
   const [panelView, setPanelView] = useState<{ url: string; width: number; height: number; rects: Rect[]; start: number } | null>(null);
   const reopen = useRef<1 | -1 | null>(null);
+  const opening = useRef(0);
   const [panel, setPanel] = useState<'outline' | 'pages' | 'notes' | 'search' | null>(null);
   const [outline, setOutline] = useState<OutlineItem[] | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
   const sheet = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const pageRef = useRef(page);
-  const shownRef = useRef(1);
-  // After a pinch, the spot under the fingers (as a fraction of the page) is kept under the fingers.
-  const anchor = useRef<{ fx: number; fy: number; x: number; y: number } | null>(null);
+  // The size on screen: the page at fit width, times the zoom. A pinch changes it before `zoom` and the sharp redraw follow.
+  const fitSize = useRef({ w: 1, h: 1 });
+  const zoomRef = useRef(1);
+  const tag = useRef<HTMLDivElement>(null);
   const texts = useRef(new Map<number, string>());
   const save = useProgressSaver(book.id);
 
@@ -107,11 +106,12 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
       const base = p.getViewport({ scale: 1 });
       const avail = sheet.current!.clientWidth - 2 * parseFloat(getComputedStyle(sheet.current!).paddingLeft);
       // Fit width, but no wider than a comfortable reading column on a big screen.
-      const scale = zoom === 'fit' ? Math.max(0.3, Math.min(avail, FIT_MAX_WIDTH) / base.width) : zoom;
+      const fit = Math.max(1, Math.min(avail, FIT_MAX_WIDTH)) / base.width;
+      const scale = fit * zoom;
       // Phones (iOS above all) draw a blank page when a canvas is larger than about 16 million pixels, so very large
       // zooms are drawn at a lower density instead of not at all.
       const dpr = Math.min(devicePixelRatio, Math.sqrt(MAX_CANVAS_PIXELS / (base.width * scale * base.height * scale)));
-      return { p, scale, dpr, vp: p.getViewport({ scale: scale * dpr }), key: `${scale.toFixed(4)}@${dpr.toFixed(3)}` };
+      return { p, fit: { w: base.width * fit, h: base.height * fit }, vp: p.getViewport({ scale: scale * dpr }), key: `${scale.toFixed(4)}@${dpr.toFixed(3)}` };
     };
 
     const renderOff = async (n: number): Promise<HTMLCanvasElement | null> => {
@@ -138,7 +138,7 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
     };
 
     const draw = async () => {
-      const { scale, dpr } = await layout(page);
+      const { fit } = await layout(page);
       if (cancelled) return;
       const off = await renderOff(page);
       if (!off || cancelled) return;
@@ -150,13 +150,10 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
       const ghost = dir && canSlide() && c.width ? snapshot(c) : null;
       const paint = () => {
         if (cancelled) return false;
-        setShown(scale);
-        shownRef.current = scale;
         c.width = off.width;
         c.height = off.height;
-        c.style.width = `${Math.floor(off.width / dpr)}px`;
-        c.style.height = `${Math.floor(off.height / dpr)}px`;
-        c.style.transform = '';
+        fitSize.current = fit;
+        resize(zoomRef.current);
         c.getContext('2d')!.drawImage(off, 0, 0);
         if (dir) sheet.current?.scrollTo({ top: 0 });
       };
@@ -169,13 +166,6 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
         painted.current?.();
       }
       if (cancelled) return;
-      const a = anchor.current;
-      anchor.current = null;
-      if (a && sheet.current) {
-        const r = c.getBoundingClientRect();
-        sheet.current.scrollLeft += r.left + a.fx * r.width - a.x;
-        sheet.current.scrollTop += r.top + a.fy * r.height - a.y;
-      }
       if (ghost && dir) slide(c, ghost, dir);
       setPanels({ page, rects: panelsOf(c) });
 
@@ -192,7 +182,7 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
       const now = e!.target.clientWidth;
       if (now === width) return;
       width = now;
-      if (zoom === 'fit') void draw();
+      void draw();
     });
     ro.observe(sheet.current);
     return () => {
@@ -202,30 +192,55 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
     };
   }, [pdf, page, zoom]);
 
-  // Pinch zooms the page, not the app. While the fingers move the page is stretched; it is redrawn sharp at the end.
+  /** Sets the page's size on screen, keeping the point `spot` (a fraction of the page) at `at` as far as the page's edges allow. */
+  const resize = (next: number, spot?: { fx: number; fy: number }, at?: { x: number; y: number }) => {
+    const c = canvas.current;
+    const el = sheet.current;
+    if (!c || !el) return;
+    zoomRef.current = next;
+    c.style.width = `${Math.floor(fitSize.current.w * next)}px`;
+    c.style.height = `${Math.floor(fitSize.current.h * next)}px`;
+    if (!spot || !at) return;
+    const r = c.getBoundingClientRect();
+    el.scrollLeft += r.left + spot.fx * r.width - at.x;
+    el.scrollTop += r.top + spot.fy * r.height - at.y;
+  };
+  const spotAt = (at: { x: number; y: number }) => {
+    const r = canvas.current!.getBoundingClientRect();
+    return { fx: (at.x - r.left) / r.width, fy: (at.y - r.top) / r.height };
+  };
+  const limit = (z: number) => {
+    const el = sheet.current!;
+    const pad = getComputedStyle(el);
+    const room = el.clientHeight - parseFloat(pad.paddingTop) - parseFloat(pad.paddingBottom);
+    return clampZoom(z, room / fitSize.current.h);
+  };
+
+  // Pinch zooms the page, not the app. The page is resized as the fingers move, and redrawn sharp when they lift.
   useEffect(() => {
     const el = sheet.current;
     if (!el || !pdf) return;
-    const clamp = (s: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, shownRef.current * s)) / shownRef.current;
+    let from = 1;
+    let spot = { fx: 0, fy: 0 };
+    const label = (z: number | null) => {
+      if (!tag.current) return;
+      tag.current.hidden = z === null;
+      if (z !== null) tag.current.textContent = `${Math.round(z * 100)}%`;
+    };
     return attachPinch(el, {
+      start(at) {
+        from = zoomRef.current;
+        spot = spotAt(at);
+      },
       move(s, at) {
-        const c = canvas.current;
-        if (!c) return;
-        c.style.transform = '';
-        const r = c.getBoundingClientRect();
-        c.style.transformOrigin = `${at.x - r.left}px ${at.y - r.top}px`;
-        c.style.transform = `scale(${clamp(s)})`;
+        const next = limit(from * s);
+        resize(next, spot, at);
+        label(next);
       },
       end(s, at) {
-        const c = canvas.current;
-        if (!c) return;
-        c.style.transform = '';
-        const r = c.getBoundingClientRect();
-        const next = Math.round(shownRef.current * clamp(s) * 100) / 100;
-        if (Math.abs(next - shownRef.current) < 0.01) return;
-        anchor.current = { fx: (at.x - r.left) / r.width, fy: (at.y - r.top) / r.height, x: at.x, y: at.y };
-        c.style.transformOrigin = `${at.x - r.left}px ${at.y - r.top}px`;
-        c.style.transform = `scale(${clamp(s)})`; // Held until the redraw replaces it.
+        const next = settleZoom(limit(from * s));
+        resize(next, spot, at);
+        label(null);
         setZoom(next);
       },
     });
@@ -266,7 +281,8 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
   const go = (n: number, by: Drag | null = null) => {
     if (!total || holding()) return;
     const next = Math.min(total, Math.max(1, n));
-    if (next !== pageRef.current) (turn.current = next > pageRef.current ? 1 : -1), (drag.current = by);
+    // Under the panel view the page changes without turning: a curl would show on top of the panels.
+    if (next !== pageRef.current && !panelView) (turn.current = next > pageRef.current ? 1 : -1), (drag.current = by);
     setPage(next);
   };
 
@@ -284,6 +300,7 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
   // Panel view: the page drawn once at high resolution, then zoomed panel by panel.
   async function openPanels(start: number, rects = panels.rects) {
     if (!pdf || !rects.length) return;
+    const id = ++opening.current;
     const p = await pdf.getPage(pageRef.current);
     const base = p.getViewport({ scale: 1 });
     const scale = Math.min(3000 / Math.max(base.width, base.height), Math.sqrt(MAX_CANVAS_PIXELS / (base.width * base.height)));
@@ -297,22 +314,26 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
     );
     const blob = done ? await new Promise<Blob | null>((r) => c.toBlob(r, 'image/jpeg', 0.9)) : null;
     c.width = c.height = 0;
-    if (!blob) return;
-    setPanelView((old) => {
-      if (old) URL.revokeObjectURL(old.url);
-      return { url: URL.createObjectURL(blob), width: vp.width, height: vp.height, rects, start: start < 0 ? rects.length - 1 : start };
-    });
+    if (id !== opening.current) return; // Closed, or another page asked for, in the meantime.
+    if (!blob) return closePanels();
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.src = url;
+    await img.decode().catch(() => {}); // Ready to show, so the old panel is replaced without a blank moment.
+    if (id !== opening.current) return URL.revokeObjectURL(url);
+    reopen.current = null;
+    setPanelView({ url, width: vp.width, height: vp.height, rects, start: start < 0 ? rects.length - 1 : start });
   }
-  const closePanels = () =>
-    setPanelView((old) => {
-      if (old) URL.revokeObjectURL(old.url);
-      return null;
-    });
+  // The picture that is no longer shown is let go by the effect below.
+  const closePanels = () => {
+    opening.current++;
+    reopen.current = null;
+    setPanelView(null);
+  };
   // After the panel view turned the page: open the new page's panels too, or show it whole if it has none.
   useEffect(() => {
     const dir = reopen.current;
     if (!dir || panels.page !== page) return;
-    reopen.current = null;
     if (panels.rects.length) void openPanels(dir > 0 ? 0 : -1, panels.rects);
     else closePanels();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -345,10 +366,14 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
     };
   }, [pdf]);
 
-  const stepZoom = (dir: 1 | -1) => {
-    const cur = zoom === 'fit' ? shown : zoom;
-    const next = dir > 0 ? ZOOMS.find((z) => z > cur + 0.01) : [...ZOOMS].reverse().find((z) => z < cur - 0.01);
-    if (next) setZoom(next);
+  /** The zoom buttons keep the middle of the view in place. */
+  const zoomTo = (z: number) => {
+    const r = sheet.current?.getBoundingClientRect();
+    if (!r || !pdf) return;
+    const at = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    const next = limit(z);
+    resize(next, spotAt(at), at);
+    setZoom(next);
   };
 
   const pageText = useCallback(
@@ -488,6 +513,7 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
         <div className="sheet" ref={sheet} onClick={onSheetClick} data-panels={panels.page === page && panels.rects.length > 0}>
           {error ? <p className="meta">{error}</p> : <canvas ref={canvas} aria-label={`Page ${page} of ${total}`} role="img" />}
         </div>
+        <div className="zoomtag" ref={tag} role="status" hidden />
       </div>
       {panelView && (
         <PanelView
@@ -498,6 +524,7 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
           start={panelView.start}
           onClose={closePanels}
           onPastEnd={(dir) => {
+            if (reopen.current) return; // Still getting the next page ready: more taps must not skip pages.
             const next = pageRef.current + dir;
             if (next < 1 || next > total) return closePanels();
             reopen.current = dir;
@@ -528,17 +555,17 @@ export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: 
             <ForwardIcon />
           </button>
           <div className="zoom hide">
-            <button className="icon" type="button" aria-label="Zoom out" onClick={() => stepZoom(-1)}>
+            <button className="icon" type="button" aria-label="Zoom out" onClick={() => zoomTo(stepZoom(zoom, -1))}>
               <MinusIcon />
             </button>
-            <span aria-live="polite">{Math.round(shown * 100)}%</span>
-            <button className="icon" type="button" aria-label="Zoom in" onClick={() => stepZoom(1)}>
+            <span aria-live="polite">{Math.round(zoom * 100)}%</span>
+            <button className="icon" type="button" aria-label="Zoom in" onClick={() => zoomTo(stepZoom(zoom, 1))}>
               <PlusIcon />
             </button>
-            <button className="btn soft" type="button" aria-pressed={zoom === 'fit'} onClick={() => setZoom('fit')}>
-              Fit width
-            </button>
           </div>
+          <button className="btn soft zreset" type="button" disabled={zoom === 1} onClick={() => zoomTo(1)}>
+            Reset zoom
+          </button>
         </div>
       </div>
     </div>
