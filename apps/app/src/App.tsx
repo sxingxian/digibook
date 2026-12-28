@@ -171,7 +171,7 @@ export function App() {
           {NAV.map((n) => (
             <a key={n.href} href={n.href} onClick={link} aria-current={current(n.href)}>
               {n.icon}
-              {n.short}
+              <span>{n.short}</span>
             </a>
           ))}
         </nav>
