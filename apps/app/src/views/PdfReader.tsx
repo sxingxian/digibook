@@ -3,7 +3,7 @@ import { Spin } from '@digibook/ui';
 import { Lines } from '../components/Waiting';
 import { NotesList, SearchPanel, type SearchHit } from '../components/ReaderPanels';
 import { Voicebar } from '../components/Voicebar';
-import { BackIcon, BookmarkIcon, ContentsIcon, ForwardIcon, HeadphonesIcon, InfoIcon, MinusIcon, MoonIcon, PanelsIcon, PlusIcon, SearchIcon } from '../icons';
+import { BackIcon, BookmarkIcon, ContentsIcon, FitIcon, ForwardIcon, HeadphonesIcon, InfoIcon, MinusIcon, MoonIcon, PanelsIcon, PlusIcon, SearchIcon } from '../icons';
 import { PanelView } from '../components/PanelView';
 import { panelAt, panelsOf, type Rect } from '../lib/panels';
 import type { OpenedBook } from '../lib/books';
@@ -585,14 +585,11 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
               go(Number(input) || page);
             }}
           >
-            <label className="sr" htmlFor="pg">
-              Page
-            </label>
-            <input id="pg" inputMode="numeric" enterKeyHint="go" value={input} onChange={(e) => setInput(e.target.value.replace(/\D/g, '').slice(0, 5))} onBlur={() => go(Number(input) || page)} />
-            <span className="of" data-late={Boolean(late) || undefined}>
-              <span>of {total || '…'}</span>
+            <input id="pg" aria-label={`Page, of ${total}`} inputMode="numeric" enterKeyHint="go" style={{ width: `calc(${String(total).length}ch + 16px)` }} value={input} onFocus={(e) => e.target.select()} onChange={(e) => setInput(e.target.value.replace(/\D/g, '').slice(0, 5))} onBlur={() => go(Number(input) || page)} />
+            <label className="of" data-late={Boolean(late) || undefined} htmlFor="pg" aria-hidden="true">
+              <span>/ {total || '…'}</span>
               {late && <Spin />}
-            </span>
+            </label>
             <span className="sr" role="status">
               {late ? `Loading page ${page}` : ''}
             </span>
@@ -609,9 +606,11 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
               <PlusIcon />
             </button>
           </div>
-          <button className="btn soft zreset" type="button" disabled={zoom === 1} onClick={() => zoomTo(1)}>
-            Reset zoom
-          </button>
+          {zoom !== 1 && (
+            <button className="icon zreset" type="button" aria-label="Reset zoom" title="Reset zoom" onClick={() => zoomTo(1)}>
+              <FitIcon />
+            </button>
+          )}
         </div>
       </div>
     </div>

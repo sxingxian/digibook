@@ -39,6 +39,7 @@ export const PlayIcon = icon('M7 4l13 8-13 8z');
 export const PauseIcon = icon('M7 4h3v16H7zM14 4h3v16h-3z');
 export const MinusIcon = icon('M5 12h14');
 export const PlusIcon = icon('M12 5v14M5 12h14');
+export const FitIcon = icon('M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5');
 export const MoonIcon = icon('M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z');
 export const CloseIcon = icon('M6 6l12 12M18 6 6 18');
 export const PanelsIcon = icon('M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z');
