@@ -304,7 +304,7 @@ function NikoLink({ say }: { say: (m: string) => void }) {
       <div className="li" ref={showNiko}>
         <div className="tx">
           <p>Superior Niko{linked ? ', linked' : ''}</p>
-          <span>It can tell you which books you're reading and how far you are. It never sees the text, your highlights or your notes, and can't change anything.</span>
+          <span>It can see which books you're reading, how far you are, and your highlights and notes. Its AI reads your highlights and notes only if you say yes there. It never sees the rest of a book's text, and can't change anything.</span>
         </div>
         <span className="acts tight">
           <button className="btn line" type="button" disabled={busy} onClick={() => void make()}>
