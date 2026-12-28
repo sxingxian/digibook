@@ -1,14 +1,9 @@
 // Line icons from the mockups (24px grid, 1.7 stroke).
-const P = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': true } as const;
+const P = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true } as const;
 
 export const LibraryIcon = () => (
   <svg {...P}>
     <path d="M4 4h4v16H4zM10 4h4v16h-4zM16.5 5l3.5-1 3 15-3.5 1z" />
-  </svg>
-);
-export const UploadIcon = () => (
-  <svg {...P}>
-    <path d="M12 16V4m0 0-5 5m5-5 5 5M4 20h16" />
   </svg>
 );
 export const SettingsIcon = () => (
@@ -62,7 +57,25 @@ export const BookmarkIcon = ({ filled = false }: { filled?: boolean }) => (
   </svg>
 );
 export const HighlightIcon = icon('m9 11-5 5v3h3l5-5M9 11l5-5 4 4-5 5M9 11l4 4M14 21h7');
-export const DownloadIcon = icon('M12 4v12m0 0-5-5m5 5 5-5M4 20h16');
 export const PagesIcon = icon('M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z');
 export const OfflineIcon = icon('M12 3v12m0 0-4-4m4 4 4-4M5 21h14M5 17v4M19 17v4');
+export const ReadingIcon = icon('M12 6.5C10 5 7 4.5 3.5 4.5v14c3.5 0 6.5.5 8.5 2 2-1.5 5-2 8.5-2v-14c-3.5 0-6.5.5-8.5 2zM12 6.5v14');
+export const MoreIcon = () => (
+  <svg {...P} strokeWidth={3.2}>
+    <path d="M5 12h.01M12 12h.01M19 12h.01" />
+  </svg>
+);
+export const KeyIcon = () => (
+  <svg {...P}>
+    <circle cx="8.5" cy="9" r="4.5" />
+    <path d="m12 12 8 8M16.5 16.5 19 14" />
+  </svg>
+);
+/** Half dark, half light: switches the theme. */
+export const ThemeIcon = () => (
+  <svg {...P}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" />
+  </svg>
+);
 export const TrashIcon = icon('M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3');

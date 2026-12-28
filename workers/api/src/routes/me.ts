@@ -28,11 +28,13 @@ meRoutes.get('/', async (c) => {
 /** Reading defaults for the EPUB reader. Only known keys with sane values are kept. */
 const readingPrefs = z
   .object({
-    theme: z.enum(['paper', 'sepia', 'night', 'black']),
+    theme: z.enum(['cover', 'paper', 'sepia', 'night', 'black']),
     size: z.number().int().min(12).max(36),
     spacing: z.number().min(1).max(2.5),
     font: z.enum(['book', 'literata', 'inter']),
     flow: z.enum(['paginated', 'scrolled']),
+    /** The app takes its colours from the cover of the book being read. */
+    coverColor: z.boolean(),
   })
   .partial()
   .strict();

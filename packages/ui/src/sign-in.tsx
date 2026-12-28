@@ -14,7 +14,7 @@ const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
  * portal so both sign-ins look and behave the same.
  */
 export function SignIn(props: {
-  title: string;
+  title: React.ReactNode;
   lede: string;
   turnstileSiteKey?: string;
   initialEmail?: string;

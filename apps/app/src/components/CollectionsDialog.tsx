@@ -79,7 +79,7 @@ export function CollectionsDialog({ collections, onChange, onClose }: { collecti
         </ul>
         {error && <p className="error">{error}</p>}
         <div className="book-actions">
-          <button className="btn" type="button" onClick={onClose}>
+          <button className="btn line" type="button" onClick={onClose}>
             Done
           </button>
         </div>

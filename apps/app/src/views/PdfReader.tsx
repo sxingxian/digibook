@@ -8,6 +8,7 @@ import type { OpenedBook } from '../lib/books';
 import { addNote, deleteNote, listNotes, type Note } from '../lib/library';
 import { loadPdf, type PdfDoc } from '../lib/pdf';
 import { attachPinch } from '../lib/pinch';
+import { savePlace } from '../lib/place';
 import { useProgressSaver } from '../lib/progress';
 import { sentences, type SpeechSource } from '../lib/voice';
 import { link } from '../router';
@@ -25,7 +26,7 @@ interface OutlineItem {
 }
 
 /** One page at a time, drawn to a canvas. Fit width by default; zoom steps; night mode inverts the page. */
-export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => void }) {
+export function PdfReader({ book, onInfo, listen }: { book: OpenedBook; onInfo: () => void; listen: boolean }) {
   const [pdf, setPdf] = useState<PdfDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(() => Math.max(1, Number(book.locator) || 1));
@@ -33,7 +34,8 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
   const [zoom, setZoom] = useState<number | 'fit'>('fit');
   const [shown, setShown] = useState(1);
   const [night, setNight] = useState(() => localStorage.getItem('db-pdf-night') === '1');
-  const [voice, setVoice] = useState(false);
+  const [voice, setVoice] = useState(listen);
+  const [wide] = useState(() => matchMedia('(min-width: 1100px)').matches);
   // Comic pages: the panels found on the page shown, and the panel view when it is open.
   const [panels, setPanels] = useState<{ page: number; rects: Rect[] }>({ page: 0, rects: [] });
   const [panelView, setPanelView] = useState<{ url: string; width: number; height: number; rects: Rect[]; start: number } | null>(null);
@@ -199,7 +201,10 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
     pageRef.current = page;
     setInput(String(page));
     sheet.current?.scrollTo({ top: 0 });
-    if (pdf) save(String(page), pdf.numPages > 1 ? (page - 1) / (pdf.numPages - 1) : 1);
+    if (!pdf) return;
+    const progress = pdf.numPages > 1 ? (page - 1) / (pdf.numPages - 1) : 1;
+    save(String(page), progress);
+    savePlace(book.id, { locator: String(page), progress, label: `Page ${page} of ${pdf.numPages}` });
   }, [page, pdf, save]);
 
   useEffect(() => localStorage.setItem('db-pdf-night', night ? '1' : '0'), [night]);
@@ -382,18 +387,19 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
 
   return (
     <div className="pdfv" data-night={night}>
-      <div className="ptool">
-        <a className="icon" href="/" onClick={link} aria-label="Back to library">
+      <div className="rtop">
+        <a className="icon" href="/" onClick={link} aria-label="Back">
           <BackIcon />
         </a>
+        <div className="mid">
+          <b>{book.title}</b>
+        </div>
         <button className="icon" type="button" aria-label="Outline, pages and bookmarks" aria-expanded={panel === 'outline' || panel === 'pages' || panel === 'notes'} onClick={() => toggle(panel === 'pages' || panel === 'notes' ? panel : 'outline')}>
           <ContentsIcon />
         </button>
         <button className="icon" type="button" aria-label="Search in book" aria-expanded={panel === 'search'} onClick={() => toggle('search')}>
           <SearchIcon />
         </button>
-        <span className="ttl2">{book.title}</span>
-        <span className="sp" />
         <button className="icon" type="button" aria-label={bookmark ? 'Remove bookmark' : 'Bookmark this page'} aria-pressed={Boolean(bookmark)} onClick={() => void toggleBookmark()}>
           <BookmarkIcon filled={Boolean(bookmark)} />
         </button>
@@ -413,6 +419,11 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
         </button>
       </div>
       <div className="pbody">
+        {wide && !panel && pdf && (
+          <nav className="pstrip" aria-label="Pages">
+            <Thumbs pdf={pdf} current={page} go={go} />
+          </nav>
+        )}
         {panel && (
           <aside className="pside" aria-label="Book navigation">
             {panel === 'search' ? (
@@ -464,7 +475,7 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
         />
       )}
       <div className="pfoot">
-        {voice && <Voicebar source={speech} lang={book.language} chapters={false} bookId={book.id} />}
+        {voice && pdf && <Voicebar source={speech} lang={book.language} chapters={false} book={book} place={`Page ${page}`} auto />}
         <div className="pager">
           <button className="icon" type="button" aria-label="Previous page" disabled={page <= 1} onClick={() => go(page - 1)}>
             <BackIcon />
@@ -485,9 +496,6 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
           <button className="icon" type="button" aria-label="Next page" disabled={page >= total} onClick={() => go(page + 1)}>
             <ForwardIcon />
           </button>
-          <div className="pbar" aria-hidden="true">
-            <i style={{ width: `${total > 1 ? ((page - 1) / (total - 1)) * 100 : 100}%` }} />
-          </div>
           <div className="zoom hide">
             <button className="icon" type="button" aria-label="Zoom out" onClick={() => stepZoom(-1)}>
               <MinusIcon />
@@ -496,7 +504,7 @@ export function PdfReader({ book, onInfo }: { book: OpenedBook; onInfo: () => vo
             <button className="icon" type="button" aria-label="Zoom in" onClick={() => stepZoom(1)}>
               <PlusIcon />
             </button>
-            <button className="btn" type="button" aria-pressed={zoom === 'fit'} onClick={() => setZoom('fit')}>
+            <button className="btn soft" type="button" aria-pressed={zoom === 'fit'} onClick={() => setZoom('fit')}>
               Fit width
             </button>
           </div>
@@ -557,6 +565,7 @@ function Thumbs({ pdf, current, go }: { pdf: PdfDoc; current: number; go: (n: nu
       io.disconnect();
     };
   }, [pdf]);
+  useEffect(() => void box.current?.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' }), [current]);
   const pages = Array.from({ length: Math.min(pdf.numPages, 2000) }, (_, i) => i + 1);
   return (
     <div className="thumbs" ref={box}>

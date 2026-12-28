@@ -1,13 +1,17 @@
-import { api, applyTheme, authClient, Logo, SignIn, ThemeSwitch, type Theme } from '@digibook/ui';
+import { api, authClient, Logo, SignIn, type Theme } from '@digibook/ui';
 import { useEffect, useState } from 'react';
-import { LibraryIcon, SettingsIcon, UploadIcon } from './icons';
+import { Ribbon, ThemeButton } from './components/Bits';
+import { LibraryIcon, PlusIcon, ReadingIcon, SearchIcon, SettingsIcon } from './icons';
 import type { PlanState } from './lib/library';
 import { flushProgress } from './lib/offline';
+import { clearPlaces } from './lib/place';
 import { useAppUpdated } from './lib/pwa';
+import { clearRoom, setCoverColor, setTheme } from './lib/room';
 import { nikoAsked } from './lib/superior-niko';
 import { go, link, usePath } from './router';
 import { Library } from './views/Library';
 import { Read } from './views/Read';
+import { Reading } from './views/Reading';
 import { Settings } from './views/Settings';
 import { Upload } from './views/Upload';
 
@@ -46,9 +50,10 @@ function useOnline() {
 }
 
 const NAV = [
-  { href: '/', label: 'Library', icon: <LibraryIcon /> },
-  { href: '/upload', label: 'Add books', icon: <UploadIcon /> },
-  { href: '/settings', label: 'Settings', icon: <SettingsIcon /> },
+  { href: '/', label: 'Reading', short: 'Reading', icon: <ReadingIcon /> },
+  { href: '/library', label: 'Library', short: 'Library', icon: <LibraryIcon /> },
+  { href: '/upload', label: 'Add books', short: 'Add', icon: <PlusIcon /> },
+  { href: '/settings', label: 'Settings', short: 'Settings', icon: <SettingsIcon /> },
 ];
 
 export function App() {
@@ -67,8 +72,15 @@ export function App() {
     if (!session) return setMeState(null);
     api<{ user: Omit<Me, 'plan'>; plan: PlanState | null }>('/me')
       .then(({ user, plan }) => {
+        // Someone else signed in on this device: nothing of the last reader's books may show.
+        if (cachedMe() && cachedMe()!.id !== user.id) {
+          clearPlaces();
+          clearRoom();
+          localStorage.removeItem('db-books-cache');
+        }
         setMe({ ...user, plan });
-        applyTheme(user.theme); // The account's choice follows the reader to every device.
+        setTheme(user.theme); // The account's choices follow the reader to every device.
+        setCoverColor(user.readingPrefs.coverColor !== false);
       })
       .catch(() => setMeState(cachedMe()));
   }, [session?.session.id]);
@@ -88,70 +100,92 @@ export function App() {
   if (isPending || (session && !me)) return <div className="loading">Opening your library…</div>;
   if (!user) {
     return (
-      <SignIn
-        title="Sign in to digibook"
-        lede="Enter your email and we'll send you a 6-digit code. New here? The code creates your account."
-        turnstileSiteKey={import.meta.env.VITE_TURNSTILE_SITE_KEY || undefined}
-        onSignedIn={() => void refetch()}
-      />
+      <div className="door">
+        <Spines />
+        <ThemeButton onTheme={setTheme} />
+        <SignIn
+          title={
+            <>
+              Your books are open <Ribbon /> where you left them.
+            </>
+          }
+          lede="Enter your email and we'll send you a 6-digit code. New here? The code creates your account."
+          turnstileSiteKey={import.meta.env.VITE_TURNSTILE_SITE_KEY || undefined}
+          onSignedIn={() => void refetch()}
+        />
+      </div>
     );
   }
 
-  const saveTheme = (theme: Theme) => void api('/me', { method: 'PATCH', body: { theme } }).catch(() => {});
-  const current = (href: string) => ((href === '/' ? path === '/' || path.startsWith('/read/') : path.startsWith(href)) ? 'page' : undefined);
+  const changeTheme = (theme: Theme) => {
+    setTheme(theme);
+    setMe({ ...user, theme });
+    void api('/me', { method: 'PATCH', body: { theme } }).catch(() => {});
+  };
+  const current = (href: string) => ((href === '/' ? !NAV.some((n) => n.href !== '/' && path.startsWith(n.href)) : path.startsWith(href)) ? 'page' : undefined);
   const reading = /^\/read\/([0-9a-f-]{36})$/.exec(path)?.[1];
 
   return (
-    <div className={`app${reading ? ' reading' : ''}`}>
-      <aside className="side" aria-label="Main navigation">
-        <a href="/" onClick={link} style={{ textDecoration: 'none' }}>
-          <Logo />
-        </a>
-        {NAV.map((n) => (
-          <a key={n.href} className="nav" href={n.href} onClick={link} aria-current={current(n.href)}>
-            {n.icon}
-            {n.label}
+    <div className="app">
+      {!reading && (
+        <header className="bar">
+          <a href="/" onClick={link} aria-label="digibook, home">
+            <Logo size={32} />
           </a>
-        ))}
-        <div className="grow" />
-        <ThemeSwitch label="App theme" onChange={saveTheme} key={user.theme} />
-        <div className="me">
-          <span className="av" aria-hidden="true" />
-          <div>
-            {user.name || user.email}
-            <br />
-            <span style={{ color: 'var(--mute)', fontSize: 12 }}>{user.plan?.plus && user.plan.planName ? 'Plus' : user.role === 'reader' ? 'Reader' : 'Staff'}</span>
-          </div>
+          <nav aria-label="Main">
+            {NAV.map((n) => (
+              <a key={n.href} className="nv" href={n.href} onClick={link} aria-current={current(n.href)}>
+                {n.label}
+              </a>
+            ))}
+          </nav>
+          <a className="icon" href="/library#search" onClick={link} aria-label="Search your library">
+            <SearchIcon />
+          </a>
+          <ThemeButton onTheme={changeTheme} />
+        </header>
+      )}
+      {!online && <div className="offline-bar" role="status">You're offline. Books kept on this device still open.</div>}
+      {reading ? (
+        <Read id={reading} key={reading} me={user} onMe={setMe} onTheme={changeTheme} />
+      ) : path.startsWith('/settings') ? (
+        <Settings me={user} onTheme={changeTheme} onChanged={setMe} />
+      ) : path.startsWith('/upload') ? (
+        <Upload />
+      ) : path.startsWith('/library') ? (
+        <Library me={user} />
+      ) : (
+        <Reading me={user} />
+      )}
+      {updated && !reading && (
+        <div className="toast update" role="status">
+          A new version of digibook is ready.
+          <button type="button" onClick={() => location.reload()}>
+            Reload
+          </button>
         </div>
-      </aside>
-      <div className="main">
-        {!online && <div className="offline-bar" role="status">You're offline. Books kept on this device still open.</div>}
-        {reading ? (
-          <Read id={reading} key={reading} me={user} onMe={setMe} />
-        ) : path.startsWith('/settings') ? (
-          <Settings me={user} onTheme={saveTheme} onChanged={setMe} />
-        ) : path.startsWith('/upload') ? (
-          <Upload />
-        ) : (
-          <Library me={user} />
-        )}
-        {updated && !reading && (
-          <div className="toast update" role="status">
-            A new version of digibook is ready.
-            <button type="button" onClick={() => location.reload()}>
-              Reload
-            </button>
-          </div>
-        )}
-        <nav className="tabbar" aria-label="Main navigation">
+      )}
+      {!reading && (
+        <nav className="tabbar" aria-label="Main">
           {NAV.map((n) => (
             <a key={n.href} href={n.href} onClick={link} aria-current={current(n.href)}>
               {n.icon}
-              {n.label}
+              {n.short}
             </a>
           ))}
         </nav>
-      </div>
+      )}
     </div>
+  );
+}
+
+/** The logo's three books at full size, on the shelf behind the sign-in form. */
+function Spines() {
+  return (
+    <svg className="spines" aria-hidden="true" viewBox="0 0 620 640">
+      <rect x="20" y="180" width="150" height="460" rx="10" fill="#FAFAF7" />
+      <rect x="190" y="70" width="150" height="570" rx="10" fill="#93A4F5" />
+      <rect x="430" y="150" width="150" height="520" rx="10" fill="#FF5533" transform="rotate(-10 430 640)" />
+    </svg>
   );
 }

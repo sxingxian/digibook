@@ -65,25 +65,25 @@ export function StoragePanel({ say }: { say: (msg: string) => void }) {
   );
 
   return (
-    <section className="panel" aria-labelledby="storage" id="storage-panel">
-      <h2 id="storage">Storage sources</h2>
+    <section aria-labelledby="s-sto">
+      <h2 id="s-sto">Storage</h2>
       {sources?.map((s) => (
         <div className="li" key={s.id}>
           <span className={`dot ${s.kind === 'r2' ? (s.usable ? 'ok' : 'warn') : s.status === 'ok' ? 'ok' : 'bad'}`} aria-hidden="true" />
           <div className="tx">
-            <p>{s.kind === 'r2' ? s.name : `${s.name} · ${s.bucket}`}</p>
+            <p>{s.kind === 'r2' ? s.name : `${s.name}, ${s.bucket}`}</p>
             <span>
               {s.kind === 'r2' && !s.usable
                 ? 'Not available on your account yet'
-                : `${s.books} ${s.books === 1 ? 'book' : 'books'} · ${formatBytes(s.bytes)}${s.lastCheckAt ? ` · checked ${formatDateTime(s.lastCheckAt)}` : ''}`}
+                : `${s.books} ${s.books === 1 ? 'book' : 'books'}, ${formatBytes(s.bytes)}${s.lastCheckAt ? `, checked ${formatDateTime(s.lastCheckAt)}` : ''}`}
             </span>
           </div>
           {s.kind === 's3' && (
             <>
-              <button className="link" type="button" disabled={busy !== null} onClick={() => check(s)}>
+              <button className="btn line" type="button" disabled={busy !== null} onClick={() => check(s)}>
                 {busy === s.id ? 'Checking…' : 'Check'}
               </button>
-              <button className="link" type="button" disabled={busy !== null || s.books > 0} title={s.books > 0 ? 'Delete its books first' : undefined} onClick={() => remove(s)}>
+              <button className="btn line" type="button" disabled={busy !== null || s.books > 0} title={s.books > 0 ? 'Delete its books first' : undefined} onClick={() => remove(s)}>
                 Remove
               </button>
             </>
@@ -91,7 +91,7 @@ export function StoragePanel({ say }: { say: (msg: string) => void }) {
         </div>
       ))}
       {adding ? (
-        <form onSubmit={add} style={{ marginTop: 14 }}>
+        <form onSubmit={add} className="narrow" style={{ marginTop: 20 }}>
           {field('name', 'Name', { placeholder: 'Home NAS', maxLength: 80 })}
           {field('endpoint', 'S3 endpoint', { placeholder: 'https://s3.your-tunnel.example.com', inputMode: 'url' })}
           {field('bucket', 'Bucket', { placeholder: 'books' })}
@@ -103,7 +103,7 @@ export function StoragePanel({ say }: { say: (msg: string) => void }) {
             <button className="btn pri" type="submit" disabled={busy !== null}>
               {busy === 'add' ? 'Testing write, read and delete…' : 'Test and connect'}
             </button>
-            <button className="btn" type="button" onClick={() => setAdding(false)}>
+            <button className="btn line" type="button" onClick={() => setAdding(false)}>
               Cancel
             </button>
           </div>
@@ -117,7 +117,7 @@ export function StoragePanel({ say }: { say: (msg: string) => void }) {
             <li>Paste the https address, bucket and a key scoped to that bucket. We test write, read and delete before saving.</li>
           </ol>
           <div className="acts">
-            <button className="btn" type="button" onClick={() => setAdding(true)}>
+            <button className="btn line" type="button" onClick={() => setAdding(true)}>
               Connect storage
             </button>
           </div>
