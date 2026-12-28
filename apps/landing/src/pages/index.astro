@@ -3,6 +3,9 @@ import Comic from '../components/Comic.astro';
 import { BOOKS, PAGES } from '../books';
 import { PANELS } from '../scripts/panels';
 import '../styles/landing.css';
+import geist from '@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url';
+import literata from '@fontsource-variable/literata/files/literata-latin-opsz-normal.woff2?url';
+import newsreader from '@fontsource-variable/newsreader/files/newsreader-latin-opsz-normal.woff2?url';
 const app = (import.meta.env.PUBLIC_APP_URL ?? 'https://digibookapp.midnightpoetry.studio').replace(/\/$/, '');
 // The Shelf mark on its ink tile. Static markup written here, never user input.
 const mark = `<svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="#0A0B10"/><g transform="translate(256 256) scale(1.18) translate(-260 -256)"><rect x="120" y="150" width="72" height="236" rx="10" fill="#FAFAF7"/><rect x="206" y="112" width="72" height="274" rx="10" fill="#C9D2FF"/><rect x="329" y="140" width="72" height="246" rx="10" fill="#FF5533" transform="rotate(-12 329 386)"/><rect x="104" y="392" width="312" height="14" rx="7" fill="#4A4F63"/></g></svg>`;
@@ -35,6 +38,7 @@ const description = 'A private library for your own EPUBs and PDFs. Read on your
 <meta property="og:description" content={description}>
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://digibook.midnightpoetry.studio/">
+{[literata, geist, newsreader].map((f) => <link rel="preload" href={f} as="font" type="font/woff2" crossorigin>)}
 <script is:inline src="/theme.js"></script>
 </head>
 <body>
@@ -50,7 +54,11 @@ const description = 'A private library for your own EPUBs and PDFs. Read on your
 <section class="wrap hero" aria-labelledby="headline">
   <div class="stand"><img class="cover" id="cover" src={first.cover} width="480" height="720" alt={`${first.title} cover`} fetchpriority="high"></div>
   <div class="say">
+    <div class="line">
     <h1 id="headline"><span class="was">You stopped reading <span id="stop">{first.stop}</span></span> <span class="rib" aria-hidden="true"></span><span>Open digibook and carry on from this line.</span></h1>
+    {/* Unseen copies hold room for the longest headline, so picking a book never moves what is below. */}
+    {BOOKS.map((b) => <p class="ghost" aria-hidden="true">You stopped reading {b.stop} <span class="rib"></span><span>Open digibook and carry on from this line.</span></p>)}
+    </div>
     <p class="body" data-hero>A private library for your own EPUBs and PDFs, on your phone, tablet and computer.</p>
     <div class="acts" data-hero><a class="btn" href={start}>Start your library</a><span>Free with your own storage</span></div>
   </div>

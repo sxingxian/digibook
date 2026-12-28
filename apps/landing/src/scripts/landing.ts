@@ -1,12 +1,11 @@
 import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import { SplitText } from 'gsap/SplitText';
 import Lenis from 'lenis';
 import { mountBook } from './page-turn';
 import { PANELS } from './panels';
 
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-gsap.registerPlugin(ScrollTrigger, SplitText);
+gsap.registerPlugin(ScrollTrigger);
 const $ = <T extends Element = HTMLElement>(q: string, from: ParentNode = document) => from.querySelector<T>(q)!;
 const $$ = <T extends Element = HTMLElement>(q: string, from: ParentNode = document) => [
   ...from.querySelectorAll<T>(q),
@@ -144,11 +143,22 @@ async function loadPrices() {
 }
 void loadPrices();
 
-// Hero: the headline is set word by word, then the ribbon drops in at the line you left.
-if (!reduce) {
-  const split = SplitText.create('#headline', { type: 'words', ignore: '.rib' });
+// Hero: the headline is inked in from the top, then the ribbon drops in at the line you left. It starts once the fonts
+// are in, because a late font would wrap the lines again under the reader's eyes.
+async function enter() {
+  const root = document.documentElement;
+  const fonts = ['400 40px "Literata Variable"', '400 17px "Geist Variable"', '500 23px "Newsreader Variable"'];
+  await Promise.race([
+    Promise.all(fonts.map((f) => document.fonts.load(f))).catch(() => {}),
+    new Promise((done) => setTimeout(done, 2000)),
+  ]);
+  const shown = getComputedStyle($('#headline')).opacity !== '0'; // The CSS fallback got there first.
+  delete root.dataset.enter;
+  if (shown) return;
+  const headline = $('#headline');
+  headline.classList.add('inking');
   gsap
-    .timeline({ defaults: { ease: 'expo.out' }, onComplete: () => split.revert() })
+    .timeline({ defaults: { ease: 'expo.out' } })
     .from(
       '#cover',
       {
@@ -162,7 +172,19 @@ if (!reduce) {
       },
       0,
     )
-    .from(split.words, { y: 22, autoAlpha: 0, duration: 0.8, stagger: 0.035 }, 0.1)
+    .from(headline, { y: 22, duration: 1.1, clearProps: 'transform' }, 0.1)
+    .fromTo(
+      headline,
+      { '--inked': '-40%' },
+      {
+        '--inked': '100%',
+        duration: 1.1,
+        ease: 'power1.out',
+        clearProps: '--inked',
+        onComplete: () => headline.classList.remove('inking'),
+      },
+      0.1,
+    )
     .from(
       '#headline .rib',
       { scaleY: 0, transformOrigin: '50% 0', duration: 0.5, ease: 'back.out(1.6)', clearProps: 'all' },
@@ -170,11 +192,13 @@ if (!reduce) {
     )
     .from('[data-hero]', { y: 18, autoAlpha: 0, duration: 0.8, stagger: 0.08, clearProps: 'all' }, 0.4);
 }
+if (!reduce) void enter();
 
 // Pick a book: its cover swings in and the first and last screens take its colours.
 const cover = $<HTMLImageElement>('#cover');
 const picks = $$<HTMLButtonElement>('.pick');
 let wanted = '';
+let turning: gsap.core.Timeline | undefined;
 const preload = (b: HTMLButtonElement) => {
   const img = new Image();
   img.src = b.dataset.cover!;
@@ -192,16 +216,20 @@ async function pick(b: HTMLButtonElement) {
   const swap = () => {
     cover.src = b.dataset.cover!;
     cover.alt = `${b.dataset.title} cover`;
+    $('#stop').textContent = b.dataset.stop!;
   };
-  $('#stop').textContent = b.dataset.stop!;
   if (reduce) return swap();
-  gsap.fromTo('#stop', { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.4, overwrite: true });
+  // The words change while the headline is out of sight, since a new ending can wrap every line after it.
+  turning?.kill();
   const spin = { transformPerspective: 1200, transformOrigin: '0 50%' };
   gsap.killTweensOf(cover);
-  gsap
+  turning = gsap
     .timeline()
-    .to(cover, { ...spin, rotationY: -88, autoAlpha: 1, x: 0, duration: 0.2, ease: 'power2.in', onComplete: swap })
-    .to(cover, { rotationY: 0, duration: 0.55, ease: 'expo.out', clearProps: 'all' });
+    .to(cover, { ...spin, rotationY: -88, autoAlpha: 1, x: 0, duration: 0.2, ease: 'power2.in' }, 0)
+    .to('#headline', { opacity: 0, duration: 0.2, ease: 'power1.in' }, 0)
+    .add(swap)
+    .to(cover, { rotationY: 0, duration: 0.55, ease: 'expo.out', clearProps: 'all' })
+    .to('#headline', { opacity: 1, duration: 0.4, ease: 'power1.out', clearProps: 'opacity' }, '<');
 }
 picks.forEach((b) => {
   b.addEventListener('click', () => void pick(b));
