@@ -1,8 +1,5 @@
-import { expect, test, vi } from 'vitest';
-
-vi.stubGlobal('document', { documentElement: {} });
-vi.stubGlobal('matchMedia', () => ({ matches: false }));
-const { fold } = await import('../src/lib/flip');
+import { fold } from '@digibook/ui/curl';
+import { expect, test } from 'vitest';
 
 const area = (pts: [number, number][]) => Math.abs(pts.reduce((sum, [x, y], i) => sum + x * pts[(i + 1) % pts.length]![1] - pts[(i + 1) % pts.length]![0] * y, 0) / 2);
 

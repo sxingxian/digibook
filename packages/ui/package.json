@@ -6,6 +6,7 @@
   "description": "Midnight Ink design tokens, base styles, theme switch and shared React pieces for the app and admin portal.",
   "exports": {
     ".": "./src/index.ts",
+    "./curl": "./src/curl.ts",
     "./tokens.css": "./src/tokens.css",
     "./base.css": "./src/base.css"
   },

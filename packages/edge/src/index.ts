@@ -27,7 +27,7 @@ const BASE = [
   'upgrade-insecure-requests',
 ];
 
-/** Landing page: static, first-party scripts only (three.js, GSAP and Lenis are bundled, not loaded from a CDN). */
+/** Landing page: static, first-party scripts only (GSAP and Lenis are bundled, not loaded from a CDN). */
 export function landingCsp(): string {
   return [...BASE, "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data:", "connect-src 'self'", "frame-src 'none'"].join('; ');
 }

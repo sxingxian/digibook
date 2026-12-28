@@ -1,97 +1,29 @@
 import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
+import { SplitText } from 'gsap/SplitText';
 import Lenis from 'lenis';
+import { mountBook } from './page-turn';
+import { PANELS } from './panels';
 
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-gsap.registerPlugin(ScrollTrigger);
+gsap.registerPlugin(ScrollTrigger, SplitText);
+const $ = <T extends Element = HTMLElement>(q: string, from: ParentNode = document) => from.querySelector<T>(q)!;
+const $$ = <T extends Element = HTMLElement>(q: string, from: ParentNode = document) => [
+  ...from.querySelectorAll<T>(q),
+];
 
 // Smooth scroll (Lenis) driving ScrollTrigger
 if (!reduce) {
-  const lenis = new Lenis({ lerp: 0.1 });
+  const lenis = new Lenis({ lerp: 0.1, anchors: true });
   lenis.on('scroll', ScrollTrigger.update);
   gsap.ticker.add((t) => lenis.raf(t * 1000));
   gsap.ticker.lagSmoothing(0);
-  document.querySelectorAll<HTMLAnchorElement>('a[href^="#"]').forEach((a) =>
-    a.addEventListener('click', (e) => {
-      const el = document.querySelector<HTMLElement>(a.getAttribute('href')!);
-      if (el) {
-        e.preventDefault();
-        lenis.scrollTo(el, { offset: -88 });
-      }
-    }),
-  );
 }
 
-// Headline word reveal (react-bits style split text). Words keep their <em> so the italic survives the split.
-const h = document.getElementById('headline')!;
-if (!reduce) {
-  const label = h.textContent!.replace(/\s+/g, ' ').trim();
-  const wrapWords = (text: string, italic: boolean) =>
-    text.split(/(\s+)/).flatMap((w): Node[] => {
-      if (!w) return [];
-      if (/^\s+$/.test(w)) return [document.createTextNode(' ')];
-      const outer = document.createElement('span');
-      outer.className = 'w';
-      const inner = document.createElement(italic ? 'em' : 'span');
-      inner.textContent = w;
-      outer.append(inner);
-      return [outer];
-    });
-  const parts = [...h.childNodes].flatMap((n) => wrapWords(n.textContent ?? '', n.nodeName === 'EM'));
-  h.replaceChildren(...parts);
-  h.setAttribute('aria-label', label);
-  const tl = gsap.timeline({ defaults: { ease: 'expo.out' } });
-  tl.from('#headline .w>*', { yPercent: 110, duration: 1, stagger: 0.05 }, 0.1).from(
-    '[data-hero]',
-    { y: 18, autoAlpha: 0, duration: 0.9, stagger: 0.08 },
-    0.35,
-  );
-}
-
-// Sections ease up as they enter. Only elements still below the fold are touched, so nothing on screen flashes.
-if (!reduce) {
-  const below = gsap.utils
-    .toArray<HTMLElement>('[data-reveal]')
-    .filter((el) => el.getBoundingClientRect().top > innerHeight);
-  gsap.set(below, { y: 28, autoAlpha: 0 });
-  ScrollTrigger.batch(below, {
-    start: 'top 88%',
-    once: true,
-    onEnter: (els) =>
-      gsap.to(els, { y: 0, autoAlpha: 1, duration: 0.9, ease: 'expo.out', stagger: 0.08, overwrite: true }),
-  });
-}
-
-// Current section in the nav
-const navLinks = [...document.querySelectorAll<HTMLAnchorElement>('nav ul a')];
-const navIo = new IntersectionObserver(
-  (es) =>
-    es.forEach((e) => {
-      if (!e.isIntersecting) return;
-      navLinks.forEach((a) =>
-        a.getAttribute('href') === `#${e.target.id}`
-          ? a.setAttribute('aria-current', 'true')
-          : a.removeAttribute('aria-current'),
-      );
-    }),
-  { rootMargin: '-50% 0px -50% 0px' },
-);
-navLinks.forEach((a) => {
-  const el = document.querySelector(a.getAttribute('href')!);
-  if (el) navIo.observe(el);
-});
-navIo.observe(document.getElementById('top')!); // the hero has no link, so reaching it clears the mark
-
-// Spotlight borders on the storage cards follow the pointer
-if (matchMedia('(hover: hover)').matches) {
-  document.querySelectorAll<HTMLElement>('.spot').forEach((c) =>
-    c.addEventListener('pointermove', (e) => {
-      const r = c.getBoundingClientRect();
-      c.style.setProperty('--mx', `${e.clientX - r.left}px`);
-      c.style.setProperty('--my', `${e.clientY - r.top}px`);
-    }),
-  );
-}
+// The phone's status bar takes the colour of the picked book, like the app.
+const tint = () => {
+  $<HTMLMetaElement>('meta[name="theme-color"]').content = getComputedStyle($('#top')).getPropertyValue('--g').trim();
+};
 
 // Theme toggle (light / dark), remembered in this browser
 const tb = document.getElementById('theme')!;
@@ -107,6 +39,7 @@ tb.addEventListener('click', () => {
     // Private mode: the choice lasts for this page only.
   }
   label();
+  tint();
 });
 
 // Pricing: plans and words set in the admin portal. The page ships with the default words, so if the API is
@@ -185,7 +118,7 @@ async function loadPrices() {
   const month = plans.find((p) => p.code === 'plus' && p.interval === 'month');
   const year = plans.find((p) => p.code === 'plus' && p.interval === 'year');
   const free = plans.find((p) => p.code === 'free');
-  if (free) byId('free-price').firstChild!.textContent = money(free);
+  if (free) setText('free-amount', money(free));
   if (copy) applyCopy(copy, (year ?? month)?.ttsCharsMonth);
   if (month && year) {
     const saved = Math.round(12 - year.priceMinor / month.priceMinor);
@@ -198,6 +131,7 @@ async function loadPrices() {
   const show = (b: 'month' | 'year') => {
     const p = b === 'month' ? month : year;
     amount.textContent = p ? money(p) : 'See the app';
+    amount.classList.toggle('words', !p);
     per.textContent = p ? (b === 'month' ? 'a month' : 'a year') : '';
     document
       .querySelectorAll<HTMLButtonElement>('[data-b]')
@@ -210,86 +144,185 @@ async function loadPrices() {
 }
 void loadPrices();
 
-// Hero film: the intro lifts away, a line floats over the opening book, then paper washes in for the Read chapter
+// Hero: the headline is set word by word, then the ribbon drops in at the line you left.
 if (!reduce) {
+  const split = SplitText.create('#headline', { type: 'words', ignore: '.rib' });
   gsap
-    .timeline({ scrollTrigger: { trigger: '.hero', start: 'top top', end: 'bottom bottom', scrub: 0.6 } })
-    .to('.cue', { autoAlpha: 0, duration: 0.05 }, 0)
-    .to('.intro', { autoAlpha: 0, y: -80, filter: 'blur(8px)', duration: 0.25, ease: 'power2.in' }, 0.02)
-    .fromTo('.mid', { autoAlpha: 0, y: 40 }, { autoAlpha: 1, y: 0, duration: 0.14, ease: 'power2.out' }, 0.36)
-    .to('.mid', { autoAlpha: 0, y: -40, duration: 0.1, ease: 'power2.in' }, 0.66)
-    .to('.wash', { opacity: 1, duration: 0.2, ease: 'none' }, 0.8);
-}
-
-// Read chapter: each word inks in as the paragraph passes (react-bits ScrollReveal idea, without React)
-const inkEl = document.querySelector<HTMLElement>('[data-ink]');
-if (inkEl && !reduce) {
-  const words = inkEl.textContent!.trim().split(/\s+/);
-  inkEl.setAttribute('aria-label', words.join(' '));
-  inkEl.replaceChildren(
-    ...words.flatMap((w, i) => {
-      const sp = document.createElement('span');
-      sp.className = 'wd';
-      sp.setAttribute('aria-hidden', 'true');
-      sp.textContent = w;
-      return i < words.length - 1 ? [sp, document.createTextNode(' ')] : [sp];
-    }),
-  );
-  const spans = [...inkEl.querySelectorAll<HTMLElement>('.wd')];
-  let lit = -1;
-  ScrollTrigger.create({
-    trigger: inkEl,
-    start: 'top 80%',
-    end: 'bottom 45%',
-    onUpdate: (st) => {
-      const n = Math.round(st.progress * spans.length);
-      if (n === lit) return;
-      lit = n;
-      spans.forEach((el, i) => (el.style.opacity = i < n ? '1' : ''));
-    },
-  });
-}
-const sweep = document.querySelector<HTMLElement>('[data-sweep]');
-if (sweep && !reduce) {
-  ScrollTrigger.create({
-    trigger: sweep,
-    start: 'top 80%',
-    end: 'top 40%',
-    onUpdate: (st) => sweep.style.setProperty('--sw', `${(st.progress * 100).toFixed(1)}%`),
-  });
-}
-
-// Reel: on wide screens the panels slide sideways while the section is pinned; phones get a plain stack
-const reel = document.querySelector<HTMLElement>('.reel');
-const trackX = document.querySelector<HTMLElement>('.track-x');
-if (reel && trackX && !reduce) {
-  gsap.matchMedia().add('(min-width: 901px)', () => {
-    const dist = () => Math.max(0, trackX.scrollWidth - innerWidth);
-    const setHeight = () => reel.style.setProperty('--reel-h', `${innerHeight + dist()}px`);
-    setHeight();
-    const tween = gsap.to(trackX, {
-      x: () => -dist(),
-      ease: 'none',
-      scrollTrigger: {
-        trigger: reel,
-        start: 'top top',
-        end: 'bottom bottom',
-        scrub: 0.5,
-        invalidateOnRefresh: true,
-        onRefreshInit: setHeight,
-        onUpdate: (st) => reel.style.setProperty('--p', st.progress.toFixed(3)),
+    .timeline({ defaults: { ease: 'expo.out' }, onComplete: () => split.revert() })
+    .from(
+      '#cover',
+      {
+        rotationY: -38,
+        x: -40,
+        autoAlpha: 0,
+        transformPerspective: 1200,
+        transformOrigin: '0 50%',
+        duration: 1.1,
+        clearProps: 'all',
       },
-    });
-    return () => {
-      tween.scrollTrigger?.kill();
-      tween.kill();
-      reel.style.removeProperty('--reel-h');
-    };
+      0,
+    )
+    .from(split.words, { y: 22, autoAlpha: 0, duration: 0.8, stagger: 0.035 }, 0.1)
+    .from(
+      '#headline .rib',
+      { scaleY: 0, transformOrigin: '50% 0', duration: 0.5, ease: 'back.out(1.6)', clearProps: 'all' },
+      0.75,
+    )
+    .from('[data-hero]', { y: 18, autoAlpha: 0, duration: 0.8, stagger: 0.08, clearProps: 'all' }, 0.4);
+}
+
+// Pick a book: its cover swings in and the first and last screens take its colours.
+const cover = $<HTMLImageElement>('#cover');
+const picks = $$<HTMLButtonElement>('.pick');
+let wanted = '';
+const preload = (b: HTMLButtonElement) => {
+  const img = new Image();
+  img.src = b.dataset.cover!;
+  return img.decode().catch(() => {});
+};
+async function pick(b: HTMLButtonElement) {
+  const id = b.dataset.book!;
+  if (b.getAttribute('aria-pressed') === 'true') return;
+  wanted = id;
+  picks.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  await preload(b);
+  if (wanted !== id) return;
+  $$('[data-follows]').forEach((r) => (r.dataset.room = id));
+  tint();
+  const swap = () => {
+    cover.src = b.dataset.cover!;
+    cover.alt = `${b.dataset.title} cover`;
+  };
+  $('#stop').textContent = b.dataset.stop!;
+  if (reduce) return swap();
+  gsap.fromTo('#stop', { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.4, overwrite: true });
+  const spin = { transformPerspective: 1200, transformOrigin: '0 50%' };
+  gsap.killTweensOf(cover);
+  gsap
+    .timeline()
+    .to(cover, { ...spin, rotationY: -88, autoAlpha: 1, x: 0, duration: 0.2, ease: 'power2.in', onComplete: swap })
+    .to(cover, { rotationY: 0, duration: 0.55, ease: 'expo.out', clearProps: 'all' });
+}
+picks.forEach((b) => {
+  b.addEventListener('click', () => void pick(b));
+  b.addEventListener('pointerenter', () => void preload(b), { once: true });
+});
+
+// Parts of each section rise as they enter. Only what is still below the fold is touched, so nothing on screen flashes.
+if (!reduce) {
+  const below = $$('[data-reveal]').filter((el) => el.getBoundingClientRect().top > innerHeight);
+  gsap.set(below, { y: 28, opacity: 0 }); // Opacity, not visibility: the Tab key can still reach what waits below.
+  ScrollTrigger.batch(below, {
+    start: 'top 90%',
+    once: true,
+    onEnter: (els) =>
+      gsap.to(els, {
+        y: 0,
+        opacity: 1,
+        duration: 0.9,
+        ease: 'expo.out',
+        stagger: 0.08,
+        overwrite: true,
+        clearProps: 'all',
+      }),
+  });
+  // The three books are set down on the shelf, and the last one leans.
+  const down = { trigger: '#shelf', start: 'top 75%', once: true };
+  gsap.from('.spine', {
+    y: -70,
+    autoAlpha: 0,
+    duration: 0.6,
+    ease: 'power3.in',
+    stagger: 0.12,
+    clearProps: 'transform,opacity,visibility',
+    scrollTrigger: down,
   });
 }
 
-// three.js book, loaded after first paint so the page is readable straight away
-const canvas = document.getElementById('book') as HTMLCanvasElement;
-const startBook = () => import('./book').then((m) => m.mountBook(canvas, reduce));
-if ('requestIdleCallback' in window) requestIdleCallback(startBook, { timeout: 1500 });
-else setTimeout(startBook, 200);
+// The book you can turn
+const turns = $('#turns');
+turns.hidden = false;
+mountBook($('#book'), { prev: $('[data-turn="prev"]'), next: $('[data-turn="next"]'), at: $('span', turns) }, reduce);
+
+// Comic: the phone's view moves from panel to panel, like the reader app
+{
+  const screen = $('#screen');
+  const cam = $('.cam', screen);
+  const hole = $('.cam > svg:last-child path', screen);
+  let at = 1;
+  const show = (i: number) => {
+    at = (i + PANELS.length) % PANELS.length;
+    const [x, y, w, h] = PANELS[at]!;
+    const z = Math.min(262 / w, 440 / h);
+    cam.style.transform = `translate(${135 - (x + w / 2) * z}px,${235 - (y + h / 2) * z}px) scale(${z})`;
+    hole.setAttribute('d', `M-900-900H1500V1800H-900zM${x} ${y}v${h}h${w}v${-h}z`);
+    $('.phonebar span', screen).textContent = `Panel ${at + 1} of ${PANELS.length}`;
+    $$('.sheet button').forEach((b, n) => b.setAttribute('aria-pressed', String(n === at)));
+  };
+  show(at);
+  $$('.sheet button').forEach((b, n) => b.addEventListener('click', () => show(n)));
+  screen.addEventListener('click', (e) => {
+    const step = (e.target as Element).closest<HTMLElement>('[data-step]')?.dataset.step;
+    if (step) return show(at + Number(step));
+    if ((e.target as Element).closest('.phonebar')) return;
+    const r = screen.getBoundingClientRect();
+    show(at + (e.clientX - r.left < r.width * 0.3 ? -1 : 1));
+  });
+}
+
+// Read aloud with the visitor's own device voice. Without one (or if it stays silent) the highlight moves on a timer.
+{
+  const button = $('#play');
+  const parts = $$('#said span');
+  const synth = 'speechSynthesis' in window ? speechSynthesis : null;
+  let run = 0; // Changes on every start and stop, so late events from an old run are ignored.
+  let timer = 0;
+  const light = (i: number) => parts.forEach((el, n) => el.classList.toggle('on', n === i));
+  const stop = () => {
+    run++;
+    clearTimeout(timer);
+    synth?.cancel();
+    button.setAttribute('aria-label', 'Play');
+    button.classList.remove('playing');
+  };
+  const read = (i: number, me: number) => {
+    if (me !== run) return;
+    if (i === parts.length) return stop();
+    light(i);
+    const text = parts[i]!.textContent!;
+    const next = () => {
+      if (me !== run) return;
+      clearTimeout(timer);
+      read(i + 1, me);
+    };
+    if (!synth) return void (timer = window.setTimeout(next, text.length * 55));
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'en-GB';
+    let failed = false;
+    const silent = () => {
+      if (failed || me !== run) return;
+      failed = true;
+      u.onend = null;
+      synth.cancel();
+      clearTimeout(timer);
+      timer = window.setTimeout(next, text.length * 55);
+    };
+    u.onstart = () => clearTimeout(timer);
+    u.onend = next;
+    u.onerror = silent;
+    timer = window.setTimeout(silent, 2500);
+    synth.speak(u);
+  };
+  button.addEventListener('click', () => {
+    if (button.classList.contains('playing')) return stop();
+    run++;
+    button.setAttribute('aria-label', 'Stop');
+    button.classList.add('playing');
+    read(0, run);
+  });
+  new IntersectionObserver(([e]) => {
+    if (e && !e.isIntersecting && button.classList.contains('playing')) stop();
+  }).observe($('#listening'));
+  addEventListener('pagehide', stop);
+}
+tint();
