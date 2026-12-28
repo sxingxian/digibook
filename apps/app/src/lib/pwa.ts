@@ -11,6 +11,7 @@ interface InstallPromptEvent extends Event {
 }
 
 let deferred: InstallPromptEvent | null = null;
+let justInstalled = false; // This tab stays a tab after installing, so standalone() can't tell.
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach((l) => l());
 
@@ -25,6 +26,7 @@ export function startPwa(): void {
   });
   addEventListener('appinstalled', () => {
     deferred = null;
+    justInstalled = true;
     changed();
   });
   // The service worker makes the app open offline. Production only: in development it would cache stale code.
@@ -51,14 +53,14 @@ export function startPwa(): void {
   });
 }
 
-export type InstallState = 'installed' | 'prompt' | 'ios' | 'unavailable';
+export type InstallState = 'installed' | 'prompt' | 'ios' | 'android' | 'unavailable';
 
 function installState(): InstallState {
-  if (standalone()) return 'installed';
+  if (standalone() || justInstalled) return 'installed';
   if (deferred) return 'prompt';
   const ua = navigator.userAgent;
   const apple = /iPhone|iPad|iPod/.test(ua) || (ua.includes('Macintosh') && navigator.maxTouchPoints > 1);
-  return apple ? 'ios' : 'unavailable';
+  return apple ? 'ios' : /Android/.test(ua) ? 'android' : 'unavailable';
 }
 
 export function useInstall(): { state: InstallState; install: () => Promise<boolean> } {

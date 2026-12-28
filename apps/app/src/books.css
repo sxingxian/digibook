@@ -317,10 +317,10 @@ textarea.input{min-height:120px;resize:vertical;padding:14px 16px;line-height:1.
 .pfoot>*{pointer-events:auto}
 .pager{position:relative;display:flex;align-items:center;height:52px;padding:0 4px;border-radius:26px;color:var(--i);font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
 /* Frosted glass. It is a layer behind the bar, not the bar itself, or the reset button inside it could not blur the page too. */
-.pager::before,.pager .round::before,.tabbar::before{content:'';position:absolute;inset:0;z-index:-1;border-radius:inherit;background:color-mix(in srgb,var(--g) 74%,transparent);-webkit-backdrop-filter:blur(18px) saturate(1.7);backdrop-filter:blur(18px) saturate(1.7);border:1px solid color-mix(in srgb,var(--i) 22%,transparent);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 14px 32px -12px rgba(0,0,0,.5)}
+.pager::before,.pager .round::before,.tabbar::before,.getapp::before{content:'';position:absolute;inset:0;z-index:-1;border-radius:inherit;background:color-mix(in srgb,var(--g) 74%,transparent);-webkit-backdrop-filter:blur(18px) saturate(1.7);backdrop-filter:blur(18px) saturate(1.7);border:1px solid color-mix(in srgb,var(--i) 22%,transparent);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 14px 32px -12px rgba(0,0,0,.5)}
 /* The browser can't blur behind the bar while a page turns, so the glass is thicker for that moment. */
 [data-flip] .pager::before,[data-flip] .pager .round::before{background:color-mix(in srgb,var(--g) 88%,transparent)}
-@media (prefers-reduced-transparency:reduce){.pager::before,.pager .round::before,.tabbar::before{background:var(--g)}}
+@media (prefers-reduced-transparency:reduce){.pager::before,.pager .round::before,.tabbar::before,.getapp::before{background:var(--g)}}
 .pager .pn{display:flex;align-items:center}
 .pager .pn label{padding:12px 8px 12px 0}
 .pager .pn input{height:44px;padding:0 6px;box-sizing:border-box;text-align:right;border:0;border-radius:12px;background:none;color:inherit;font-size:16px;font-weight:600}

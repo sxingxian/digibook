@@ -1,12 +1,12 @@
 import { api, ApiError, authClient, formatDateTime, ThemeSwitch, Working, type Theme } from '@digibook/ui';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type { Me } from '../App';
 import { StoragePanel } from '../components/StoragePanel';
 import { Lines } from '../components/Waiting';
 import { BackIcon } from '../icons';
 import { describeAgent, endSession, getBilling, listSessions, notesExportUrl, openPortal, price, startCheckout, type BillingPlan, type PlanState, type SessionRow } from '../lib/library';
 import { clearOffline } from '../lib/offline';
-import { useInstall } from '../lib/pwa';
+import { useInstall, type InstallState } from '../lib/pwa';
 import { setCoverColor } from '../lib/room';
 import { nikoAsked, showNiko } from '../lib/superior-niko';
 import { link, useHash } from '../router';
@@ -518,21 +518,30 @@ function deviceName(): string {
   return 'This device';
 }
 
-/** Install digibook as an app: a button where the browser offers one, the two steps on iPhone and iPad. */
+const HOW: Record<InstallState, ReactNode> = {
+  installed: 'digibook opens full screen from your home screen or dock. Kept books work offline.',
+  prompt: 'Opens full screen from your home screen or dock. Kept books work offline.',
+  ios: (
+    <>
+      In Safari, tap <b>Share</b>, then <b>Add to Home Screen</b>. On newer iPhones, Share is behind the <b>•••</b> button.
+    </>
+  ),
+  android: (
+    <>
+      Open your browser's menu, then tap <b>Add to Home screen</b> and <b>Install</b>. No such choice? It may already be installed, so look for digibook with your other apps.
+    </>
+  ),
+  unavailable: 'Open digibook in Chrome or Edge to install it. Already installed? Look for digibook with your other apps.',
+};
+
+/** Install digibook as an app: a button where the browser offers one, the steps everywhere else. Never hidden. */
 function InstallRow({ say }: { say: (msg: string) => void }) {
   const { state, install } = useInstall();
-  if (state === 'unavailable') return null;
   return (
     <div className="li">
       <div className="tx">
         <p>{state === 'installed' ? 'Installed as an app' : 'Install the app'}</p>
-        <span>
-          {state === 'installed'
-            ? 'digibook opens from your home screen, full screen, and works offline.'
-            : state === 'ios'
-              ? 'In Safari, tap Share, then Add to Home Screen. digibook then opens full screen and works offline.'
-              : 'Open digibook from your home screen or dock, full screen, with books kept offline.'}
-        </span>
+        <span>{HOW[state]}</span>
       </div>
       {state === 'prompt' && (
         <button className="btn line" type="button" onClick={() => void install().then((ok) => ok && say('digibook is installed'))}>
