@@ -235,15 +235,21 @@ textarea.input{min-height:120px;resize:vertical;padding:14px 16px;line-height:1.
 .thumbs button[aria-current=true] canvas{outline:3px solid var(--i);outline-offset:3px}
 .pfoot{position:absolute;left:0;right:0;bottom:calc(16px + env(safe-area-inset-bottom));z-index:5;display:grid;justify-items:center;gap:10px;pointer-events:none}
 .pfoot>*{pointer-events:auto}
-.pager{position:relative;display:flex;align-items:center;height:52px;padding:0 4px;border-radius:26px;background:var(--i);color:var(--g);font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:0 18px 34px -14px rgba(0,0,0,.6)}
+.pager{position:relative;display:flex;align-items:center;height:52px;padding:0 4px;border-radius:26px;color:var(--i);font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
+/* Frosted glass. It is a layer behind the bar, not the bar itself, or the reset button inside it could not blur the page too. */
+.pager::before,.pager .zreset::before{content:'';position:absolute;inset:0;z-index:-1;border-radius:inherit;background:color-mix(in srgb,var(--g) 74%,transparent);-webkit-backdrop-filter:blur(18px) saturate(1.7);backdrop-filter:blur(18px) saturate(1.7);border:1px solid color-mix(in srgb,var(--i) 22%,transparent);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 14px 32px -12px rgba(0,0,0,.5)}
+/* The browser can't blur behind the bar while a page turns, so the glass is thicker for that moment. */
+[data-flip] .pager::before,[data-flip] .pager .zreset::before{background:color-mix(in srgb,var(--g) 88%,transparent)}
+@media (prefers-reduced-transparency:reduce){.pager::before,.pager .zreset::before{background:var(--g)}}
 .pager .pn{display:flex;align-items:center}
-.pager .pn label{padding:12px 8px 12px 0;opacity:.7}
+.pager .pn label{padding:12px 8px 12px 0}
 .pager .pn input{height:44px;padding:0 6px;box-sizing:border-box;text-align:right;border:0;border-radius:12px;background:none;color:inherit;font-size:16px;font-weight:600}
 .pager .zoom{display:flex;align-items:center;margin-left:8px}
 /* Beside the bar, so the bar itself stays put when it comes and goes. */
-.pager .zreset,.pager .zreset:hover{position:absolute;left:calc(100% + 8px);width:52px;height:52px;border-radius:26px;background:var(--i);color:var(--g);box-shadow:0 18px 34px -14px rgba(0,0,0,.6);animation:fade .15s}
+.pager .zreset,.pager .zreset:hover{position:absolute;left:calc(100% + 8px);width:52px;height:52px;border-radius:26px;background:none;animation:fade .15s}
+.pager .zreset:active{background:color-mix(in srgb,var(--i) 14%,transparent)}
 .pager .zoom span{min-width:48px;text-align:center}
-.pager :focus-visible{outline-color:var(--g);outline-offset:-3px}
+.pager :focus-visible{outline-color:var(--i);outline-offset:-3px}
 .pager .icon:disabled{opacity:.5}
 
 /* Voiceover: one bar on a desk, a player card on a phone */
