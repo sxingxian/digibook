@@ -15,6 +15,8 @@ export const COMMON_HEADERS: Record<string, string> = {
 };
 
 const TURNSTILE = 'https://challenges.cloudflare.com';
+/** Superior Niko, the one page that may show the reader app in a frame. */
+const NIKO = 'https://app.midnightpoetry.studio';
 const BASE = [
   "default-src 'self'",
   "base-uri 'none'",
@@ -36,14 +38,19 @@ export function landingCsp(): string {
  * Reader app and admin portal. Turnstile is allowed only where sign-up or sign-in uses it.
  * `reader` adds what the book reader needs: book pages, their styles, fonts and images are decrypted on the device and
  * shown from blob: URLs in frames. Scripts are still 'self' only, and that policy also covers the book frames, so
- * nothing inside a book can run.
+ * nothing inside a book can run. Superior Niko opens the reader app inside itself, as a browser would, so there it may be
+ * framed by that address alone. (X-Frame-Options can't name one: browsers that know frame-ancestors go by that, and older
+ * ones show nothing.) The admin portal may not be framed at all.
  */
 export function appCsp(opts: { turnstile: boolean; reader?: boolean }): string {
   const t = opts.turnstile ? ` ${TURNSTILE}` : '';
   const blob = opts.reader ? ' blob:' : '';
   const frames = [opts.turnstile ? TURNSTILE : '', opts.reader ? 'blob:' : ''].filter(Boolean).join(' ');
   return [
-    ...BASE.map((d) => (opts.reader && d === "font-src 'self'" ? "font-src 'self' blob: data:" : d)),
+    ...BASE.map((d) => {
+      if (opts.reader && d === "font-src 'self'") return "font-src 'self' blob: data:";
+      return opts.reader && d === "frame-ancestors 'none'" ? `frame-ancestors ${NIKO}` : d;
+    }),
     // 'wasm-unsafe-eval' lets the PDF reader compile its own image decoders (JPEG 2000, JBIG2: scans and photos) from
     // our origin. It allows WebAssembly only: eval() and inline scripts stay blocked.
     `script-src 'self'${opts.reader ? " 'wasm-unsafe-eval'" : ''}${t}`,
@@ -58,7 +65,7 @@ export function appCsp(opts: { turnstile: boolean; reader?: boolean }): string {
 
 /**
  * /niko-link: the page that links this app to Superior Niko, which shows it in a frame. Only that address may frame it,
- * and it can do less than the app. Superior Niko's own pages frame nothing that doesn't send the two Cross-Origin headers.
+ * and it can do less than the app. The two Cross-Origin headers let an isolated page show it too.
  */
 export const NIKO_LINK = '/niko-link';
 export function nikoLinkHeaders(): Record<string, string> {
