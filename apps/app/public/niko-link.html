@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="robots" content="noindex" />
+    <title>Link digibook to Superior Niko</title>
+    <link rel="stylesheet" href="/niko-link.css" />
+    <script type="module" src="/niko-link.js"></script>
+  </head>
+  <body>
+    <main id="link" data-app="digibook" data-api="/api/me/niko">
+      <h1>Link digibook to Superior Niko</h1>
+      <p>It can see which books you’re reading, how far you are, and your highlights and notes. It never sees the rest of a book’s text, and can’t change anything.</p>
+      <p class="small">Its AI reads your highlights and notes only if you say yes there.</p>
+      <p id="say" role="status"></p>
+      <button id="allow" type="button" disabled>Allow</button>
+      <a id="sign-in" href="/sign-in" target="_blank" rel="noopener" hidden>Sign in to digibook</a>
+    </main>
+  </body>
+</html>
