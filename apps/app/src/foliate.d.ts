@@ -45,8 +45,32 @@ interface FoliateBook {
   serializer?: { serializeToString(doc: Document): string };
   /** EPUB: the package file. */
   resources?: { opf?: Document };
-  sections?: { createDocument?(): Promise<Document>; load?(): unknown; unload?(): void }[];
+  loadText?(href: string): Promise<string | null>;
+  loadBlob?(href: string): Promise<Blob | null>;
+  sections?: { id?: string; mediaOverlay?: { href: string } | null; createDocument?(): Promise<Document>; load?(): unknown; unload?(): void }[];
   resolveHref?(href: string): { index: number; anchor(doc: Document): Element | Range | null } | null | Promise<{ index: number; anchor(doc: Document): Element | Range | null } | null>;
+}
+interface OpdsLink {
+  rel?: string | string[] | null;
+  href?: string | null;
+  type?: string | null;
+  title?: string | null;
+  properties?: { size?: number };
+}
+interface OpdsPart {
+  metadata?: { title?: unknown; author?: unknown };
+  links?: OpdsLink[];
+  navigation?: (OpdsLink & { title?: string })[];
+  publications?: { metadata?: { title?: unknown; author?: unknown }; links?: OpdsLink[]; images?: OpdsLink[] }[];
+}
+interface OpdsFeed extends OpdsPart {
+  groups?: OpdsPart[];
+}
+declare module 'foliate-js/opds.js' {
+  export const REL: { ACQ: string; COVER: string[]; THUMBNAIL: string[] };
+  export function isOPDSCatalog(type: string): boolean;
+  export function getFeed(doc: Document): OpdsFeed;
+  export function getOpenSearch(doc: Document): { search(map: Map<string | null, Map<string, string>>): string };
 }
 declare module 'foliate-js/overlayer.js' {
   export class Overlayer {

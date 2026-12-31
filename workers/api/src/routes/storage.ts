@@ -6,6 +6,7 @@ import { audit } from '../audit';
 import { sealSecret } from '../crypto';
 import { asUser } from '../db';
 import { fail, type AppEnv } from '../http';
+import { publicHost } from '../outbound';
 import { driverFor, s3Driver, StorageError, testDriver } from '../storage';
 import { hostedAccess } from '../plan';
 
@@ -55,10 +56,8 @@ export function endpointOk(raw: string): string | null {
   } catch {
     return null;
   }
-  const host = u.hostname.toLowerCase();
   if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash || (u.pathname !== '/' && u.pathname !== '')) return null;
-  if (!host.includes('.') || /^[\d.]+$/.test(host) || host.startsWith('[') || host.endsWith('.local') || host.endsWith('.internal') || host === 'localhost') return null;
-  if (host === 'midnightpoetry.studio' || host.endsWith('.midnightpoetry.studio')) return null;
+  if (!publicHost(u.hostname)) return null;
   return u.origin;
 }
 

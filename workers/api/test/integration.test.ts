@@ -1,5 +1,6 @@
 // End-to-end checks of sign-up, sign-in and the admin gates against a real PostgreSQL.
 // Runs when TEST_DATABASE_URL is set (pnpm db:test sets it after migrating a throwaway database).
+import { createHash } from 'node:crypto';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import app from '../src/index';
@@ -29,6 +30,14 @@ const ctx = { waitUntil: (p: Promise<unknown>) => pending.push(p), passThroughOn
 
 let mail: { to: string; subject: string; html: string }[] = [];
 const stripeCalls: string[] = [];
+interface Out {
+  url: string;
+  method: string;
+  headers: Headers;
+  body: any;
+}
+const outside: Out[] = [];
+let answer: (o: Out) => Response = () => new Response('{}');
 const wikiCalls: [string, Headers][] = [];
 const href = (i: RequestInfo) => (typeof i === 'string' ? i : i.url);
 let ipCounter = 0;
@@ -93,6 +102,10 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
       if (href(input).includes('wiktionary.org')) {
         wikiCalls.push([href(input), new Headers(init?.headers)]);
         return href(input).endsWith('/darkling') ? Response.json({ en: [{ partOfSpeech: 'Adjective', language: 'English', definitions: [{ definition: '<b>Growing</b> dark' }] }] }) : new Response('{}', { status: 404 });
+      }
+      if (/^https:\/\/(readwise\.io|api\.notion\.com|books\.example\.org|cdn\.example\.net)\//.test(href(input))) {
+        outside.push({ url: href(input), method: init?.method ?? 'GET', headers: new Headers(init?.headers), body: init?.body ? JSON.parse(String(init.body)) : null });
+        return answer(outside.at(-1)!);
       }
       return realFetch(input, init);
     });
@@ -593,6 +606,151 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     await Promise.all(pending);
     const [s] = await sql`select daily_job_at from app_settings where id = 1`;
     expect(s?.daily_job_at).toBeTruthy();
+  });
+
+  describe('connections', () => {
+    const put = (path: string, body: object, cookie = owner) => call('app', path, { method: 'PUT', body: JSON.stringify(body), cookie });
+    const post = (path: string, body: object = {}, cookie = owner) => call('app', path, { ...json(body), cookie });
+    /** Straight to the database, as the owner: these tables show each reader only their own rows. */
+    const db = async (q: string) =>
+      sql.begin(async (t) => {
+        await t`select set_config('app.user_id', (select id::text from users where email = 'owner@example.com'), true)`;
+        return t.unsafe(q);
+      });
+    const mark = async (quote: string) => {
+      const id = crypto.randomUUID();
+      expect((await post('/api/notes', { id, bookId, kind: 'highlight', locator: `spot-${quote}`, quote, note: 'why', color: 'green' })).status).toBe(201);
+      return id;
+    };
+
+    it('sends highlights to Readwise once, and again only when they change', async () => {
+      const id = await mark('Send me');
+      answer = () => new Response('', { status: 401 });
+      expect((await put('/api/connections/readwise', { token: 'wrong-key-123' })).status).toBe(400);
+      answer = () => new Response('{}');
+      expect((await put('/api/connections/readwise', { token: 'secret-readwise-key' })).status).toBe(201);
+      expect(((await (await call('app', '/api/me', { cookie: owner })).json()) as { user: { sends: boolean } }).user.sends).toBe(true);
+      const kept = await db("select secret_enc from connections");
+      expect(Buffer.from(kept[0]!.secret_enc).toString('latin1')).not.toContain('secret-readwise-key');
+      outside.length = 0;
+      const first = (await (await post('/api/connections/readwise/send')).json()) as { sent: number; left: number };
+      expect(first).toEqual({ sent: outside[0]!.body.highlights.length, left: 0 });
+      const mine = outside[0]!.body.highlights.find((h: { text: string }) => h.text === 'Send me');
+      expect(mine).toMatchObject({ note: 'why', category: 'books' });
+      expect(mine.highlight_url).toContain(id);
+      expect(outside[0]!.headers.get('Authorization')).toBe('Token secret-readwise-key');
+      expect(await (await post('/api/connections/readwise/send')).json()).toEqual({ sent: 0, left: 0 });
+      expect(outside).toHaveLength(1);
+      await call('app', `/api/notes/${id}`, { method: 'PATCH', body: JSON.stringify({ note: 'because' }), cookie: owner });
+      await post('/api/connections/auto'); // Sent just now: waits its ten minutes.
+      expect(outside).toHaveLength(1);
+      await db("update connections set sent_at = now() - interval '11 minutes'");
+      await post('/api/connections/auto');
+      expect(outside[1]!.body.highlights).toEqual([expect.objectContaining({ text: 'Send me', note: 'because' })]);
+      // A key that stops working is said in Settings, and the automatic sending stops.
+      await mark('Later');
+      answer = () => new Response('', { status: 401 });
+      expect((await post('/api/connections/readwise/send')).status).toBe(503);
+      await db("update connections set sent_at = null");
+      await post('/api/connections/auto');
+      expect(outside).toHaveLength(3);
+      const all = (await (await call('app', '/api/connections', { cookie: owner })).json()) as { readwise: { status: string } };
+      expect(all.readwise.status).toBe('failing');
+      expect(JSON.stringify(all)).not.toContain('secret-readwise-key');
+      await call('app', '/api/connections/readwise', { method: 'DELETE', cookie: owner });
+      expect((await db("select 1 from connection_items")).length).toBe(0);
+    });
+
+    it('keeps one Notion page per book, and makes it again when it was deleted there', async () => {
+      const page = 'a'.repeat(32);
+      let n = 0;
+      let gone = false;
+      answer = (o) => {
+        if (o.method === 'GET') return Response.json({ properties: { title: { type: 'title', title: [{ plain_text: 'Reading' }] } } });
+        if (o.url.endsWith('/v1/pages')) return Response.json({ id: `page-${++n}` });
+        if (gone) return Response.json({}, { status: 404 });
+        return Response.json({ results: (o.body.children ?? []).map(() => ({ id: `block-${++n}` })) });
+      };
+      expect((await put('/api/connections/notion', { token: 'ntn_secret_secret', page: 'https://example.com/none' })).status).toBe(400);
+      expect(await (await put('/api/connections/notion', { token: 'ntn_secret_secret', page: `https://www.notion.so/me/Reading-${page}?pvs=4` })).json()).toEqual({ ok: true, targetName: 'Reading' });
+      outside.length = 0;
+      const { left } = (await (await post('/api/connections/notion/send')).json()) as { left: number };
+      expect(left).toBe(0);
+      expect(outside.map((o) => o.method)).toEqual(['POST', 'PATCH']);
+      expect(outside[0]!.body.parent.page_id).toBe(page);
+      expect(outside[1]!.url).toBe('https://api.notion.com/v1/blocks/page-1/children');
+      expect(outside[1]!.body.children[0].quote.color).toMatch(/_background$/);
+      const [one] = await db("select id from annotations where quote = 'Later'");
+      await call('app', `/api/notes/${one!.id}`, { method: 'PATCH', body: JSON.stringify({ note: 'edited' }), cookie: owner });
+      await post('/api/connections/notion/send');
+      expect(outside[2]!.url).toMatch(/\/blocks\/block-\d+$/); // Changed in place.
+      gone = true;
+      await mark('After the page went');
+      expect(((await (await post('/api/connections/notion/send')).json()) as { left: number }).left).toBeGreaterThan(1);
+      gone = false;
+      expect(((await (await post('/api/connections/notion/send')).json()) as { left: number }).left).toBe(0);
+      await call('app', '/api/connections/notion', { method: 'DELETE', cookie: owner });
+      await db("delete from annotations where quote in ('Send me', 'Later', 'After the page went')");
+    });
+
+    it('opens a catalogue at public https addresses only, and gives its password to no one else', async () => {
+      const feed = '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Home</title></feed>';
+      answer = (o) => (o.headers.get('Authorization') ? new Response(feed) : new Response('', { status: 401 }));
+      for (const url of ['http://books.example.org/opds', 'https://192.168.1.4/opds', 'https://localhost/opds', 'https://nas.local/opds', 'https://[::1]/', 'https://digibookapp.midnightpoetry.studio/api/books', 'https://u:p@books.example.org/'])
+        expect((await post('/api/catalogues', { name: 'x', url })).status, url).toBe(400);
+      expect((await post('/api/catalogues', { name: 'Home', url: 'https://books.example.org/opds' })).status).toBe(400);
+      const made = await post('/api/catalogues', { name: 'Home', url: 'books.example.org/opds', username: 'me', password: 'pa55word!' });
+      expect(made.status, await made.clone().text()).toBe(201);
+      const { id } = (await made.json()) as { id: string };
+      const first = (await (await call('app', `/api/catalogues/${id}/page`, { cookie: owner })).json()) as { name: string; url: string; body: string };
+      expect(first).toEqual({ name: 'Home', url: 'https://books.example.org/opds', body: feed });
+      const get = (what: string, href: string, cookie = owner) => call('app', `/api/catalogues/${id}/${what}?href=${encodeURIComponent(href)}`, { cookie });
+      // A redirect to another site goes there without the password, and never into a private address.
+      outside.length = 0;
+      answer = (o) => (o.url.includes('books.example.org') ? new Response(null, { status: 302, headers: { Location: 'https://cdn.example.net/f.epub' } }) : new Response('PK', { headers: { 'Content-Type': 'application/epub+zip' } }));
+      const file = await get('file', '/get/1');
+      expect(await file.text()).toBe('PK');
+      expect(file.headers.get('Content-Type')).toBe('application/octet-stream');
+      expect(outside.map((o) => Boolean(o.headers.get('Authorization')))).toEqual([true, false]);
+      answer = () => new Response(null, { status: 302, headers: { Location: 'https://169.254.169.254/latest' } });
+      expect((await get('file', '/get/1')).status).toBe(400);
+      expect(outside.at(-1)!.url).not.toContain('169.254');
+      expect((await get('page', 'https://10.0.0.1/')).status).toBe(400);
+      answer = () => new Response('<svg onload="x"/>', { headers: { 'Content-Type': 'image/png' } });
+      expect((await get('cover', '/c.png')).status).toBe(404);
+      answer = () => new Response('<html>', { headers: { 'Content-Type': 'text/html' } });
+      expect((await get('file', '/buy')).status).toBe(400);
+      const { cookie } = await signIn('app', 'new@example.com');
+      if (cookie) expect((await get('page', '', cookie)).status).toBe(404);
+      await call('app', `/api/catalogues/${id}`, { method: 'DELETE', cookie: owner });
+    });
+
+    it('keeps the place in step with KOReader', async () => {
+      const made = (await (await post('/api/connections/koreader')).json()) as { username: string; password: string; server: string };
+      expect(made.server).toBe(`${APP}/api/koreader`);
+      const md5 = (s: string) => createHash('md5').update(s).digest('hex');
+      const ko = (path: string, init: RequestInit = {}, key = md5(made.password)) => call('app', `/api/koreader${path}`, { ...init, headers: { 'x-auth-user': made.username, 'x-auth-key': key } });
+      expect((await ko('/users/auth')).status).toBe(200);
+      expect((await ko('/users/auth', {}, md5('nope'))).status).toBe(401);
+      expect((await call('app', '/api/books', { headers: { 'x-auth-user': made.username, 'x-auth-key': md5(made.password) } })).status).toBe(401); // Opens nothing else.
+      const doc = 'c'.repeat(32);
+      const at = '/body/DocFragment[3]/body/p[4].0';
+      // Known to KOReader before digibook knows the file.
+      expect((await ko('/syncs/progress', { method: 'PUT', body: JSON.stringify({ document: doc, progress: at, percentage: 0.4, device: 'Kobo', device_id: 'K1' }) })).status).toBe(200);
+      const book = async () => ((await (await call('app', `/api/books/${bookId}/key`, { cookie: owner })).json()) as { locator: string; progress: number; hashed: boolean });
+      await db("update reading_progress set updated_at = now() - interval '1 hour'");
+      expect((await put(`/api/books/${bookId}/hash`, { fileHash: doc })).status).toBe(200);
+      expect(await book()).toMatchObject({ locator: `kor:${at}`, hashed: true });
+      expect((await book()).progress).toBeCloseTo(0.4);
+      // Reading on here gives KOReader the new place, and one without its kind of address is not passed on.
+      await put(`/api/books/${bookId}/progress`, { locator: 'epubcfi(/6/8)', progress: 0.5, xpointer: '/body/DocFragment[4]/body/p.0', device: 'iPad' });
+      expect(await (await ko(`/syncs/progress/${doc}`)).json()).toMatchObject({ document: doc, progress: '/body/DocFragment[4]/body/p.0', percentage: 0.5, device: 'iPad' });
+      await put(`/api/books/${bookId}/progress`, { locator: 'epubcfi(/6/10)', progress: 0.6 });
+      expect(await (await ko(`/syncs/progress/${doc}`)).json()).toMatchObject({ progress: at, device: 'Kobo' });
+      expect(await (await ko(`/syncs/progress/${'d'.repeat(32)}`)).json()).toEqual({});
+      await call('app', '/api/connections/koreader', { method: 'DELETE', cookie: owner });
+      expect((await ko('/users/auth')).status).toBe(401);
+    });
   });
 
   it('looks up a word without saying who asked, a limited number of times an hour', async () => {

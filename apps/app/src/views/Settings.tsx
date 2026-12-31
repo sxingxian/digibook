@@ -1,6 +1,7 @@
 import { api, ApiError, authClient, formatDateTime, ThemeSwitch, Working, type Theme } from '@digibook/ui';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type { Me } from '../App';
+import { ConnectionsPanel } from '../components/ConnectionsPanel';
 import { StoragePanel } from '../components/StoragePanel';
 import { Lines } from '../components/Waiting';
 import { BackIcon } from '../icons';
@@ -18,7 +19,7 @@ interface Passkey {
   createdAt: string | Date;
 }
 
-type Section = 'plan' | 'appearance' | 'reading' | 'account' | 'security' | 'storage' | 'data';
+type Section = 'plan' | 'appearance' | 'reading' | 'account' | 'security' | 'storage' | 'connections' | 'data';
 const SECTIONS: [Section, string][] = [
   ['plan', 'Plan'],
   ['appearance', 'Appearance'],
@@ -26,6 +27,7 @@ const SECTIONS: [Section, string][] = [
   ['account', 'Account'],
   ['security', 'Sign-in and security'],
   ['storage', 'Storage'],
+  ['connections', 'Connections'],
   ['data', 'Your data'],
 ];
 
@@ -101,6 +103,7 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
     account: me.name || me.email,
     security: sessions.length ? `${sessions.length} ${sessions.length === 1 ? 'device' : 'devices'} signed in` : 'Passkeys and devices',
     storage: 'Where your books are kept',
+    connections: 'Readwise, Notion, catalogues, KOReader',
     data: 'Export and delete',
   };
 
@@ -214,6 +217,7 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
           </section>
         )}
         {section === 'storage' && <StoragePanel say={say} />}
+        {section === 'connections' && <ConnectionsPanel say={say} onChanged={(sends) => sends !== me.sends && onChanged({ ...me, sends })} />}
         {section === 'data' && (
           <section aria-labelledby="s-data">
             <h2 id="s-data">Your data</h2>

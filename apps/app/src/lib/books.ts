@@ -1,6 +1,7 @@
 import { api, ApiError } from '@digibook/ui';
 import { chunkCount, importBookKey, openFile, sealChunk, toB64 } from './bookcrypto';
 import { flushProgress, getOffline, pendingProgress, queueProgress, saveOffline } from './offline';
+import { fileHash } from './filehash';
 import { FORMATS, type Format } from './formats';
 import { listNotes } from './notes';
 
@@ -122,7 +123,7 @@ export async function uploadBook(
 ): Promise<string> {
   const start = await api<{ id: string; key: string; nonce: string; chunkSize: number; parts: number }>('/books', {
     method: 'POST',
-    body: { format: meta.format, title: meta.title, authors: meta.authors, language: meta.language, series: meta.series, seriesIndex: meta.seriesIndex, size: file.size, sourceId },
+    body: { format: meta.format, title: meta.title, authors: meta.authors, language: meta.language, series: meta.series, seriesIndex: meta.seriesIndex, size: file.size, sourceId, fileHash: await fileHash(file) },
   });
   try {
     const key = await importBookKey(start.key, start.nonce, start.chunkSize, 'encrypt');
@@ -156,6 +157,8 @@ export interface OpenedBook {
   source: string;
   createdAt: string;
   size: number;
+  /** Its fingerprint for KOReader is known. */
+  hashed?: boolean;
   locator: string | null;
   progress: number | null;
   /** Opened from the copy kept on this device. */
@@ -230,7 +233,9 @@ export async function openBook(id: string, userId: string, on: { onInfo?: (info:
   const cipher = copy ? copy.cipher : await downloadCipher(id, meta!.size + chunkCount(meta!.size, meta!.chunkSize) * 16, on.onProgress, on.signal);
   const blob = await openFile(key, id, info.size, cipher);
   const { key: _k, nonce: _n, chunkSize: _c, ...rest } = (meta ?? { ...copy!.meta, key: '', nonce: '', chunkSize: 0 }) as KeyMeta;
-  return { ...rest, ...(pending && !meta ? { locator: pending.locator, progress: pending.progress } : {}), id, file: new File([blob], `book.${info.format}`, { type: FORMATS[info.format] }), offline: Boolean(copy) };
+  const file = new File([blob], `book.${info.format}`, { type: FORMATS[info.format] });
+  if (meta?.hashed === false) void fileHash(file).then((h) => api(`/books/${id}/hash`, { method: 'PUT', body: { fileHash: h } })).catch(() => {});
+  return { ...rest, ...(pending && !meta ? { locator: pending.locator, progress: pending.progress } : {}), id, file, offline: Boolean(copy) };
 }
 
 /** Keeps the encrypted file and a non-extractable key on this device for 30 days. */
@@ -245,7 +250,7 @@ export async function keepOffline(id: string, userId: string, onProgress?: (frac
 }
 
 /** Saves where the reader is. Called on page turns (debounced) and when the page is hidden. */
-export function saveProgress(id: string, locator: string, progress: number, keepalive = false): Promise<unknown> {
+export function saveProgress(id: string, locator: string, progress: number, keepalive = false, xpointer?: string): Promise<unknown> {
   const p = Math.min(1, Math.max(0, progress));
   // Offline: keep it here and send it when the connection is back (lib/offline flushProgress).
   if (!navigator.onLine) return Promise.resolve(queueProgress(id, locator, p, deviceName()));
@@ -254,6 +259,6 @@ export function saveProgress(id: string, locator: string, progress: number, keep
     credentials: 'same-origin',
     keepalive,
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ locator, progress: p, device: deviceName() }),
+    body: JSON.stringify({ locator, progress: p, xpointer, device: deviceName() }),
   }).catch(() => queueProgress(id, locator, p, deviceName()));
 }

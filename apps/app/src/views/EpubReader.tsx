@@ -27,6 +27,8 @@ import { useProgressSaver } from '../lib/progress';
 import { useRoom } from '../lib/room';
 import { TheEnd } from '../components/TheEnd';
 import { cleanPage, stripScripts } from '../lib/sanitize';
+import { isNarrated, narration } from '../lib/narrator';
+import { fromXPointer, toXPointer } from '../lib/xpointer';
 import { sentences, type Sentence, type SpeechSource } from '../lib/voice';
 import { link } from '../router';
 import { minutes } from './Reading';
@@ -58,7 +60,7 @@ function bookCss(p: ReadingPrefs, room: string): string {
 
 interface View extends HTMLElement {
   book: FoliateBook & { metadata?: { language?: string | string[] }; dir?: string };
-  renderer: HTMLElement & { setStyles?(css: string): void; nextSection(): Promise<void>; getContents(): { doc: Document; index: number }[]; atEnd?: boolean; index?: number; end?: number; viewSize?: number };
+  renderer: HTMLElement & { setStyles?(css: string): void; nextSection(): Promise<void>; goTo(to: { index: number }): Promise<void>; scrollToAnchor?(to: Range, select?: boolean): Promise<void>; getContents(): { doc: Document; index: number }[]; atEnd?: boolean; index?: number; end?: number; viewSize?: number };
   lastLocation: Relocate | null;
   tts: { start(): string | undefined; next(): string | undefined; from(range: Range): string | undefined; setMark(mark: string): void } | null;
   open(book: FoliateBook): Promise<void>;
@@ -90,6 +92,20 @@ interface Relocate {
 
 /** A pop-up anchored over the text: a new selection, or a highlight that was tapped. */
 type Pop = { x: number; y: number; below: boolean } & ({ kind: 'select'; cfi: string; text: string; doc: Document } | { kind: 'note'; note: Note });
+
+/** KOReader's place in the book as one of ours, or null when this book has no such place. */
+async function placeFrom(view: View, book: FoliateBook, xpointer: string): Promise<string | null> {
+  try {
+    const to = fromXPointer(xpointer)!;
+    const doc = await book.sections![to.index]!.createDocument!();
+    const range = doc.createRange();
+    range.selectNodeContents(to.find(doc));
+    range.collapse(true);
+    return view.getCFI(to.index, range);
+  } catch {
+    return null;
+  }
+}
 
 /** On the last page of the book. */
 function atEnd(v: View): boolean {
@@ -183,6 +199,7 @@ export function EpubReader({
   const [toc, setToc] = useState<FoliateTocItem[]>([]);
   const [panel, setPanel] = useState<'toc' | 'notes' | 'search' | 'type' | null>(null);
   const [voice, setVoice] = useState(listen);
+  const [narrated, setNarrated] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
   const [pop, setPop] = useState<Pop | null>(null);
@@ -293,10 +310,11 @@ export function EpubReader({
         // Reading on for a few pages means the reader is staying.
         setBack((b) => (b && b.turns < 6 ? { ...b, turns: b.turns + 1 } : null));
         setLast(!inPages() && atEnd(view!));
-        save(d.cfi, d.fraction);
+        const shown = view!.renderer.getContents()[0]?.index;
+        save(d.cfi, d.fraction, book.format === 'epub' && shown !== undefined ? toXPointer(shown, d.range) : null);
         dispatchEvent(new Event('digibook:page')); // Someone is reading (lib/clock). The book's own frame keeps its touches to itself.
         savePlace(book.id, { locator: d.cfi, progress: d.fraction, label: d.tocItem?.label?.trim() ?? '', left: d.time?.total, ...passageAt(d.range, book.language) });
-        prefetch(view!.renderer.getContents()[0]?.index);
+        prefetch(shown);
       });
       // Highlights: drawn on each section's overlay as it loads, and tappable.
       view.addEventListener('create-overlay', () => {
@@ -353,7 +371,12 @@ export function EpubReader({
       });
       setToc(parsed.toc ?? []);
       setStarts(view.getSectionFractions());
-      await view.init({ lastLocation: book.locator, showTextStart: !book.locator });
+      setNarrated(isNarrated(parsed));
+      // Read on in KOReader: its place is written another way. What can't be found there is found by how far it is.
+      const far = book.locator?.startsWith('kor:') ? { cfi: await placeFrom(view, parsed, book.locator.slice(4)), at: book.progress ?? 0 } : null;
+      await view.init({ lastLocation: far ? far.cfi : book.locator, showTextStart: !book.locator });
+      if (far && !far.cfi) await view.goToFraction(far.at);
+
       if (at?.startsWith('epubcfi(') && !cancelled) await jump((v) => v.goTo(at));
       if (!cancelled) onReady();
     })().catch(() => {
@@ -475,6 +498,35 @@ export function EpubReader({
     }),
     [lang],
   );
+
+  /** The voice the publisher recorded, when the book has one. */
+  const narrator = useMemo(() => {
+    const b = narrated ? viewRef.current?.book : null;
+    if (!b) return undefined;
+    const source = narration(
+      b,
+      () => {
+        const v = viewRef.current;
+        const shown = v?.renderer.getContents()[0];
+        return v && shown ? { index: shown.index, range: v.lastLocation?.range ?? null } : null;
+      },
+      async (i) => {
+        const v = viewRef.current;
+        if (!v) return null;
+        await v.renderer.goTo({ index: i });
+        return v.renderer.getContents().find((x) => x.index === i)?.doc ?? null;
+      },
+      (range) => {
+        const r = viewRef.current?.renderer;
+        if (r?.scrollToAnchor) return void r.scrollToAnchor(range, true);
+        // Picture books have fixed pages: nothing to scroll, only the words to mark.
+        const sel = range.startContainer.ownerDocument?.getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+      },
+    );
+    return { source, loadBlob: (href: string) => b.loadBlob!(href) };
+  }, [narrated]);
 
   // ===== Bookmarks and highlights =====
 
@@ -732,7 +784,7 @@ export function EpubReader({
       )}
       {editing && <NoteEditor note={editing} onSave={editing.save} onClose={() => setEditing(null)} />}
 
-      {voice && loc && <Voicebar source={speech} lang={lang} chapters book={book} place={loc.tocItem?.label?.trim() ?? ''} auto />}
+      {voice && loc && <Voicebar source={speech} narrator={narrator} lang={lang} chapters book={book} place={loc.tocItem?.label?.trim() ?? ''} auto />}
       {last && !back && !panel && !footnote && !lookup && (
         <button type="button" className="btn pri goback" onClick={() => setEnded(true)}>
           Finish

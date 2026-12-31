@@ -1,4 +1,4 @@
-import { annotations, books, collectionBooks, collections, readingDays, readingProgress, sessions, storageSources, subscriptions, users } from '@digibook/db';
+import { annotations, books, catalogues, collectionBooks, collections, connections, readingDays, readingProgress, sessions, storageSources, subscriptions, users } from '@digibook/db';
 import { and, desc, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -22,7 +22,9 @@ meRoutes.get('/', async (c) => {
     .limit(1);
   if (!user) fail(401, 'signed_out', 'Please sign in.');
   const plan = c.get('surface') === 'app' ? await planFor(db, user) : null;
-  return c.json({ user, plan });
+  // Highlights go to Readwise or Notion when the app opens and a book closes, so it needs to know whether to ask.
+  const sends = c.get('surface') === 'app' && (await asUser(db, user.id, (tx) => tx.select({ kind: connections.kind }).from(connections).limit(1))).length > 0;
+  return c.json({ user: { ...user, sends }, plan });
 });
 
 /** Reading defaults for the EPUB reader. Only known keys with sane values are kept. */
@@ -102,6 +104,8 @@ meRoutes.get('/export', async (c) => {
       .where(eq(books.status, 'ready')),
     notes: await tx.select().from(annotations),
     readingTime: await tx.select({ day: readingDays.day, bookId: readingDays.bookId, seconds: readingDays.seconds }).from(readingDays),
+    catalogues: await tx.select({ name: catalogues.name, url: catalogues.url }).from(catalogues),
+    connections: await tx.select({ kind: connections.kind, since: connections.createdAt }).from(connections),
     collections: await tx.select({ id: collections.id, name: collections.name }).from(collections),
     collectionBooks: await tx.select({ collectionId: collectionBooks.collectionId, bookId: collectionBooks.bookId }).from(collectionBooks),
   }));

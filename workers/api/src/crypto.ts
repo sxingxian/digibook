@@ -28,7 +28,7 @@ export async function openBookKey(env: Env, userId: string, wrapped: Uint8Array)
 
 const credentialKey = (env: Env) => derive(env, 'storage', 'digibook storage credentials v1', ['encrypt', 'decrypt'], { name: 'AES-GCM', length: 256 });
 
-/** Seals a storage secret for the database: 12-byte IV, then AES-GCM ciphertext. The source id is bound in as AAD. */
+/** Seals a secret for the database: 12-byte IV, then AES-GCM ciphertext. The id of what it belongs to is bound in as AAD. */
 export async function sealSecret(env: Env, sourceId: string, secret: string): Promise<Uint8Array> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(sourceId) }, await credentialKey(env), enc.encode(secret));

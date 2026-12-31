@@ -15,6 +15,8 @@ import { go, link, usePath } from './router';
 import { Habits } from './views/Habits';
 import { Highlights } from './views/Highlights';
 import { clearTime, sendTime } from './lib/clock';
+import { sendQuietly } from './lib/connections';
+import { Catalogue } from './views/Catalogue';
 import { Library } from './views/Library';
 import { Read } from './views/Read';
 import { Reading } from './views/Reading';
@@ -29,6 +31,8 @@ export interface Me {
   theme: Theme;
   readingPrefs: Record<string, unknown>;
   plan: PlanState | null;
+  /** Highlights go on to Readwise or Notion. */
+  sends?: boolean;
 }
 
 /** The signed-in reader, kept so the library and offline books still open with no connection. */
@@ -67,6 +71,8 @@ export function App() {
   const { data: session, isPending, error, refetch } = authClient.useSession();
   const [me, setMeState] = useState<Me | null>(null);
   const online = useOnline();
+  const reading = /^\/read\/([0-9a-f-]{36})$/.exec(path)?.[1];
+  const from = /^\/upload\/from\/([0-9a-f-]{36})$/.exec(path)?.[1];
   const updated = useAppUpdated();
   // A phone can say it is online with nothing getting through. Only an answer from the server means signed out; no answer
   // means the reader stays in, as when offline. Kept while a new try is on its way, so an open book is not closed.
@@ -110,9 +116,11 @@ export function App() {
   useEffect(() => {
     if (!online || !session || me?.id !== session.user.id) return;
     void flushProgress();
-    void flushNotes().catch(() => {});
+    void flushNotes()
+      .catch(() => {})
+      .then(() => me?.sends && !reading && sendQuietly()); // On opening the app, and on closing a book.
     void sendTime();
-  }, [online, session?.session.id, me?.id]);
+  }, [online, session?.session.id, me?.id, me?.sends, reading]);
 
   useEffect(() => {
     if (isPending || offlineMe) return;
@@ -147,7 +155,6 @@ export function App() {
     void api('/me', { method: 'PATCH', body: { theme } }).catch(() => {});
   };
   const current = (href: string) => ((href === '/' ? !NAV.some((n) => n.href !== '/' && path.startsWith(n.href)) : path.startsWith(href)) ? 'page' : undefined);
-  const reading = /^\/read\/([0-9a-f-]{36})$/.exec(path)?.[1];
 
   return (
     <div className="app">
@@ -178,6 +185,8 @@ export function App() {
         <Read id={reading} key={reading} me={user} onMe={setMe} onTheme={changeTheme} />
       ) : path.startsWith('/settings') ? (
         <Settings me={user} onTheme={changeTheme} onChanged={setMe} />
+      ) : from ? (
+        <Catalogue id={from} key={from} />
       ) : path.startsWith('/upload') ? (
         <Upload />
       ) : path === '/library/highlights' ? (

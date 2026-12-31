@@ -191,6 +191,30 @@ h1.passage{margin:0}
   .hlbooks .cover{display:none}
 }
 
+/* Connections */
+.conform{margin:4px 0 26px}
+.conform .steps,.conform>.meta{margin:0 0 18px}
+.kosetup{margin:4px 0 22px}
+.kosetup dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 22px;margin:0 0 20px;padding:20px 22px;border-radius:20px;background:color-mix(in srgb,var(--i) 8%,var(--g))}
+.kosetup dt{color:var(--mute)}
+.kosetup dd{margin:0;font:500 17px/1.45 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere;user-select:all}
+.from{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;margin:18px 0 0;color:var(--mute)}
+
+/* A catalogue */
+.cat{max-width:860px}
+.catlist{list-style:none;margin:0 0 24px;padding:0}
+.catlist li{display:flex;align-items:center;gap:16px;border-top:1px solid var(--line);padding:12px 0;min-height:64px}
+.catlist li:has(.shelf){padding:0}
+.catlist :is(img,.nocover){width:46px;height:68px;flex:none;object-fit:cover;border-radius:4px;background:color-mix(in srgb,var(--i) 10%,var(--g))}
+.catlist .tx{flex:1;min-width:0;display:grid;gap:2px;text-align:left}
+.catlist .tx b{font-weight:600;overflow-wrap:anywhere}
+.catlist .tx>span{font-size:15px;color:var(--mute);overflow-wrap:anywhere}
+.catlist .tx>span.error{color:var(--bad,var(--i))}
+.catlist .icon,.catlist .shelf svg{flex:none}
+.shelf{display:flex;align-items:center;gap:16px;width:100%;min-height:64px;padding:10px 0;border:0;background:none;color:inherit}
+.shelf svg{width:20px;height:20px;color:var(--mute)}
+.icon.ring{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--i) 40%,transparent)}
+
 /* Library */
 .headline{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;margin-bottom:14px}
 .headline h1{flex:1}
