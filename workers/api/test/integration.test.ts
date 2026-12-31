@@ -263,7 +263,7 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
   it('edits the pricing page words, checks them, logs them and serves only those', async () => {
     const put = (copy: unknown) => call('admin', '/admin/api/admin/plans/copy', { method: 'PUT', body: JSON.stringify({ copy }), cookie: admin, access: 'owner@example.com' });
     const pub = async () => ((await (await call('landing', '/api/plans')).json()) as { copy: { heading: string; free: Record<string, unknown> } }).copy;
-    expect((await pub()).heading).toBe('Free with your storage. Plus when you want us to hold it.');
+    expect((await pub()).heading).toBe('Free with your storage. Plus with ours.');
     const base = (await pub()) as unknown as Record<string, unknown>;
     expect((await put({ ...base, heading: '<b>hi</b>' })).status).toBe(400);
     expect((await call('landing', '/api/admin/plans/copy', { method: 'PUT', body: JSON.stringify({ copy: base }) })).status).toBe(404);
@@ -274,7 +274,7 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     const log = await call('admin', '/admin/api/admin/audit?kind=admin', { cookie: admin, access: 'owner@example.com' });
     expect(((await log.json()) as { events: { action: string }[] }).events.map((e) => e.action)).toContain('pricing.copy');
     expect((await put(null)).status).toBe(200);
-    expect((await pub()).heading).toBe('Free with your storage. Plus when you want us to hold it.');
+    expect((await pub()).heading).toBe('Free with your storage. Plus with ours.');
   });
 
   it('limits sign-in codes per address and per network', async () => {
@@ -377,6 +377,24 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     expect(r.status).toBe(200);
     const list = (await (await call('app', '/api/books', { cookie: owner })).json()) as { books: { id: string; progress: number }[] };
     expect(list.books.find((b) => b.id === bookId)?.progress).toBeCloseTo(0.25);
+  });
+
+  it('keeps the newer reading position when an older one arrives late', async () => {
+    const put = (body: object) => call('app', `/api/books/${bookId}/progress`, { method: 'PUT', body: JSON.stringify(body), cookie: owner });
+    const now = async () => ((await (await call('app', '/api/books', { cookie: owner })).json()) as { books: { id: string; progress: number }[] }).books.find((b) => b.id === bookId)?.progress;
+    expect((await put({ locator: 'old', progress: 0.1, age: 3600_000 })).status).toBe(200);
+    expect(await now()).toBeCloseTo(0.25);
+    expect((await put({ locator: 'new', progress: 0.5, age: 0 })).status).toBe(200);
+    expect(await now()).toBeCloseTo(0.5);
+  });
+
+  it('saves a highlight once when it is sent twice', async () => {
+    const id = crypto.randomUUID();
+    const add = (cookie: string) => call('app', '/api/notes', { ...json({ id, bookId, kind: 'bookmark', locator: '9' }), cookie });
+    for (let i = 0; i < 2; i++) expect(((await (await add(owner)).json()) as { note: { id: string } }).note.id).toBe(id);
+    const list = (await (await call('app', `/api/notes?book=${bookId}`, { cookie: owner })).json()) as { notes: { id: string }[] };
+    expect(list.notes.filter((n) => n.id === id)).toHaveLength(1);
+    expect((await call('app', `/api/notes/${id}`, { method: 'DELETE', cookie: owner })).status).toBe(200);
   });
 
   it("keeps one reader out of another reader's books and hosted storage", async () => {

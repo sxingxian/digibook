@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CloseIcon } from '../icons';
 import { keepOffline, openBook, type OpenedBook } from '../lib/books';
 import { createCollection, download, fileName, listCollections, setInCollection, type Collection } from '../lib/library';
+import { removeNotes } from '../lib/notes';
 import { getOffline, OFFLINE_DAYS, removeOffline } from '../lib/offline';
 import { removePlace } from '../lib/place';
 import { ofBytes } from '../lib/wait';
@@ -107,6 +108,7 @@ export function BookDialog({
     try {
       await api(`/books/${book.id}`, { method: 'DELETE' });
       await removeOffline(book.id).catch(() => {});
+      await removeNotes(book.id).catch(() => {});
       removePlace(book.id);
       onDeleted();
     } catch (err) {

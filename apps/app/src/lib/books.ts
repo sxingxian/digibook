@@ -1,6 +1,7 @@
 import { api, ApiError } from '@digibook/ui';
 import { chunkCount, importBookKey, openFile, sealChunk, toB64 } from './bookcrypto';
-import { getOffline, pendingProgress, queueProgress, saveOffline } from './offline';
+import { flushProgress, getOffline, pendingProgress, queueProgress, saveOffline } from './offline';
+import { listNotes } from './notes';
 
 export interface Book {
   id: string;
@@ -190,6 +191,8 @@ async function receive(id: string, expected: number, signal: AbortSignal, onProg
 export async function openBook(id: string, userId: string, on: { onInfo?: (info: Pick<OpenedBook, 'format' | 'title' | 'authors' | 'hasCover' | 'size' | 'locator' | 'progress'>, local: boolean) => void; onProgress?: (fraction: number) => void; signal?: AbortSignal } = {}): Promise<OpenedBook> {
   const copy = await getOffline(id, userId).catch(() => null);
   let meta: KeyMeta | null = null;
+  // A position read offline goes up first, or the book would open at the older one.
+  if (navigator.onLine && pendingProgress(id)) await flushProgress().catch(() => {});
   try {
     meta = await api<KeyMeta>(`/books/${id}/key`);
   } catch (err) {
@@ -215,6 +218,7 @@ export async function keepOffline(id: string, userId: string, onProgress?: (frac
   await openFile(key, id, meta.size, cipher); // Only keep a copy that opens.
   const { key: _k, nonce: _n, chunkSize: _c, ...info } = meta;
   await saveOffline({ id, userId, meta: info, key, cipher });
+  await listNotes(id).catch(() => {}); // Its highlights too.
 }
 
 /** Saves where the reader is. Called on page turns (debounced) and when the page is hidden. */

@@ -268,15 +268,15 @@ bookRoutes.get('/:id/file', async (c) => {
 
 bookRoutes.put('/:id/progress', async (c) => {
   const id = bookId(c);
-  const input = await json(c, z.object({ locator: z.string().min(1).max(2000), progress: z.number().min(0).max(1), device: z.string().trim().max(80).optional() }));
+  const input = await json(c, z.object({ locator: z.string().min(1).max(2000), progress: z.number().min(0).max(1), device: z.string().trim().max(80).optional(), age: z.number().min(0).max(366 * 86400_000).optional() }));
   const user = me(c);
   await asUser(c.get('db'), user.id, async (tx) => {
     await loadBook(tx, id);
-    const values = { locator: input.locator, progress: input.progress, device: input.device || null, updatedAt: new Date() };
+    const values = { locator: input.locator, progress: input.progress, device: input.device || null, updatedAt: new Date(Date.now() - (input.age ?? 0)) };
     await tx
       .insert(readingProgress)
       .values({ userId: user.id, bookId: id, ...values })
-      .onConflictDoUpdate({ target: [readingProgress.userId, readingProgress.bookId], set: values });
+      .onConflictDoUpdate({ target: [readingProgress.userId, readingProgress.bookId], set: values, setWhere: input.age === undefined ? undefined : lt(readingProgress.updatedAt, values.updatedAt) });
   });
   return c.json({ ok: true });
 });

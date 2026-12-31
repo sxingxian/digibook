@@ -7,7 +7,8 @@ import { BackIcon, BookmarkIcon, ContentsIcon, FitIcon, ForwardIcon, HeadphonesI
 import { PanelView } from '../components/PanelView';
 import { panelAt, panelsOf, type Rect } from '../lib/panels';
 import type { OpenedBook } from '../lib/books';
-import { addNote, deleteNote, listNotes, type Note } from '../lib/library';
+import type { Note } from '../lib/library';
+import { addNote, deleteNote, listNotes } from '../lib/notes';
 import { loadPdf, type PdfDoc } from '../lib/pdf';
 import type { Paper } from '@digibook/ui/curl';
 import { attachDrag, canSlide, flip, holding, stopFlip, touches, type Drag } from '../lib/flip';
@@ -493,7 +494,7 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
   async function toggleBookmark() {
     if (bookmark) {
       setNotes((x) => x.filter((n) => n.id !== bookmark.id));
-      await deleteNote(bookmark.id).catch(() => setNotes((x) => [...x, bookmark]));
+      await deleteNote(bookmark).catch(() => setNotes((x) => [...x, bookmark]));
       return;
     }
     const created = await addNote({ bookId: book.id, kind: 'bookmark', locator: String(page), quote: '', note: '', label: `Page ${page}`, progress: total > 1 ? (page - 1) / (total - 1) : 1 }).catch(() => null);
@@ -566,7 +567,7 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
                 </div>
                 {panel === 'outline' && (outline === null ? <Lines n={7} label="Loading the outline" /> : outline.length ? <Outline items={outline} go={go} current={page} /> : <p className="meta pad">This PDF has no outline. Use Pages instead.</p>)}
                 {panel === 'pages' && pdf && <Thumbs pdf={pdf} current={page} go={go} />}
-                {panel === 'notes' && <NotesList notes={sortedNotes} bookId={book.id} canHighlight={false} go={(n) => go(Number(n.locator))} onEdit={() => {}} onDelete={(n) => void deleteNote(n.id).then(() => setNotes((x) => x.filter((y) => y.id !== n.id)))} />}
+                {panel === 'notes' && <NotesList notes={sortedNotes} bookId={book.id} canHighlight={false} go={(n) => go(Number(n.locator))} onEdit={() => {}} onDelete={(n) => void deleteNote(n).then(() => setNotes((x) => x.filter((y) => y.id !== n.id)), () => {})} />}
               </>
             )}
           </aside>
