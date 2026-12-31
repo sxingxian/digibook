@@ -25,6 +25,7 @@
     "libarchive-wasm": "1.2.0",
     "mammoth": "^1.13.1",
     "marked": "^18.4.5",
+    "music-metadata": "13.11.0",
     "pdfjs-dist": "6.5.438",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"

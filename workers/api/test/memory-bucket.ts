@@ -29,8 +29,10 @@ export function memoryBucket(): R2Bucket & { objects: Map<string, Uint8Array> } 
       return multipart(key, id);
     },
     resumeMultipartUpload: multipart,
-    async get(key: string) {
-      const data = objects.get(key);
+    async get(key: string, options?: { range?: { offset: number; length: number } }) {
+      const all = objects.get(key);
+      const at = options?.range;
+      const data = at ? all?.slice(at.offset, at.offset + at.length) : all;
       return data ? { body: new Response(data).body, size: data.length } : null;
     },
     async delete(key: string) {

@@ -42,6 +42,7 @@ interface Invite {
 const FEATURES: Record<string, { title: string; text: string }> = {
   kindle: { title: 'Moving in from Kindle', text: 'A guide for DRM-free Kindle books, and Kindle highlights placed in the right book.' },
   words: { title: 'Learning words', text: 'Saving words from a book with their sentence, and a daily review of up to 20.' },
+  audio: { title: 'Audiobooks', text: 'M4B files and MP3 parts, played from the reader\'s own storage. Not kept in hosted storage.' },
 };
 
 export function Settings({ me }: { me: Me }) {

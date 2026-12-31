@@ -1,10 +1,11 @@
-import { BOOK_FORMATS, books, readingProgress, storageSources } from '@digibook/db';
+import { audiobooks, BOOK_FORMATS, books, readingProgress, storageSources } from '@digibook/db';
 import { and, desc, eq, lt, or, sql } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { audit } from '../audit';
 import { b64, newBookKey, openBookKey, unb64 } from '../crypto';
 import { asUser, type Tx } from '../db';
+import { needFeature } from '../features';
 import { fail, type AppEnv } from '../http';
 import { hostedAccess } from '../plan';
 import { takePlace } from './koreader';
@@ -13,6 +14,8 @@ import { driverFor, StorageError, type Part } from '../storage';
 /** Plaintext bytes per encrypted chunk; one chunk is one multipart part. Above S3's 5 MiB minimum part size. */
 export const CHUNK = 8 * 1024 * 1024;
 export const MAX_BOOK_BYTES = 500_000_000;
+export const MAX_AUDIO_BYTES = 2_000_000_000;
+const isAudio = (f: string) => f === 'm4b' || f === 'mp3';
 const TAG = 16;
 const MAX_OPEN_UPLOADS = 10;
 
@@ -74,10 +77,13 @@ bookRoutes.get('/', async (c) => {
         locator: readingProgress.locator,
         device: readingProgress.device,
         readAt: readingProgress.updatedAt,
+        duration: audiobooks.duration,
+        ebookId: audiobooks.ebookId,
       })
       .from(books)
       .innerJoin(storageSources, eq(storageSources.id, books.sourceId))
       .leftJoin(readingProgress, and(eq(readingProgress.bookId, books.id), eq(readingProgress.userId, user.id)))
+      .leftJoin(audiobooks, eq(audiobooks.bookId, books.id))
       .where(eq(books.status, 'ready'))
       .orderBy(desc(books.createdAt)),
   );
@@ -118,23 +124,39 @@ const seriesFields = {
 /** KOReader's fingerprint of the file, made in the reader's browser: MD5 of a few small pieces. */
 const fileHash = z.string().regex(/^[0-9a-f]{32}$/);
 
+const audioSchema = z.object({
+  duration: z.number().positive().max(1_000_000),
+  chapters: z.array(z.object({ title: z.string().trim().min(1).max(200), start: z.number().min(0).max(1_000_000) })).min(1).max(1000),
+  ebookId: z.uuid().nullable().default(null),
+});
+
 const startSchema = z.object({
   ...seriesFields,
   format: z.enum(BOOK_FORMATS),
   title: z.string().trim().min(1).max(500),
   authors: z.string().trim().max(500).default(''),
   language: z.string().trim().max(35).optional(),
-  size: z.number().int().positive().max(MAX_BOOK_BYTES),
+  size: z.number().int().positive().max(MAX_AUDIO_BYTES),
   sourceId: z.uuid(),
   fileHash: fileHash.optional(),
-});
+  audio: audioSchema.optional(),
+}).refine((b) => (isAudio(b.format) ? b.audio !== undefined : b.audio === undefined && b.size <= MAX_BOOK_BYTES));
+
+/** The ebook an audiobook goes with: one of the reader's own, and not an audiobook itself. */
+async function ebookOf(tx: Tx, id: string | null) {
+  if (!id) return null;
+  const { book } = await loadBook(tx, id);
+  return isAudio(book.format) ? fail(400, 'invalid', 'Pick the ebook this audiobook goes with.') : book.id;
+}
 
 bookRoutes.post('/', async (c) => {
   const input = await json(c, startSchema);
   const user = me(c);
+  if (input.audio) await needFeature(c, 'audio');
   const result = await asUser(c.get('db'), user.id, async (tx) => {
     const [source] = await tx.select().from(storageSources).where(eq(storageSources.id, input.sourceId)).limit(1);
     if (!source) fail(404, 'no_source', 'That storage source is not available. Pick another in Settings.');
+    if (input.audio && source.kind === 'r2') fail(403, 'own_storage', 'Audiobooks are kept in your own storage. Add it in Settings, then pick it here.');
     if (source.kind === 'r2') {
       const hosted = await hostedAccess(tx, user);
       if (!hosted.allowed) fail(403, 'hosted_not_allowed', 'Hosted storage is not available on your account yet. Add your own storage in Settings.');
@@ -169,6 +191,9 @@ bookRoutes.post('/', async (c) => {
       nonce,
       uploadId,
     });
+    if (input.audio) {
+      await tx.insert(audiobooks).values({ bookId: id, ownerId: user.id, duration: input.audio.duration, chapters: input.audio.chapters, ebookId: await ebookOf(tx, input.audio.ebookId) });
+    }
     return { id, key: b64(key.raw), nonce: b64(nonce), chunkSize: CHUNK, parts: partsFor(input.size) };
   });
   return c.json(result, 201);
@@ -248,10 +273,11 @@ bookRoutes.post('/:id/complete', async (c) => {
 bookRoutes.get('/:id/key', async (c) => {
   const id = bookId(c);
   const user = me(c);
-  const { book, source, progress } = await asUser(c.get('db'), user.id, async (tx) => {
+  const { book, source, progress, audio } = await asUser(c.get('db'), user.id, async (tx) => {
     const row = await loadBook(tx, id);
     const [progress] = await tx.select().from(readingProgress).where(and(eq(readingProgress.bookId, id), eq(readingProgress.userId, user.id))).limit(1);
-    return { ...row, progress };
+    const [audio] = isAudio(row.book.format) ? await tx.select({ duration: audiobooks.duration, chapters: audiobooks.chapters, ebookId: audiobooks.ebookId }).from(audiobooks).where(eq(audiobooks.bookId, id)).limit(1) : [];
+    return { ...row, progress, audio };
   });
   if (book.status !== 'ready') fail(409, 'not_ready', 'This book is still uploading.');
   const key = await openBookKey(c.env, user.id, book.dekWrapped);
@@ -274,6 +300,7 @@ bookRoutes.get('/:id/key', async (c) => {
     createdAt: book.createdAt,
     locator: progress?.locator ?? null,
     progress: progress?.progress ?? null,
+    audio: audio ?? null,
   });
 });
 
@@ -281,7 +308,16 @@ bookRoutes.get('/:id/file', async (c) => {
   const id = bookId(c);
   const { book, source } = await asUser(c.get('db'), me(c).id, (tx) => loadBook(tx, id));
   if (book.status !== 'ready') fail(409, 'not_ready', 'This book is still uploading.');
-  const obj = await (await driverFor(c.env, source)).get(book.objectKey).catch(storageFailed);
+  // ?chunk=3: one encrypted piece, for an audiobook that plays while it loads.
+  let range: { offset: number; length: number } | undefined;
+  const chunk = c.req.query('chunk');
+  if (chunk !== undefined) {
+    const n = Number(chunk);
+    const total = Math.ceil(book.sizeBytes / book.chunkSize);
+    if (!/^\d{1,6}$/.test(chunk) || n >= total) fail(400, 'invalid', 'There is no such part of this book.');
+    range = { offset: n * (book.chunkSize + TAG), length: Math.min(book.chunkSize, book.sizeBytes - n * book.chunkSize) + TAG };
+  }
+  const obj = await (await driverFor(c.env, source)).get(book.objectKey, range).catch(storageFailed);
   if (!obj) fail(404, 'file_missing', 'The file for this book is missing from its storage source.');
   const headers: Record<string, string> = { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' };
   if (obj.size) headers['Content-Length'] = String(obj.size);
@@ -328,12 +364,14 @@ bookRoutes.put('/:id/hash', async (c) => {
 
 bookRoutes.patch('/:id', async (c) => {
   const id = bookId(c);
-  const input = await json(c, z.object({ title: z.string().trim().min(1).max(500).optional(), authors: z.string().trim().max(500).optional(), ...seriesFields, readingStatus: z.enum(['to_read', 'reading', 'finished']).nullable().optional() }).strict());
+  const input = await json(c, z.object({ title: z.string().trim().min(1).max(500).optional(), authors: z.string().trim().max(500).optional(), ...seriesFields, readingStatus: z.enum(['to_read', 'reading', 'finished']).nullable().optional(), ebookId: z.uuid().nullable().optional() }).strict());
   if (input.series === null) input.seriesIndex = null;
   await asUser(c.get('db'), me(c).id, async (tx) => {
     await loadBook(tx, id);
-    const { readingStatus: s } = input;
-    await tx.update(books).set({ ...input, ...(s === 'finished' ? { finishedAt: sql`coalesce(${books.finishedAt}, now())` } : s ? { finishedAt: null } : {}) }).where(eq(books.id, id));
+    const { ebookId, ...fields } = input;
+    const { readingStatus: s } = fields;
+    if (ebookId !== undefined) await tx.update(audiobooks).set({ ebookId: await ebookOf(tx, ebookId) }).where(eq(audiobooks.bookId, id));
+    if (Object.keys(fields).length) await tx.update(books).set({ ...fields, ...(s === 'finished' ? { finishedAt: sql`coalesce(${books.finishedAt}, now())` } : s ? { finishedAt: null } : {}) }).where(eq(books.id, id));
   });
   return c.json({ ok: true });
 });

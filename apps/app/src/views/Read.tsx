@@ -4,13 +4,14 @@ import type { Me } from '../App';
 import { BookDialog } from '../components/BookDialog';
 import { Opening, type Failure, type Known } from '../components/Opening';
 import { cachedBooks, openBook, type OpenedBook } from '../lib/books';
-import { inPages } from '../lib/formats';
+import { inPages, isAudio } from '../lib/formats';
 import { setRoom } from '../lib/room';
 import { go } from '../router';
 import type { ReadingPrefs } from '../components/TextPanel';
 import { useClock } from '../lib/clock';
 import { useAwake } from '../lib/lockscreen';
 import { EpubReader } from './EpubReader';
+import { Listen } from './Listen';
 import { PdfReader } from './PdfReader';
 
 /** What the library already knows of this book, so its cover and title show at once. */
@@ -19,8 +20,15 @@ function known(id: string): Known | null {
   return b ? { ...b, size: b.sizeBytes } : null;
 }
 
+/** A book to read, or one to listen to. */
+export function Read(props: { id: string; me: Me; onMe: (m: Me) => void; onTheme: (t: Theme) => void }) {
+  const [first] = useState(() => known(props.id));
+  const [audio, setAudio] = useState(isAudio(first?.format));
+  return audio ? <Listen id={props.id} me={props.me} known={first} /> : <ReadText {...props} onAudio={() => setAudio(true)} />;
+}
+
 /** Opens the book (from this device's offline copy, or a download), decrypts it here, then the reader for its format. */
-export function Read({ id, me, onMe, onTheme }: { id: string; me: Me; onMe: (m: Me) => void; onTheme: (t: Theme) => void }) {
+function ReadText({ id, me, onMe, onTheme, onAudio }: { id: string; me: Me; onMe: (m: Me) => void; onTheme: (t: Theme) => void; onAudio: () => void }) {
   const [info, setInfo] = useState<Known | null>(() => known(id));
   const [book, setBook] = useState<OpenedBook | null>(null);
   const [fraction, setFraction] = useState(0);
@@ -60,6 +68,7 @@ export function Read({ id, me, onMe, onTheme }: { id: string; me: Me; onMe: (m: 
       (err) => {
         if (!live()) return;
         const api = err instanceof ApiError ? err : null;
+        if (api?.code === 'audio') return onAudio();
         setFailed({ message: api?.message ?? "This book couldn't be opened. Try again in a moment.", again: !api || api.status === 0 || api.status === 429 || api.status >= 500 });
       },
     );

@@ -7,9 +7,9 @@ import { Cover } from '../components/Cover';
 import { LibrarySwitch } from '../components/LibrarySwitch';
 import { CollectionsDialog } from '../components/CollectionsDialog';
 import { Shapes } from '../components/Waiting';
-import { CheckIcon, CloseIcon, MoreIcon, OfflineIcon, SearchIcon, SortIcon } from '../icons';
+import { CheckIcon, CloseIcon, HeadphonesIcon, MoreIcon, OfflineIcon, SearchIcon, SortIcon } from '../icons';
 import { cachedBooks, finished, listBooks, seriesLine, STATUSES, statusOf, type Book, type Status } from '../lib/books';
-import type { Format } from '../lib/formats';
+import { isAudio, type Format } from '../lib/formats';
 import { listCollections, type Collection } from '../lib/library';
 import { listOffline } from '../lib/offline';
 import { SORTS, sortBooks, type Sort } from '../lib/sort';
@@ -21,9 +21,10 @@ const KINDS: [string, Format[]][] = [
   ['Comics', ['cbz']],
   ['Kindle', ['mobi', 'azw3']],
   ['FB2', ['fb2']],
+  ['Audiobooks', ['m4b', 'mp3']],
 ];
 type Filter = 'all' | Status | (typeof KINDS)[number][0];
-const state = (b: Book) => ({ finished: 'Finished', reading: b.progress ? `${Math.round(b.progress * 100)}% read` : 'Reading', to_read: 'To read' })[statusOf(b)];
+const state = (b: Book) => ({ finished: 'Finished', reading: b.progress ? `${Math.round(b.progress * 100)}% ${isAudio(b.format) ? 'heard' : 'read'}` : 'Reading', to_read: 'To read' })[statusOf(b)];
 
 export function Library({ me }: { me: Me }) {
   const [books, setBooks] = useState<Book[] | null>(cachedBooks);
@@ -150,6 +151,12 @@ export function Library({ me }: { me: Me }) {
                 <a href={`/read/${b.id}`} onClick={link}>
                   <span className="cw">
                     <Cover book={b} />
+                    {isAudio(b.format) && (
+                      <span className="onbadge aud" title="Audiobook">
+                        <HeadphonesIcon />
+                        <span className="sr">Audiobook</span>
+                      </span>
+                    )}
                     {offline.has(b.id) && (
                       <span className="onbadge" title="Kept on this device">
                         <OfflineIcon />
@@ -193,7 +200,7 @@ export function Library({ me }: { me: Me }) {
           onClose={() => setEditCols(false)}
         />
       )}
-      {details && <BookDialog book={{ ...details, size: details.sizeBytes }} userId={me.id} onClose={closeDetails} onSaved={() => {}} onDeleted={closeDetails} />}
+      {details && <BookDialog book={{ ...details, size: details.sizeBytes, audio: isAudio(details.format) ? { duration: details.duration ?? 0, ebookId: details.ebookId ?? null } : null }} userId={me.id} onClose={closeDetails} onSaved={() => {}} onDeleted={closeDetails} />}
     </main>
   );
 }

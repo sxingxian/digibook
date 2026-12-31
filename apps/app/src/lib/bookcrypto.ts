@@ -41,6 +41,10 @@ export async function sealChunk(k: BookKey, bookId: string, i: number, total: nu
   return crypto.subtle.encrypt({ name: 'AES-GCM', iv: ivFor(k.nonce, i), additionalData: aad(bookId, i, total) }, k.key, plain);
 }
 
+/** Opens one chunk. */
+export const openChunk = (k: BookKey, bookId: string, i: number, total: number, sealed: ArrayBuffer): Promise<ArrayBuffer> =>
+  crypto.subtle.decrypt({ name: 'AES-GCM', iv: ivFor(k.nonce, i), additionalData: aad(bookId, i, total) }, k.key, sealed);
+
 /** Opens a whole downloaded file. Throws if any chunk was changed, reordered or cut off. */
 export async function openFile(k: BookKey, bookId: string, size: number, sealed: ArrayBuffer): Promise<Blob> {
   const total = chunkCount(size, k.chunkSize);
@@ -49,7 +53,7 @@ export async function openFile(k: BookKey, bookId: string, size: number, sealed:
   for (let i = 0; i < total; i++) {
     const start = i * (k.chunkSize + TAG);
     const end = Math.min(start + k.chunkSize + TAG, sealed.byteLength);
-    parts.push(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ivFor(k.nonce, i), additionalData: aad(bookId, i, total) }, k.key, sealed.slice(start, end)));
+    parts.push(await openChunk(k, bookId, i, total, sealed.slice(start, end)));
   }
   return new Blob(parts);
 }

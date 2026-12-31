@@ -17,7 +17,9 @@ import { TranslateSheet } from '../components/TranslateSheet';
 import { SelectionMenu } from '../components/SelectionMenu';
 import { MAX_SIZE, MIN_SIZE, READING_DEFAULTS, TextPanel, THEMES, type ReadingPrefs } from '../components/TextPanel';
 import { BackIcon, BookmarkIcon, CloseIcon, ContentsIcon, HeadphonesIcon, InfoIcon, ReturnIcon, SearchIcon, SoFarIcon, TypeIcon } from '../icons';
-import type { OpenedBook } from '../lib/books';
+import { sameChapter } from '../lib/audio';
+import { cachedBooks, type OpenedBook } from '../lib/books';
+import { placeQuery, placesOf, readPlace, swapFrom } from '../lib/swap';
 import { NOTE_COLORS, type Note, type NoteColor } from '../lib/library';
 import { addNote, deleteNote, listNotes, updateNote } from '../lib/notes';
 import { PanelView } from '../components/PanelView';
@@ -35,7 +37,7 @@ import { textOf, textUpTo } from '../lib/sofar';
 import { fromXPointer, toXPointer } from '../lib/xpointer';
 import { nearby, type Near } from '../lib/words';
 import { sentences, type Sentence, type SpeechSource } from '../lib/voice';
-import { link } from '../router';
+import { go, link } from '../router';
 import { minutes } from './Reading';
 
 const FACES = { literata: ['Literata', literata, 'serif'], garamond: ['EB Garamond', garamond, 'serif'], source: ['Source Serif 4', source, 'serif'], inter: ['Inter', inter, 'sans-serif'], atkinson: ['Atkinson Hyperlegible Next', atkinson, 'sans-serif'] } as const;
@@ -397,6 +399,14 @@ export function EpubReader({
       await view.init({ lastLocation: far ? far.cfi : book.locator, showTextStart: !book.locator });
       if (far && !far.cfi) await view.goToFraction(far.at);
 
+      // From the audiobook of this book: the same chapter, as far into it.
+      const from = readPlace(location.search);
+      if (from && !cancelled) {
+        const places = await placesOf(parsed, view.getSectionFractions());
+        const i = sameChapter(from.chapter, places.map((p) => p.label));
+        history.replaceState(null, '', location.pathname);
+        await view.goToFraction(i < 0 ? from.of : places[i]!.start + from.within * ((places[i + 1]?.start ?? 1) - places[i]!.start));
+      }
       if (at?.startsWith('epubcfi(') && !cancelled) await jump((v) => v.goTo(at));
       if (!cancelled) onReady();
     })().catch(() => {
@@ -489,6 +499,13 @@ export function EpubReader({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefs]);
 
+  /** The audiobook of this book, when the reader has it: a person reading beats a voice from the device. */
+  const audiobook = useMemo(() => cachedBooks()?.find((b) => b.ebookId === book.id)?.id, [book.id]);
+  const toAudio = async () => {
+    const v = viewRef.current;
+    if (!v) return;
+    go(`/read/${audiobook}?${placeQuery(swapFrom(await placesOf(v.book, starts), loc?.fraction ?? 0))}`);
+  };
   const lang = useMemo(() => {
     const l = viewRef.current?.book?.metadata?.language ?? book.language;
     return (Array.isArray(l) ? l[0] : l) ?? null;
@@ -691,7 +708,7 @@ export function EpubReader({
         <button className="icon" type="button" aria-label={bookmark ? 'Remove bookmark' : 'Bookmark this page'} aria-pressed={Boolean(bookmark)} onClick={() => void toggleBookmark()}>
           <BookmarkIcon filled={Boolean(bookmark)} />
         </button>
-        <button className="icon onlyxs" type="button" aria-label="Read aloud" aria-pressed={voice} onClick={() => setVoice(!voice)}>
+        <button className="icon onlyxs" type="button" aria-label={audiobook ? 'Listen to the audiobook' : 'Read aloud'} aria-pressed={audiobook ? undefined : voice} onClick={() => (audiobook ? toAudio() : setVoice(!voice))}>
           <HeadphonesIcon />
         </button>
         <button className="icon" type="button" aria-label="Text and page colour" aria-expanded={panel === 'type'} onClick={() => openPanel('type')}>
@@ -861,7 +878,7 @@ export function EpubReader({
         <ChapterBar starts={starts} at={loc?.fraction ?? book.progress ?? 0} onSeek={(f) => void jump((v) => v.goToFraction(f))} />
         <div className="facts">
           <span>{loc?.time ? `${minutes(loc.time.section)} left in chapter` : ''}</span>
-          <button type="button" className="btn soft hidexs" aria-pressed={voice} onClick={() => setVoice(!voice)}>
+          <button type="button" className="btn soft hidexs" aria-pressed={audiobook ? undefined : voice} onClick={() => (audiobook ? toAudio() : setVoice(!voice))}>
             <HeadphonesIcon />
             {voice ? 'Stop listening' : 'Listen from here'}
           </button>

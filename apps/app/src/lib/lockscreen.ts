@@ -32,6 +32,8 @@ interface Player {
   play: () => void;
   pause: () => void;
   skip: (by: number) => void;
+  /** For real sound: where it is, in seconds, and how to go somewhere else. */
+  time?: { at: number; length: number; rate: number; to: (at: number) => void };
 }
 
 /** Play, pause and skip from the lock screen, headphones and media keys, while the listening bar is open. */
@@ -41,12 +43,16 @@ export function useLockScreen(p: Player) {
   useEffect(() => {
     const m = navigator.mediaSession;
     if (!m) return;
-    const on: [MediaSessionAction, () => void][] = [
+    const on: [MediaSessionAction, (d?: MediaSessionActionDetails) => void][] = [
       ['play', () => now.current.play()],
       ['pause', () => now.current.pause()],
       ['previoustrack', () => now.current.skip(-1)],
       ['nexttrack', () => now.current.skip(1)],
     ];
+    if (now.current.time) {
+      const by = (n: number) => now.current.time!.to(now.current.time!.at + n);
+      on.push(['seekbackward', () => by(-15)], ['seekforward', () => by(30)], ['seekto', (d?: MediaSessionActionDetails) => d?.seekTime !== undefined && now.current.time!.to(d.seekTime)]);
+    }
     const set = (a: MediaSessionAction, f: (() => void) | null) => {
       try {
         m.setActionHandler(a, f);
@@ -68,6 +74,12 @@ export function useLockScreen(p: Player) {
   useEffect(() => {
     if (navigator.mediaSession) navigator.mediaSession.playbackState = p.playing ? 'playing' : 'paused';
   }, [p.playing]);
+  const t = p.time;
+  const second = t && Math.floor(t.at / 5); // The phone counts on by itself.
+  useEffect(() => {
+    if (!t || !(t.length > 0)) return;
+    navigator.mediaSession?.setPositionState?.({ duration: t.length, position: Math.min(t.length, Math.max(0, t.at)), playbackRate: t.rate });
+  }, [second, t?.length, t?.rate, p.playing]);
   useEffect(() => {
     if (!p.playing || !p.quiet || !navigator.mediaSession) return;
     const url = silence();

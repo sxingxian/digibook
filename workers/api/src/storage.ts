@@ -18,7 +18,8 @@ export interface Driver {
   putPart(key: string, uploadId: string, n: number, body: ArrayBuffer): Promise<string>;
   complete(key: string, uploadId: string, parts: Part[]): Promise<void>;
   abort(key: string, uploadId: string): Promise<void>;
-  get(key: string): Promise<{ body: ReadableStream; size: number } | null>;
+  /** The whole file, or `length` bytes of it from `offset` on. */
+  get(key: string, range?: { offset: number; length: number }): Promise<{ body: ReadableStream; size: number } | null>;
   remove(key: string): Promise<void>;
 }
 
@@ -48,9 +49,9 @@ export function r2Driver(bucket: R2Bucket): Driver {
     async abort(key, uploadId) {
       await bucket.resumeMultipartUpload(key, uploadId).abort();
     },
-    async get(key) {
-      const obj = await bucket.get(key);
-      return obj ? { body: obj.body, size: obj.size } : null;
+    async get(key, range) {
+      const obj = await bucket.get(key, range && { range });
+      return obj ? { body: obj.body, size: range?.length ?? obj.size } : null;
     },
     async remove(key) {
       await bucket.delete(key);
@@ -64,10 +65,10 @@ const xmlEscape = (s: string) => s.replace(/[<>&'"]/g, (ch) => `&#${ch.charCodeA
 export function s3Driver(cfg: { endpoint: string; bucket: string; region: string; accessKeyId: string; secretAccessKey: string }): Driver {
   const aws = new AwsClient({ accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey, service: 's3', region: cfg.region, retries: 1 });
   const url = (key: string, query = '') => `${cfg.endpoint}/${encodeURIComponent(cfg.bucket)}/${key.split('/').map(encodeURIComponent).join('/')}${query}`;
-  async function call(method: string, target: string, body?: BodyInit, ok = [200]): Promise<Response> {
+  async function call(method: string, target: string, body?: BodyInit, ok = [200], more: Record<string, string> = {}): Promise<Response> {
     let res: Response;
     try {
-      res = await aws.fetch(target, { method, body, headers: { 'x-amz-content-sha256': 'UNSIGNED-PAYLOAD' } });
+      res = await aws.fetch(target, { method, body, headers: { 'x-amz-content-sha256': 'UNSIGNED-PAYLOAD', ...more } });
     } catch {
       throw new StorageError('The storage source could not be reached.');
     }
@@ -100,8 +101,9 @@ export function s3Driver(cfg: { endpoint: string; bucket: string; region: string
     async abort(key, uploadId) {
       await call('DELETE', url(key, `?uploadId=${encodeURIComponent(uploadId)}`), undefined, [200, 204, 404]);
     },
-    async get(key) {
-      const res = await call('GET', url(key), undefined, [200, 404]);
+    async get(key, range) {
+      // 206 only: a store that ignores the range would send the whole file for each piece.
+      const res = await call('GET', url(key), undefined, range ? [206, 404] : [200, 404], range && { Range: `bytes=${range.offset}-${range.offset + range.length - 1}` });
       if (res.status === 404 || !res.body) return null;
       return { body: res.body, size: Number(res.headers.get('Content-Length')) || 0 };
     },
