@@ -34,8 +34,8 @@ storageRoutes.get('/', async (c) => {
         bucket: storageSources.bucket,
         status: storageSources.status,
         lastCheckAt: storageSources.lastCheckAt,
-        books: sql<number>`(select count(*)::int from books b where b.source_id = "storage_sources"."id" and b.status = 'ready')`,
-        bytes: sql<number>`(select coalesce(sum(b.size_bytes), 0)::float8 from books b where b.source_id = "storage_sources"."id" and b.status = 'ready')`,
+        books: sql<number>`(select count(*)::int from books b where b.source_id = "storage_sources"."id" and b.status = 'ready' and b.edition_id is null)`,
+        bytes: sql<number>`(select coalesce(sum(b.size_bytes), 0)::float8 from books b where b.source_id = "storage_sources"."id" and b.status = 'ready' and b.edition_id is null)`,
       })
       .from(storageSources)
       .orderBy(sql`${storageSources.ownerId} is not null`, storageSources.createdAt);

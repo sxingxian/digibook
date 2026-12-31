@@ -25,6 +25,7 @@ export interface OfflineMeta {
   source: string;
   createdAt: string;
   size: number;
+  sealedAs?: string;
   locator: string | null;
   progress: number | null;
   /** Someone in the family shares it. */

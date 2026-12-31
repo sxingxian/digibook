@@ -44,6 +44,7 @@ const FEATURES: Record<string, { title: string; text: string }> = {
   words: { title: 'Learning words', text: 'Saving words from a book with their sentence, and a daily review of up to 20.' },
   audio: { title: 'Audiobooks', text: 'M4B files and MP3 parts, played from the reader\'s own storage. Not kept in hosted storage.' },
   family: { title: 'Family library', text: 'Readers with Plus share books with up to 5 people they invite by email. While sign-up is by invitation, these invitations let new people in too.' },
+  authors: { title: 'Books from authors', text: 'Authors you approve (Users, Make author) publish a book and give each buyer a link that works once. Any reader with a link can claim, whatever is picked here, unless it is off.' },
   clubs: { title: 'Book clubs', text: 'Readers with Plus start a club and share a link. Anyone with an account can join, with their own copy of the book. Reported notes are under Reported notes.' },
 };
 

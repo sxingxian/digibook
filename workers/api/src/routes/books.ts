@@ -9,6 +9,7 @@ import { familyOpen, needFeature } from '../features';
 import { fail, type AppEnv } from '../http';
 import { hostedAccess } from '../plan';
 import { moveInClubs } from './clubs';
+import { dropDraft, finishEdition, isAuthor, startEdition, stillUp } from './editions';
 import { takePlace } from './koreader';
 import { driverFor, StorageError, type Part } from '../storage';
 
@@ -71,7 +72,9 @@ async function readable(c: C, id: string) {
     if (!owner || !(await familyOpen(c, owner))) fail(403, 'family_paused', 'Family sharing is paused. Ask the person who shares this book with you.');
     sharedBy = owner.name || owner.email;
   }
-  return { ...(await asUser(db, book.ownerId, (tx) => loadBook(tx, id))), sharedBy };
+  const row = await asUser(db, book.ownerId, (tx) => loadBook(tx, id));
+  await stillUp(c, row.book);
+  return { ...row, sharedBy };
 }
 
 // ===== Library =====
@@ -92,7 +95,7 @@ bookRoutes.get('/', async (c) => {
         sizeBytes: books.sizeBytes,
         hasCover: sql<boolean>`${books.cover} is not null`,
         createdAt: books.createdAt,
-        source: storageSources.name,
+        source: sql<string>`case when ${books.editionId} is null then ${storageSources.name} else 'From the author' end`,
         progress: readingProgress.progress,
         locator: readingProgress.locator,
         device: readingProgress.device,
@@ -133,6 +136,7 @@ async function cleanStaleUploads(c: C, userId: string) {
     for (const { book, source } of stale) {
       if (book.uploadId) await (await driverFor(c.env, source)).abort(book.objectKey, book.uploadId).catch(() => {});
       await tx.delete(books).where(eq(books.id, book.id));
+      await dropDraft(tx, book);
     }
   });
 }
@@ -167,10 +171,12 @@ const startSchema = z.object({
   authors: z.string().trim().max(500).default(''),
   language: z.string().trim().max(35).optional(),
   size: z.number().int().positive().max(MAX_AUDIO_BYTES),
-  sourceId: z.uuid(),
+  sourceId: z.uuid().optional(),
+  /** An author publishes this. With an id: it replaces the file of that book. */
+  publish: z.object({ id: z.uuid().nullable() }).optional(),
   fileHash: fileHash.optional(),
   audio: audioSchema.optional(),
-}).refine((b) => (isAudio(b.format) ? b.audio !== undefined : b.audio === undefined && b.size <= MAX_BOOK_BYTES));
+}).refine((b) => (isAudio(b.format) ? b.audio !== undefined : b.audio === undefined && b.size <= MAX_BOOK_BYTES)).refine((b) => (b.publish ? !b.audio : b.sourceId !== undefined));
 
 /** The ebook an audiobook goes with: one of the reader's own, and not an audiobook itself. */
 async function ebookOf(tx: Tx, id: string | null) {
@@ -183,11 +189,17 @@ bookRoutes.post('/', async (c) => {
   const input = await json(c, startSchema);
   const user = me(c);
   if (input.audio) await needFeature(c, 'audio');
+  if (input.publish) {
+    await needFeature(c, 'authors');
+    if (!(await isAuthor(c))) fail(403, 'not_author', 'Your account is not set up to publish books yet.');
+  }
   const result = await asUser(c.get('db'), user.id, async (tx) => {
-    const [source] = await tx.select().from(storageSources).where(eq(storageSources.id, input.sourceId)).limit(1);
+    const id = crypto.randomUUID();
+    const edition = input.publish ? await startEdition(c, tx, id, input, input.publish.id) : null;
+    const source = edition?.source ?? (await tx.select().from(storageSources).where(eq(storageSources.id, input.sourceId!)).limit(1))[0];
     if (!source) fail(404, 'no_source', 'That storage source is not available. Pick another in Settings.');
     if (input.audio && source.kind === 'r2') fail(403, 'own_storage', 'Audiobooks are kept in your own storage. Add it in Settings, then pick it here.');
-    if (source.kind === 'r2') {
+    if (source.kind === 'r2' && !edition) {
       const hosted = await hostedAccess(tx, user);
       if (!hosted.allowed) fail(403, 'hosted_not_allowed', 'Hosted storage is not available on your account yet. Add your own storage in Settings.');
       if (hosted.cap !== null && hosted.used + input.size > hosted.cap) {
@@ -197,16 +209,16 @@ bookRoutes.post('/', async (c) => {
     const [open] = await tx.select({ n: sql<number>`count(*)::int` }).from(books).where(eq(books.status, 'uploading'));
     if ((open?.n ?? 0) >= MAX_OPEN_UPLOADS) fail(409, 'too_many_uploads', 'Finish or cancel the uploads in progress first.');
 
-    const id = crypto.randomUUID();
-    const objectKey = `books/${user.id}/${id}`;
+    const objectKey = edition?.objectKey ?? `books/${user.id}/${id}`;
     const driver = await driverFor(c.env, source).catch(storageFailed);
     const uploadId = await driver.create(objectKey).catch(storageFailed);
-    const key = await newBookKey(c.env, user.id);
-    const nonce = crypto.getRandomValues(new Uint8Array(12));
+    const key = edition?.key ?? (await newBookKey(c.env, user.id));
+    const nonce = edition?.nonce ?? crypto.getRandomValues(new Uint8Array(12));
     await tx.insert(books).values({
       id,
       ownerId: user.id,
       sourceId: source.id,
+      editionId: edition?.editionId ?? null,
       objectKey,
       format: input.format,
       title: input.title,
@@ -282,19 +294,22 @@ bookRoutes.post('/:id/complete', async (c) => {
       parts.push({ n, etag });
     }
     await (await driverFor(c.env, source)).complete(book.objectKey, book.uploadId, parts).catch(storageFailed);
+    if (book.editionId) return { ...book, replaced: await finishEdition(tx, book, cover ? { cover, coverType: input.coverType! } : null), source };
     await tx
       .update(books)
       .set({ status: 'ready', uploadId: null, parts: [], cover, coverType: cover ? input.coverType! : null })
       .where(eq(books.id, id));
     await takePlace(tx, user.id, book); // Already begun on a KOReader.
-    return book;
+    return { ...book, replaced: null, source };
   });
-  await audit(c.get('db'), c.env, c.req.raw, actor(c), 'book.upload', {
-    targetType: 'book',
-    targetId: id,
+  // Nobody is pointed at the old version any more.
+  if (book.replaced) await (await driverFor(c.env, book.source)).remove(book.replaced).catch(() => {});
+  await audit(c.get('db'), c.env, c.req.raw, actor(c), book.editionId ? 'edition.upload' : 'book.upload', {
+    targetType: book.editionId ? 'edition' : 'book',
+    targetId: book.editionId ?? id,
     metadata: { format: book.format, bytes: book.sizeBytes },
   });
-  return c.json({ ok: true });
+  return c.json({ ok: true, editionId: book.editionId });
 });
 
 // ===== Reading =====
@@ -312,12 +327,13 @@ bookRoutes.get('/:id/key', async (c) => {
     return { progress, audio };
   });
   if (book.status !== 'ready') fail(409, 'not_ready', 'This book is still uploading.');
-  const key = await openBookKey(c.env, book.ownerId, book.dekWrapped);
+  const key = await openBookKey(c.env, book.editionId ?? book.ownerId, book.dekWrapped);
   c.header('Cache-Control', 'no-store');
   return c.json({
     key: b64(key),
     nonce: b64(book.nonce),
     chunkSize: book.chunkSize,
+    sealedAs: book.sealedAs ?? book.id,
     size: book.sizeBytes,
     format: book.format,
     title: book.title,
@@ -328,7 +344,7 @@ bookRoutes.get('/:id/key', async (c) => {
     language: book.language,
     hasCover: book.cover !== null,
     hashed: sharedBy !== null || book.fileHash !== null,
-    source: sharedBy ? 'Family' : source.name,
+    source: sharedBy ? 'Family' : book.editionId ? 'From the author' : source.name,
     createdAt: book.createdAt,
     locator: progress?.locator ?? null,
     progress: progress?.progress ?? null,
@@ -418,8 +434,9 @@ bookRoutes.delete('/:id', async (c) => {
     const { book, source } = await loadBook(tx, id);
     const driver = await driverFor(c.env, source).catch(storageFailed);
     if (book.uploadId) await driver.abort(book.objectKey, book.uploadId).catch(storageFailed);
-    else await driver.remove(book.objectKey).catch(storageFailed);
+    else if (!book.editionId) await driver.remove(book.objectKey).catch(storageFailed); // An author's file is not only this reader's.
     await tx.delete(books).where(eq(books.id, id));
+    if (book.uploadId) await dropDraft(tx, book);
     return book;
   });
   if (book.status === 'ready') {

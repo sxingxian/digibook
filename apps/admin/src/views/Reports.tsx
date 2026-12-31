@@ -61,9 +61,11 @@ export function Reports() {
               {list?.map((r) => (
                 <tr key={r.id}>
                   <td className="first" style={{ whiteSpace: 'pre-line', overflowWrap: 'anywhere', maxWidth: 420 }}>
-                    {r.quote && <q>{r.quote}</q>}
-                    {r.quote && r.note && <br />}
-                    {r.note}
+                    <div>
+                      {r.quote && <q>{r.quote}</q>}
+                      {r.quote && r.note && <br />}
+                      {r.note}
+                    </div>
                   </td>
                   <td data-l="Club">{r.club}</td>
                   <td data-l="Written by">{r.author}</td>

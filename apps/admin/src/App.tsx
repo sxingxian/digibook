@@ -1,10 +1,11 @@
 import { api, applyTheme, authClient, BASE, Logo, SignIn, ThemeSwitch, type Theme } from '@digibook/ui';
 import { useEffect, useRef, useState } from 'react';
 import { setReauthHandler } from './admin-api';
-import { AuditIcon, FilesIcon, ReportsIcon, LockIcon, OverviewIcon, PlansIcon, SettingsIcon, UsersIcon } from './icons';
+import { AuditIcon, FilesIcon, PublishedIcon, ReportsIcon, LockIcon, OverviewIcon, PlansIcon, SettingsIcon, UsersIcon } from './icons';
 import { go, link, to, usePath } from './router';
 import { Audit } from './views/Audit';
 import { Files } from './views/Files';
+import { Published } from './views/Published';
 import { Reports } from './views/Reports';
 import { Overview } from './views/Overview';
 import { Plans } from './views/Plans';
@@ -24,6 +25,7 @@ const NAV = [
   { href: '/users', label: 'Users', icon: <UsersIcon /> },
   { href: '/plans', label: 'Plans', icon: <PlansIcon /> },
   { href: '/files', label: 'Files', icon: <FilesIcon /> },
+  { href: '/published', label: 'Published books', icon: <PublishedIcon /> },
   { href: '/reports', label: 'Reported notes', icon: <ReportsIcon /> },
   { href: '/audit', label: 'Audit log', icon: <AuditIcon /> },
   { href: '/settings', label: 'Settings', icon: <SettingsIcon /> },
@@ -93,6 +95,8 @@ export function App() {
     <Plans />
   ) : path.startsWith('/files') ? (
     <Files />
+  ) : path.startsWith('/published') ? (
+    <Published />
   ) : path.startsWith('/reports') ? (
     <Reports />
   ) : path.startsWith('/audit') ? (

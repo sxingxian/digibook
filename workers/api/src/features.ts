@@ -5,7 +5,7 @@ import { planFor, type PlanState } from './plan';
 import { isStaff } from './policy';
 
 /** Features an admin opens one by one (Admin, Settings, New features). All start off. */
-export const FEATURES = ['kindle', 'words', 'audio', 'family', 'clubs'] as const;
+export const FEATURES = ['kindle', 'words', 'audio', 'family', 'clubs', 'authors'] as const;
 export type Feature = (typeof FEATURES)[number];
 export type Access = 'off' | 'staff' | 'plus' | 'everyone';
 

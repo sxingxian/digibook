@@ -1,4 +1,5 @@
-import { clubNotes, clubReports, clubs, appSettings, auditEvents, books, invites, plans, sessions, storageSources, subscriptions, users } from '@digibook/db';
+import { takeDown } from './editions';
+import { clubNotes, clubReports, clubs, editions, appSettings, auditEvents, books, invites, plans, sessions, storageSources, subscriptions, users } from '@digibook/db';
 import { and, asc, desc, eq, gte, ilike, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
@@ -90,6 +91,7 @@ adminRoutes.get('/users', async (c) => {
   const where = and(
     q ? or(ilike(users.email, `%${q.replace(/[%_\\]/g, '\\$&')}%`), ilike(users.name, `%${q.replace(/[%_\\]/g, '\\$&')}%`)) : undefined,
     filter === 'admins' ? sql`${users.role} in ('admin','owner')` : undefined,
+    filter === 'authors' ? eq(users.author, true) : undefined,
     filter === 'suspended' ? eq(users.banned, true) : undefined,
   );
   const db = c.get('db');
@@ -101,6 +103,7 @@ adminRoutes.get('/users', async (c) => {
       role: users.role,
       banned: users.banned,
       banReason: users.banReason,
+      author: users.author,
       createdAt: users.createdAt,
       lastActive: sql<string | null>`(select max(s.updated_at) from sessions s where s.user_id = "users"."id")`,
       passkeys: sql<number>`(select count(*)::int from passkeys p where p.user_id = "users"."id")`,
@@ -166,6 +169,54 @@ adminRoutes.post('/users/:id/role', async (c) => {
   // A role change ends the person's sessions, so the new role applies from their next sign-in.
   await db.delete(sessions).where(eq(sessions.userId, u.id));
   await audit(db, c.env, c.req.raw, actor(c), 'user.role', { targetType: 'user', targetId: u.id, metadata: { from: u.role, to: role } });
+  return c.json({ ok: true });
+});
+
+/** Lets someone publish books, or stops it. What they published stays; take a book down under Published. */
+adminRoutes.post('/users/:id/author', async (c) => {
+  requireFresh(c);
+  const { on } = await body(c, z.object({ on: z.boolean() }));
+  const u = await target(c, c.req.param('id'));
+  const db = c.get('db');
+  await db.update(users).set({ author: on }).where(eq(users.id, u.id));
+  await audit(db, c.env, c.req.raw, actor(c), on ? 'user.author' : 'user.author_end', { targetType: 'user', targetId: u.id });
+  return c.json({ ok: true });
+});
+
+// ===== Published books: their titles are shown, since an author offers them to others =====
+
+adminRoutes.get('/published', async (c) => {
+  const rows = await asSystem(c.get('db'), (tx) =>
+    tx
+      .select({
+        id: editions.id,
+        title: editions.title,
+        authors: editions.authors,
+        by: users.email,
+        format: editions.format,
+        sizeBytes: editions.sizeBytes,
+        open: editions.open,
+        takenDownAt: editions.takenDownAt,
+        createdAt: editions.createdAt,
+        readers: sql<number>`(select count(*)::int from books b where b.edition_id = "editions"."id" and b.owner_id is distinct from "editions"."author_id")`,
+      })
+      .from(editions)
+      .leftJoin(users, eq(users.id, editions.authorId))
+      .orderBy(desc(editions.createdAt))
+      .limit(200),
+  );
+  return c.json({ books: rows });
+});
+
+adminRoutes.post('/published/:id/take-down', async (c) => {
+  requireFresh(c);
+  const id = uuid.safeParse(c.req.param('id')).data ?? fail(404, 'not_found', 'No such book.');
+  const { reason } = await body(c, z.object({ reason: z.string().trim().min(3).max(300) }));
+  const gone = await asSystem(c.get('db'), (tx) => takeDown(c.env, tx, id)).catch((err) => {
+    if (err instanceof StorageError) fail(503, 'storage_unavailable', `The file could not be removed from its storage: ${err.message}`);
+    throw err;
+  });
+  await audit(c.get('db'), c.env, c.req.raw, actor(c), 'edition.take_down', { targetType: 'edition', targetId: id, metadata: { author: gone.authorId, reason } });
   return c.json({ ok: true });
 });
 
@@ -445,6 +496,7 @@ adminRoutes.get('/files', async (c) => {
     const cond = and(
       q ? ilike(users.email, `%${q.replace(/[%_\\]/g, '\\$&')}%`) : undefined,
       where === 'hosted' ? isNull(storageSources.ownerId) : where === 'own' ? isNotNull(storageSources.ownerId) : undefined,
+      isNull(books.editionId), // Copies of an author's book: the file is listed once, under Published.
       c.req.query('status') === 'uploading' ? eq(books.status, 'uploading') : undefined,
     );
     const rows = await tx
@@ -485,7 +537,7 @@ adminRoutes.delete('/files/:id', async (c) => {
   const db = c.get('db');
   const gone = await asSystem(db, async (tx) => {
     const [row] = await tx.select({ book: books, source: storageSources }).from(books).innerJoin(storageSources, eq(storageSources.id, books.sourceId)).where(eq(books.id, id)).limit(1);
-    if (!row) fail(404, 'not_found', 'No such file.');
+    if (!row || row.book.editionId) fail(404, 'not_found', 'No such file.');
     try {
       const driver = await driverFor(c.env, row.source);
       if (row.book.uploadId) await driver.abort(row.book.objectKey, row.book.uploadId);

@@ -10,6 +10,7 @@ import { Lines } from '../components/Waiting';
 import { BackIcon, CloseIcon, LockIcon, MoreIcon, SendIcon } from '../icons';
 import { cachedBooks, listBooks, type Book } from '../lib/books';
 import { dropMember, endClub, getClub, joinClub, linkOf, listClubs, lookAt, newLink, pickCopy, shareNote, startClub, threads, type Club as ClubRow, type ClubPage } from '../lib/clubs';
+import { keep } from '../lib/asked';
 import { bookFor } from '../lib/kindle';
 import { setRoom } from '../lib/room';
 import { go, link } from '../router';
@@ -297,11 +298,6 @@ function Manage({ club, code, onChange, onClose }: { club: ClubPage; code: strin
   );
 }
 
-const ASKED = 'db-join';
-/** Someone signed out opened a link: kept through signing in, in this tab. */
-export const keepJoin = () => sessionStorage.setItem(ASKED, location.hash.slice(1));
-export const joinAsked = () => sessionStorage.getItem(ASKED);
-
 /** The page an invitation link opens. */
 export function Join({ me, onChanged }: { me: Me; onChanged: (m: Me) => void }) {
   const books = useBooks();
@@ -312,7 +308,7 @@ export function Join({ me, onChanged }: { me: Me; onChanged: (m: Me) => void }) 
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    sessionStorage.removeItem(ASKED);
+    keep(null);
     lookAt(code).then((c) => (c.joined ? go(`/club/${c.id}`, true) : setClub(c)), (e) => setError(e instanceof ApiError && e.status === 400 ? 'This link is not complete. Copy all of it and try again.' : wrong(e)));
   }, [code]);
   const match = useMemo(() => (club ? (bookFor(club, books)?.id ?? '') : ''), [club, books]);

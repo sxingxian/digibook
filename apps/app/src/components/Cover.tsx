@@ -4,7 +4,7 @@ import { inPages } from '../lib/formats';
 import { hueOf } from '../lib/room';
 
 /** The book's own cover when it has one; otherwise a cloth binding with the title. Until the picture arrives, its title stands in on a pale block. The ribbon marks books in progress. */
-export function Cover({ book, ribbon = true }: { book: Pick<Book, 'id' | 'title' | 'authors' | 'format' | 'hasCover' | 'progress'> & { readingStatus?: Status | null }; ribbon?: boolean }) {
+export function Cover({ book, ribbon = true }: { book: Pick<Book, 'id' | 'title' | 'authors' | 'format' | 'hasCover' | 'progress'> & { readingStatus?: Status | null; /** Where the picture is, when the book isn't in the library. */ src?: string }; ribbon?: boolean }) {
   const [here, setHere] = useState(false);
   const born = useRef(performance.now());
   const [missing, setMissing] = useState(false); // Offline, the picture may not load: the cloth cover stands in.
@@ -19,7 +19,7 @@ export function Cover({ book, ribbon = true }: { book: Pick<Book, 'id' | 'title'
       )}
       {picture && (
         <img
-          src={`/api/books/${book.id}/cover`}
+          src={book.src ?? `/api/books/${book.id}/cover`}
           alt=""
           loading="lazy"
           decoding="async"

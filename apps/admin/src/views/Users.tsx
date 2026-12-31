@@ -8,6 +8,7 @@ interface User {
   email: string;
   name: string;
   role: 'reader' | 'admin' | 'owner';
+  author: boolean;
   banned: boolean;
   banReason: string | null;
   createdAt: string;
@@ -21,6 +22,7 @@ const PLAN: Record<string, string> = { active: 'Plus', trialing: 'Plus trial', p
 const FILTERS = [
   ['all', 'All'],
   ['admins', 'Admins'],
+  ['authors', 'Authors'],
   ['suspended', 'Suspended'],
 ] as const;
 
@@ -45,14 +47,15 @@ export function Users({ me }: { me: Me }) {
   const [suspending, setSuspending] = useState<User | null>(null);
   const [reason, setReason] = useState('');
 
-  async function act(u: User, action: 'suspend' | 'restore' | 'sign-out' | 'role') {
+  async function act(u: User, action: 'suspend' | 'restore' | 'sign-out' | 'role' | 'author') {
     let body: unknown;
     if (action === 'suspend') body = { reason: reason.trim() };
     if (action === 'role') body = { role: u.role === 'admin' ? 'reader' : 'admin' };
+    if (action === 'author') body = { on: !u.author };
     try {
       await adminApi(`/users/${u.id}/${action}`, { method: 'POST', body: body ?? {} });
       setMsg(
-        { suspend: `${u.email} is suspended and signed out.`, restore: `${u.email} can sign in again.`, 'sign-out': `${u.email} is signed out everywhere.`, role: `${u.email} is now ${u.role === 'admin' ? 'a reader' : 'an admin'}.` }[action],
+        { suspend: `${u.email} is suspended and signed out.`, restore: `${u.email} can sign in again.`, 'sign-out': `${u.email} is signed out everywhere.`, role: `${u.email} is now ${u.role === 'admin' ? 'a reader' : 'an admin'}.`, author: u.author ? `${u.email} can no longer publish. Their books stay up.` : `${u.email} can publish books.` }[action],
       );
       setSuspending(null);
       setReason('');
@@ -137,7 +140,7 @@ export function Users({ me }: { me: Me }) {
                       </div>
                     </div>
                   </td>
-                  <td data-l="Role">{u.role === 'reader' ? 'Reader' : <span className="badge role">{u.role === 'owner' ? 'Owner' : 'Admin'}</span>}</td>
+                  <td data-l="Role">{u.role === 'reader' ? (u.author ? 'Author' : 'Reader') : <span className="badge role">{u.role === 'owner' ? 'Owner' : 'Admin'}</span>}</td>
                   <td data-l="Status">
                     {u.banned ? (
                       <span className="badge bad" title={u.banReason ?? undefined}>
@@ -167,6 +170,11 @@ export function Users({ me }: { me: Me }) {
                             <button className="btn" type="button" onClick={() => act(u, 'sign-out')}>
                               Sign out
                             </button>
+                            {u.role === 'reader' && (
+                              <button className="btn" type="button" onClick={() => act(u, 'author')}>
+                                {u.author ? 'End author' : 'Make author'}
+                              </button>
+                            )}
                             <button className="btn danger" type="button" onClick={() => setSuspending(u)}>
                               Suspend
                             </button>

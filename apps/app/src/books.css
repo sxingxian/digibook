@@ -852,3 +852,27 @@ textarea.input{min-height:120px;resize:vertical;padding:14px 16px;line-height:1.
 .joinclub .btn{text-align:center}
 .joinclub .faces{padding-right:7px}
 @media (max-width:720px){.answers{margin-left:20px}}
+
+/* Books from authors */
+.edition .back{margin-bottom:24px}
+.edgrid{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:28px 64px;align-items:start}
+.edgrid h1{margin:0 0 8px;font:400 clamp(30px,3.8vw,46px)/1.12 var(--read);overflow-wrap:anywhere}
+.edgrid .meta{margin:0}
+.sums{display:flex;flex-wrap:wrap;gap:20px 56px;margin:30px 0}
+.sums dd{margin:0;font:400 44px/1.1 var(--read);font-variant-numeric:tabular-nums}
+.sums div{display:flex;flex-direction:column}
+.sums dt{color:var(--mute)}
+.edgrid .do{display:flex;flex-wrap:wrap;gap:12px}
+.edgrid [role=status]{min-height:24px;margin:12px 0}
+.edgrid .li:has(.sw2){flex-wrap:nowrap}
+.making label{display:block;margin-bottom:8px;font-weight:600}
+.making span{display:flex;gap:12px}
+.making .input{width:110px}
+.making .meta{margin-top:10px}
+.setbody .pick{margin-bottom:14px}
+.pick{display:grid;gap:6px;justify-items:start;min-width:120px}
+.pick .btn:focus-within{outline:2px solid var(--i);outline-offset:3px}
+.offer{width:min(400px,100%);display:grid;justify-items:center;gap:14px}
+.offer .cover{width:min(220px,38dvh)}
+.offer .btn{width:100%;margin-top:14px}
+@media (max-width:720px){.edgrid{grid-template-columns:minmax(0,1fr)}.edgrid>.cover{width:130px}.sums{gap:20px 36px}.sums dd{font-size:34px}.edgrid .do .btn{width:100%}}

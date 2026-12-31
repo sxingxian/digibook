@@ -125,12 +125,14 @@ async function putPart(id: string, n: number, body: ArrayBuffer, onSent: (bytes:
 export async function uploadBook(
   file: File,
   meta: { format: Format; title: string; authors: string; language?: string; series?: string; seriesIndex?: number; cover?: Blob; audio?: AudioInfo & { ebookId?: string | null } },
-  sourceId: string,
+  sourceId: string | null,
   onProgress: (fraction: number) => void,
+  /** An author publishes it (lib/editions); with an id, as the new version of that book. */
+  publish?: { id: string | null },
 ): Promise<string> {
   const start = await api<{ id: string; key: string; nonce: string; chunkSize: number; parts: number }>('/books', {
     method: 'POST',
-    body: { format: meta.format, title: meta.title, authors: meta.authors, language: meta.language, series: meta.series, seriesIndex: meta.seriesIndex, audio: meta.audio, size: file.size, sourceId, fileHash: await fileHash(file) },
+    body: { format: meta.format, title: meta.title, authors: meta.authors, language: meta.language, series: meta.series, seriesIndex: meta.seriesIndex, audio: meta.audio, size: file.size, sourceId: sourceId ?? undefined, publish, fileHash: await fileHash(file) },
   });
   try {
     const key = await importBookKey(start.key, start.nonce, start.chunkSize, 'encrypt');
@@ -173,7 +175,7 @@ export interface OpenedBook {
   offline?: boolean;
 }
 
-type KeyMeta = Omit<OpenedBook, 'id' | 'file' | 'offline'> & { key: string; nonce: string; chunkSize: number };
+type KeyMeta = Omit<OpenedBook, 'id' | 'file' | 'offline'> & { key: string; nonce: string; chunkSize: number; /** The id the pieces were sealed with: another one for a book from an author. */ sealedAs?: string };
 
 const QUIET_TICKS = 3;
 const TICK_MS = 10_000;
@@ -224,7 +226,7 @@ async function receive(id: string, expected: number, signal: AbortSignal, onProg
  * soon as they are known, and whether the copy on this device is used; `onProgress` gets 0 to 1 while downloading.
  */
 export async function openBook(id: string, userId: string, on: { onInfo?: (info: Pick<OpenedBook, 'format' | 'title' | 'authors' | 'hasCover' | 'size' | 'locator' | 'progress'>, local: boolean) => void; onProgress?: (fraction: number) => void; signal?: AbortSignal } = {}): Promise<OpenedBook> {
-  const copy = await getOffline(id, userId).catch(() => null);
+  let copy = await getOffline(id, userId).catch(() => null);
   let meta: KeyMeta | null = null;
   // A position read offline goes up first, or the book would open at the older one.
   if (navigator.onLine && pendingProgress(id)) await flushProgress().catch(() => {});
@@ -234,6 +236,8 @@ export async function openBook(id: string, userId: string, on: { onInfo?: (info:
     // Offline (or the API is unreachable): read the kept copy. Any answer from the API, like "not found", wins.
     if (!copy || !(err instanceof ApiError) || err.status !== 0) throw err;
   }
+  // The author put up a new version: the kept copy is the old one.
+  if (copy && meta && (meta.sealedAs ?? id) !== (copy.meta.sealedAs ?? id)) copy = null;
   const info = meta ?? copy!.meta;
   on.onInfo?.({ format: info.format, title: info.title, authors: info.authors, hasCover: info.hasCover, size: info.size, locator: info.locator, progress: info.progress }, Boolean(copy));
   // An audiobook is played piece by piece (lib/listen), never downloaded whole to look at.
@@ -241,7 +245,7 @@ export async function openBook(id: string, userId: string, on: { onInfo?: (info:
   const pending = pendingProgress(id);
   const key = copy ? copy.key : await importBookKey(meta!.key, meta!.nonce, meta!.chunkSize, 'decrypt');
   const cipher = copy ? copy.cipher : await downloadCipher(id, meta!.size + chunkCount(meta!.size, meta!.chunkSize) * 16, on.onProgress, on.signal);
-  const blob = await openFile(key, id, info.size, cipher);
+  const blob = await openFile(key, info.sealedAs ?? id, info.size, cipher);
   const { key: _k, nonce: _n, chunkSize: _c, ...rest } = (meta ?? { ...copy!.meta, key: '', nonce: '', chunkSize: 0 }) as KeyMeta;
   const file = new File([blob], `book.${info.format}`, { type: FORMATS[info.format] });
   if (meta?.hashed === false) void fileHash(file).then((h) => api(`/books/${id}/hash`, { method: 'PUT', body: { fileHash: h } })).catch(() => {});
@@ -253,7 +257,7 @@ export async function keepOffline(id: string, userId: string, onProgress?: (frac
   const meta = await api<KeyMeta>(`/books/${id}/key`);
   const key = await importBookKey(meta.key, meta.nonce, meta.chunkSize, 'decrypt');
   const cipher = await downloadCipher(id, meta.size + chunkCount(meta.size, meta.chunkSize) * 16, onProgress);
-  await openFile(key, id, meta.size, cipher); // Only keep a copy that opens.
+  await openFile(key, meta.sealedAs ?? id, meta.size, cipher); // Only keep a copy that opens.
   const { key: _k, nonce: _n, chunkSize: _c, ...info } = meta;
   await saveOffline({ id, userId, meta: info, key, cipher });
   await listNotes(id).catch(() => {}); // Its highlights too.

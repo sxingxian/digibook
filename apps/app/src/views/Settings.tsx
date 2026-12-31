@@ -11,6 +11,7 @@ import { clearOffline } from '../lib/offline';
 import { useInstall, type InstallState } from '../lib/pwa';
 import { setCoverColor } from '../lib/room';
 import { nikoAsked, showNiko } from '../lib/superior-niko';
+import { PublishPanel } from './Publish';
 import { link, useHash } from '../router';
 import { FlowPicker, FontPicker, FONTS, LayoutRows, PageColours, READING_DEFAULTS, type ReadingPrefs } from '../components/TextPanel';
 
@@ -20,7 +21,7 @@ interface Passkey {
   createdAt: string | Date;
 }
 
-type Section = 'plan' | 'appearance' | 'reading' | 'account' | 'family' | 'security' | 'storage' | 'connections' | 'data';
+type Section = 'plan' | 'appearance' | 'reading' | 'account' | 'family' | 'security' | 'storage' | 'connections' | 'publishing' | 'data';
 const SECTIONS: [Section, string][] = [
   ['plan', 'Plan'],
   ['appearance', 'Appearance'],
@@ -30,6 +31,7 @@ const SECTIONS: [Section, string][] = [
   ['security', 'Sign-in and security'],
   ['storage', 'Storage'],
   ['connections', 'Connections'],
+  ['publishing', 'Publishing'],
   ['data', 'Your data'],
 ];
 
@@ -50,7 +52,7 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
   const [deleting, setDeleting] = useState(false);
   // The address picks the section, so emails and Stripe can link to one. A phone without one shows the list.
   const hash = useHash();
-  const sections = SECTIONS.filter(([id]) => id !== 'family' || me.family || me.features?.includes('family'));
+  const sections = SECTIONS.filter(([id]) => (id === 'family' ? me.family || me.features?.includes('family') : id !== 'publishing' || me.author));
   const open = hash === 'superior-niko' ? 'data' : sections.find(([id]) => id === hash)?.[0];
   const section = open ?? 'plan';
 
@@ -108,6 +110,7 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
     security: sessions.length ? `${sessions.length} ${sessions.length === 1 ? 'device' : 'devices'} signed in` : 'Passkeys and devices',
     storage: 'Where your books are kept',
     connections: 'Readwise, Notion, catalogues, KOReader',
+    publishing: 'Your books, for your readers',
     data: 'Export and delete',
   };
 
@@ -223,6 +226,7 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
         )}
         {section === 'storage' && <StoragePanel say={say} />}
         {section === 'connections' && <ConnectionsPanel say={say} onChanged={(sends) => sends !== me.sends && onChanged({ ...me, sends })} />}
+        {section === 'publishing' && <PublishPanel />}
         {section === 'data' && (
           <section aria-labelledby="s-data">
             <h2 id="s-data">Your data</h2>
