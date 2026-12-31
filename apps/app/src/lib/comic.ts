@@ -2,7 +2,7 @@ import type { ZipEntry } from 'foliate-js/vendor/zip.js';
 import type { PdfDoc } from './pdf';
 import { openZip, zipProblem } from './zipcheck';
 
-const PICTURE = /\.(jpe?g|png|gif|webp|avif|bmp)$/i;
+export const PICTURE = /\.(jpe?g|png|gif|webp|avif|bmp)$/i;
 const words = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 
 /** The pages of a comic: its pictures in the order a person would count them (2 before 10), without the Mac's hidden copies. */

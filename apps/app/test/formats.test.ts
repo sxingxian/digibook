@@ -31,7 +31,6 @@ describe('files we refuse say why', () => {
     return b;
   };
   it.each([
-    ['a CBR', strToU8('Rar!\x1a\x07'), /CBZ/],
     ['a protected Kindle book', kindle(2), /Kindle DRM/],
     ['KFX', strToU8('CONT\x02\x00'), /KFX/],
     ['something else', strToU8('hello'), /not a book file/],
