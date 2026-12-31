@@ -231,6 +231,20 @@ export const readingDays = pgTable(
   (t) => [primaryKey({ columns: [t.userId, t.day, t.bookId] })],
 );
 
+/** Saved words. `card` is ts-fsrs's state: only the API reads and writes it. */
+export const savedWords = pgTable('saved_words', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  bookId: uuid('book_id').references(() => books.id, { onDelete: 'set null' }),
+  word: text('word').notNull(),
+  meaning: text('meaning').notNull().default(''),
+  sentence: text('sentence').notNull().default(''),
+  language: text('language'),
+  due: ts('due').notNull().defaultNow(),
+  card: jsonb('card'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
 export const collections = pgTable('collections', {
   id: uuid('id').primaryKey().defaultRandom(),
   ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),

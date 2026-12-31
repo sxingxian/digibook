@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Me } from '../App';
 import { Cover } from '../components/Cover';
 import { LibrarySwitch } from '../components/LibrarySwitch';
 import { Lines } from '../components/Waiting';
@@ -10,7 +11,7 @@ import { link } from '../router';
 const place = (n: FoundNote) => [n.title, n.label].filter(Boolean).join(', ');
 
 /** Every highlight and note, newest first, from all books. One opens the book at that line. */
-export function Highlights() {
+export function Highlights({ me }: { me: Me }) {
   const [books, setBooks] = useState<Book[]>(() => cachedBooks() ?? []);
   const [q, setQ] = useState('');
   const [book, setBook] = useState('');
@@ -86,7 +87,7 @@ export function Highlights() {
           </a>
         )}
       </div>
-      <LibrarySwitch on="highlights" />
+      <LibrarySwitch on="highlights" me={me} />
       {error && (
         <div className="again">
           <p className="error">{error}</p>

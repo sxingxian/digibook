@@ -1,13 +1,19 @@
 import { api, ApiError } from '@digibook/ui';
 import { useEffect, useState } from 'react';
 import { CloseIcon } from '../icons';
+import type { Near } from '../lib/words';
+import { Hear, SaveWord } from './SaveWord';
 import { LANGUAGES, languageName, likelyLanguage } from '../lib/languages';
 
 const MAX = 3000; // What the API takes at once.
 const OPTIONS = LANGUAGES.map((l) => [l, languageName(l)] as const).sort((a, b) => a[1].localeCompare(b[1]));
 
 /** The picked text in another language. The first time in a book, it asks before anything is sent. */
-export function TranslateSheet({ text, bookId, lang, onClose }: { text: string; bookId: string; lang: string | null; onClose: () => void }) {
+export function TranslateSheet({ text: selected, near, canSave, bookId, lang, onClose }: { text: string; near: Near; canSave?: boolean; bookId: string; lang: string | null; onClose: () => void }) {
+  const [whole, setWhole] = useState(false);
+  const text = whole ? near.paragraph : selected;
+  // A word or a short phrase is worth keeping, a paragraph isn't.
+  const short = !whole && selected.length <= 80 && selected.split(/\s+/).length <= 5;
   const consentKey = `db-translate-ok-${bookId}`;
   const [ok, setOk] = useState(() => localStorage.getItem(consentKey) === '1');
   const [to, setTo] = useState(() => {
@@ -35,12 +41,23 @@ export function TranslateSheet({ text, bookId, lang, onClose }: { text: string; 
   return (
     <div className="pop low" role="dialog" aria-label="Translate">
       <div className="sheethead">
-        <h2>Translate</h2>
+        {near.paragraph && near.paragraph !== selected ? (
+          <div className="seg" role="group" aria-label="Translate">
+            <button type="button" aria-pressed={!whole} onClick={() => setWhole(false)}>
+              Selection
+            </button>
+            <button type="button" aria-pressed={whole} onClick={() => setWhole(true)}>
+              Paragraph
+            </button>
+          </div>
+        ) : (
+          <h2>Translate</h2>
+        )}
         <button className="icon" type="button" aria-label="Close" onClick={onClose}>
           <CloseIcon />
         </button>
       </div>
-      {!ok && <p className="ask">Translating sends the words you selected to Microsoft. The rest of the book stays encrypted. Use it for this book?</p>}
+      {!ok && <p className="ask">Translating sends the words you pick to Microsoft. The rest of the book stays encrypted. Use it for this book?</p>}
       <div className="into">
         <label htmlFor="into">Translate into</label>
         <select
@@ -62,6 +79,12 @@ export function TranslateSheet({ text, bookId, lang, onClose }: { text: string; 
       {ok ? (
         <>
           <div className="found words" aria-live="polite">
+            {short && (
+              <div className="wd1">
+                <h2 lang={lang ?? undefined}>{selected}</h2>
+                <Hear word={selected} lang={lang ?? done?.from ?? null} />
+              </div>
+            )}
             {error ? (
               <p>{error}</p>
             ) : done ? (
@@ -76,6 +99,7 @@ export function TranslateSheet({ text, bookId, lang, onClose }: { text: string; 
               </div>
             )}
           </div>
+          {canSave && short && done && <SaveWord key={`${to}${done.text}`} word={selected} meaning={done.text} lang={done.from ?? lang} to={{ bookId, near }} />}
           <p className="meta">
             {done?.from ? `From ${languageName(done.from)}, by Microsoft.` : 'By Microsoft.'}
             {text.length > MAX && ' Only the first part of a long selection is translated.'}

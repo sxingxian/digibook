@@ -23,6 +23,7 @@ import { Reading } from './views/Reading';
 import { Settings } from './views/Settings';
 import { Kindle } from './views/Kindle';
 import { Upload } from './views/Upload';
+import { Review, Words } from './views/Words';
 
 export interface Tools {
   translate: boolean;
@@ -201,7 +202,11 @@ export function App() {
       ) : path.startsWith('/upload') ? (
         <Upload me={user} />
       ) : path === '/library/highlights' ? (
-        <Highlights />
+        <Highlights me={user} />
+      ) : path === '/library/words' && user.features?.includes('words') ? (
+        <Words me={user} />
+      ) : path === '/library/words/review' && user.features?.includes('words') ? (
+        <Review />
       ) : path === '/habits' ? (
         <Habits me={user} onChanged={setMe} />
       ) : path.startsWith('/library') ? (

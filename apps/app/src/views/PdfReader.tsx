@@ -26,6 +26,7 @@ import type { Paper } from '@digibook/ui/curl';
 import { attachDrag, canSlide, flip, holding, stopFlip, touches, type Drag } from '../lib/flip';
 import { attachPinch } from '../lib/pinch';
 import { clampZoom, settleZoom, stepZoom } from '../lib/zoom';
+import type { Near } from '../lib/words';
 import { savePlace } from '../lib/place';
 import { useProgressSaver } from '../lib/progress';
 import { sentences, type SpeechSource } from '../lib/voice';
@@ -46,6 +47,12 @@ interface OutlineItem {
 
 type Pop = { x: number; y: number; below: boolean } & ({ kind: 'select'; picked: Picked } | { kind: 'note'; note: Note });
 
+/** What was selected, or a tapped highlight, with the words around it. */
+const pickedIn = (pop: Pop, max = 4000) => {
+  const text = (pop.kind === 'select' ? pop.picked.text : pop.note.quote).slice(0, max);
+  return { text, near: pop.kind === 'select' ? pop.picked.near : { sentence: text.slice(0, 600), paragraph: '' } };
+};
+
 function savedTrim(id: string): Trim {
   try {
     return (JSON.parse(localStorage.getItem(`db-trim-${id}`) ?? 'null') as Trim | null) ?? { on: false };
@@ -55,7 +62,7 @@ function savedTrim(id: string): Trim {
 }
 
 /** One page at a time, drawn to a canvas (PdfPages draws the other views). Zoom is relative to fit width (1); night mode inverts the page. */
-export function PdfReader({ book, onInfo, onReady, listen, at, tools }: { book: OpenedBook; tools: Tools | undefined; at: string | null; onInfo: () => void; onReady: () => void; listen: boolean }) {
+export function PdfReader({ book, onInfo, onReady, listen, at, tools, words }: { book: OpenedBook; tools: Tools | undefined; words?: boolean; at: string | null; onInfo: () => void; onReady: () => void; listen: boolean }) {
   const [pdf, setPdf] = useState<PdfDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(() => Math.max(1, Number(book.locator) || 1));
@@ -98,8 +105,8 @@ export function PdfReader({ book, onInfo, onReady, listen, at, tools }: { book: 
   /** The page whose text lies over the canvas: none while a page turns. */
   const [shown, setShown] = useState<Shown | null>(null);
   const [pop, setPop] = useState<Pop | null>(null);
-  const [lookup, setLookup] = useState<string | null>(null);
-  const [translating, setTranslating] = useState<string | null>(null);
+  const [lookup, setLookup] = useState<{ text: string; near: Near } | null>(null);
+  const [translating, setTranslating] = useState<{ text: string; near: Near } | null>(null);
   const [soFar, setSoFar] = useState(false);
   const closeSheets = useCallback(() => (setLookup(null), setTranslating(null), setSoFar(false)), []);
   const [said, setSaid] = useState<string | null>(null);
@@ -745,8 +752,8 @@ export function PdfReader({ book, onInfo, onReady, listen, at, tools }: { book: 
         <PdfViewSheet view={view} onView={pickView} trim={trim} onTrim={setTrim} onArea={() => (setPanel(null), setArea(true))} night={night} onNight={() => setNight(!night)} onClose={() => setPanel(null)} />
       )}
       {area && pdf && <CropDialog pdf={pdf} page={page} start={trim.area ?? shown?.crop ?? { x: 0.08, y: 0.08, w: 0.84, h: 0.84 }} onUse={(a) => (setTrim({ on: true, area: a }), setArea(false))} onClose={closeArea} />}
-      {lookup && <LookupSheet key={lookup} text={lookup} lang={book.language} onClose={closeSheets} />}
-      {translating && <TranslateSheet key={translating} text={translating} bookId={book.id} lang={book.language} onClose={closeSheets} />}
+      {lookup && <LookupSheet key={lookup.text} text={lookup.text} lang={book.language} saving={words ? { bookId: book.id, near: lookup.near } : undefined} onClose={closeSheets} />}
+      {translating && <TranslateSheet key={translating.text} text={translating.text} near={translating.near} canSave={words} bookId={book.id} lang={book.language} onClose={closeSheets} />}
       {soFar && <SoFarSheet bookId={book.id} percent={Math.round((page / total) * 100)} gather={gather} onClose={closeSheets} />}
       {pop && !panelView && (
         <SelectionMenu
@@ -757,7 +764,7 @@ export function PdfReader({ book, onInfo, onReady, listen, at, tools }: { book: 
           onLookup={() => {
             setPanel(null);
             closeSheets();
-            setLookup((pop.kind === 'select' ? pop.picked.text : pop.note.quote).slice(0, 120));
+            setLookup(pickedIn(pop, 120));
             closePop();
           }}
           onTranslate={
@@ -765,7 +772,7 @@ export function PdfReader({ book, onInfo, onReady, listen, at, tools }: { book: 
               ? () => {
                   setPanel(null);
                   closeSheets();
-                  setTranslating(pop.kind === 'select' ? pop.picked.text : pop.note.quote);
+                  setTranslating(pickedIn(pop));
                   closePop();
                 }
               : undefined
