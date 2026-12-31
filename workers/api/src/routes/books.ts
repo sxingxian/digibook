@@ -8,6 +8,7 @@ import { asReader, asUser, type Tx } from '../db';
 import { familyOpen, needFeature } from '../features';
 import { fail, type AppEnv } from '../http';
 import { hostedAccess } from '../plan';
+import { moveInClubs } from './clubs';
 import { takePlace } from './koreader';
 import { driverFor, StorageError, type Part } from '../storage';
 
@@ -368,6 +369,7 @@ bookRoutes.put('/:id/progress', async (c) => {
       .insert(readingProgress)
       .values({ userId: user.id, bookId: id, ...values })
       .onConflictDoUpdate({ target: [readingProgress.userId, readingProgress.bookId], set: values, setWhere: input.age === undefined ? undefined : lt(readingProgress.updatedAt, values.updatedAt) });
+    await moveInClubs(tx, user.id, id, input.progress);
     // On the owner's row, which a family member can't change: theirs follows from the position alone.
     // Reading a book kept for later starts it, and reaching the end finishes it: the status follows from the position again.
     if (input.progress >= 0.995) await tx.update(books).set({ finishedAt: sql`coalesce(${books.finishedAt}, now())` }).where(eq(books.id, id));

@@ -18,6 +18,9 @@ import { SelectionMenu } from '../components/SelectionMenu';
 import { MAX_SIZE, MIN_SIZE, READING_DEFAULTS, TextPanel, THEMES, type ReadingPrefs } from '../components/TextPanel';
 import { BackIcon, BookmarkIcon, CloseIcon, ContentsIcon, HeadphonesIcon, InfoIcon, ReturnIcon, SearchIcon, SoFarIcon, TypeIcon } from '../icons';
 import { sameChapter } from '../lib/audio';
+import { ClubSheet } from '../components/ClubThread';
+import { cutQuote, shareNote, useClub } from '../lib/clubs';
+import { findQuotes } from '../lib/findwords';
 import { cachedBooks, type OpenedBook } from '../lib/books';
 import { placeQuery, placesOf, readPlace, swapFrom } from '../lib/swap';
 import { NOTE_COLORS, type Note, type NoteColor } from '../lib/library';
@@ -81,7 +84,7 @@ interface View extends HTMLElement {
   initTTS(granularity?: string): Promise<void>;
   getSectionFractions(): number[];
   getCFI(index: number, range: Range): string;
-  addAnnotation(a: { value: string; color?: NoteColor | null }, remove?: boolean): Promise<unknown>;
+  addAnnotation(a: { value: string; color?: NoteColor | null; club?: boolean }, remove?: boolean): Promise<unknown>;
   deleteAnnotation(a: { value: string }): Promise<unknown>;
   search(opts: { query: string }): AsyncGenerator<'done' | { progress?: number; label?: string; subitems?: { cfi: string; excerpt: { pre: string; match: string; post: string } }[] }>;
   clearSearch(): void;
@@ -169,10 +172,13 @@ export function EpubReader({
   at,
   tools,
   words,
+  clubs,
 }: {
   tools: Tools | undefined;
   /** Saving words is switched on for this reader. */
   words?: boolean;
+  /** The reader is in a book club. */
+  clubs?: boolean;
   /** Where to open, other than the reader's own place. */
   at: string | null;
   /** The first page is on screen, or there is an error to show in its place. */
@@ -221,19 +227,48 @@ export function EpubReader({
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
   const [pop, setPop] = useState<Pop | null>(null);
-  const [editing, setEditing] = useState<{ quote: string; note: string; save: (text: string) => void } | null>(null);
+  const [editing, setEditing] = useState<{ quote: string; note: string; club?: boolean; save: (text: string) => void } | null>(null);
   const [cfiLib, setCfiLib] = useState<typeof import('foliate-js/epubcfi.js') | null>(null);
   const [lookup, setLookup] = useState<{ text: string; near: Near } | null>(null);
   const [translating, setTranslating] = useState<{ text: string; near: Near } | null>(null);
   const [soFar, setSoFar] = useState(false);
   const [footnote, setFootnote] = useState<Footnote | null>(null);
   const sheet = Boolean(lookup || translating || soFar);
-  const closeSheets = useCallback(() => (setLookup(null), setTranslating(null), setSoFar(false)), []);
+  const closeSheets = useCallback(() => (setLookup(null), setTranslating(null), setSoFar(false), setClubNote(null)), []);
   const [ended, setEnded] = useState(false);
   const [last, setLast] = useState(false); // Scrolled to the end, where no page turn can say so.
   const [said, setSaid] = useState<string | null>(null);
   // Where the reader was before a link, a search result or the contents took them elsewhere.
   const [back, setBack] = useState<{ cfi: string; at: number; turns: number } | null>(null);
+  // What the club marked in this book, found by its words: everyone has their own copy.
+  // shortcut: reads through the whole book to find them, once per visit and again when new ones open.
+  const { club, reload: reloadClub } = useClub(book.id, clubs, loc?.fraction);
+  const [clubNote, setClubNote] = useState<string | null>(null);
+  const marks = useRef(new Map<string, string>());
+  const quoted = club?.notes.filter((n) => n.quote && !club.members.find((p) => p.id === n.by)?.you) ?? [];
+  const quotedKey = quoted.map((n) => n.id).join();
+  useEffect(() => {
+    let live = true;
+    const known = new Set(marks.current.values());
+    const v = viewRef.current;
+    for (const [cfi, id] of marks.current) if (!quoted.some((n) => n.id === id)) (marks.current.delete(cfi), void v?.deleteAnnotation({ value: cfi }));
+    const fresh = quoted.filter((n) => !known.has(n.id));
+    if (fresh.length)
+      void findQuotes(book.file, book.format, fresh.map((n) => ({ quote: n.quote.replace(/…$/, ''), at: n.progress }))).then((places) => {
+        if (!live) return;
+        places.forEach((p, i) => {
+          // On the very words the reader marked too, their own mark stays; the club's note is on its page.
+          // A few common words can stand in many places: far from where they were marked, it is not them.
+          if (!p || Math.abs(p.progress - fresh[i]!.progress) > 0.1 || notesRef.current.some((n) => n.locator === p.locator)) return;
+          marks.current.set(p.locator, fresh[i]!.id);
+          void viewRef.current?.addAnnotation({ value: p.locator, club: true });
+        });
+      }, () => {});
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quotedKey, book]);
   const notesRef = useRef<Note[]>([]);
   notesRef.current = notes;
   const save = useProgressSaver(book.id);
@@ -341,13 +376,22 @@ export function EpubReader({
       // Highlights: drawn on each section's overlay as it loads, and tappable.
       view.addEventListener('create-overlay', () => {
         for (const n of notesRef.current) if (n.kind === 'highlight') void view!.addAnnotation({ value: n.locator, color: n.color });
+        for (const value of marks.current.keys()) void view!.addAnnotation({ value, club: true });
       });
       view.addEventListener('draw-annotation', (e) => {
-        const { draw, annotation } = (e as CustomEvent<{ draw: (f: unknown, o: unknown) => void; annotation: { color?: NoteColor } }>).detail;
+        const { draw, annotation } = (e as CustomEvent<{ draw: (f: unknown, o: unknown) => void; annotation: { color?: NoteColor; club?: boolean } }>).detail;
+        if (annotation.club) return draw(Overlayer.underline, { color: '#FF5533' });
         draw(Overlayer.highlight, { color: NOTE_COLORS[annotation.color ?? 'yellow'] });
       });
       view.addEventListener('show-annotation', (e) => {
         const { value, range } = (e as CustomEvent<{ value: string; range: Range }>).detail;
+        const theirs = marks.current.get(value);
+        if (theirs) {
+          setPop(null);
+          setPanel(null);
+          closeSheets();
+          return setClubNote(theirs);
+        }
         const note = notesRef.current.find((n) => n.locator === value);
         const at = note && range.startContainer.ownerDocument ? placeOver(range, range.startContainer.ownerDocument) : null;
         if (note && at) setPop({ kind: 'note', note, ...at });
@@ -678,6 +722,17 @@ export function EpubReader({
     return () => clearTimeout(t);
   }, [said]);
 
+  /** A passage goes to the club with a few words, or without. */
+  const toClub = (quote: string, note: string, label: string, progress: number) =>
+    setEditing({
+      quote: cutQuote(quote),
+      note: note.slice(0, 1000),
+      club: true,
+      save: (text) => {
+        setEditing(null);
+        shareNote(club!.id, { quote: cutQuote(quote), note: text, label, progress }).then(() => (setSaid('Shared with the club'), reloadClub()), (e: Error) => setSaid(e.message));
+      },
+    });
   const stay = useCallback(() => setEnded(false), []);
   const openPanel = (p: typeof panel) => {
     if (panel === 'search' && p !== 'search') viewRef.current?.clearSearch();
@@ -815,6 +870,7 @@ export function EpubReader({
       {lookup && <LookupSheet key={lookup.text} text={lookup.text} lang={lang} saving={words ? { bookId: book.id, near: lookup.near } : undefined} onClose={closeSheets} />}
       {translating && <TranslateSheet key={translating.text} text={translating.text} near={translating.near} canSave={words} bookId={book.id} lang={lang} onClose={closeSheets} />}
       {soFar && <SoFarSheet bookId={book.id} percent={Math.round((loc?.fraction ?? 0) * 100)} gather={gather} onClose={closeSheets} />}
+      {club && clubNote && <ClubSheet club={club} id={clubNote} onChange={reloadClub} onClose={closeSheets} />}
       {footnote && <FootnoteSheet note={footnote} onClose={() => setFootnote(null)} />}
 
       {pop && (
@@ -845,6 +901,15 @@ export function EpubReader({
             if (pop.kind === 'note') return setPop(null), editNote(pop.note);
             setEditing({ quote: pop.text, note: '', save: (t) => (setEditing(null), void highlight('yellow', t)) });
           }}
+          onShare={
+            club
+              ? () => {
+                  if (pop.kind === 'note') toClub(pop.note.quote, pop.note.note, pop.note.label, pop.note.progress ?? loc?.fraction ?? 0);
+                  else toClub(pop.text, '', loc?.tocItem?.label?.trim() ?? '', loc?.fraction ?? 0);
+                  closePop();
+                }
+              : undefined
+          }
           onRemove={pop.kind === 'note' ? () => void remove(pop.note) : undefined}
         />
       )}

@@ -39,6 +39,11 @@ export const PlansIcon = () => (
     <path d="M3 10h18M7 15h4" />
   </svg>
 );
+export const ReportsIcon = () => (
+  <svg {...P}>
+    <path d="M6 21V4M6 5h11l-2 4 2 4H6" />
+  </svg>
+);
 export const FilesIcon = () => (
   <svg {...P}>
     <path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z" />

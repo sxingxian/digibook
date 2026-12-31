@@ -1,4 +1,4 @@
-import { CopyIcon, DictionaryIcon, PencilIcon, TranslateIcon, TrashIcon } from '../icons';
+import { ClubIcon, CopyIcon, DictionaryIcon, PencilIcon, TranslateIcon, TrashIcon } from '../icons';
 import type { NoteColor } from '../lib/library';
 import { ColorDots } from './ReaderPanels';
 
@@ -11,6 +11,7 @@ export function SelectionMenu({
   onLookup,
   onTranslate,
   onNote,
+  onShare,
   onRemove,
 }: {
   at: { x: number; y: number; below: boolean };
@@ -21,6 +22,8 @@ export function SelectionMenu({
   /** Left out where translation is not switched on. */
   onTranslate?: () => void;
   onNote: () => void;
+  /** When a club reads this book. */
+  onShare?: () => void;
   onRemove?: () => void;
 }) {
   return (
@@ -43,6 +46,11 @@ export function SelectionMenu({
         <button type="button" className="icon" aria-label="Note" title="Note" onClick={onNote}>
           <PencilIcon />
         </button>
+        {onShare && (
+          <button type="button" className="icon" aria-label="Share with the club" title="Share with the club" onClick={onShare}>
+            <ClubIcon />
+          </button>
+        )}
         {onRemove && (
           <button type="button" className="icon" aria-label="Remove highlight" title="Remove highlight" onClick={onRemove}>
             <TrashIcon />

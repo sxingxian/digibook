@@ -1,4 +1,4 @@
-import { annotations, books, catalogues, collectionBooks, collections, connections, familyMembers, readingDays, readingProgress, savedWords, sessions, storageSources, subscriptions, users } from '@digibook/db';
+import { annotations, books, catalogues, clubMembers, clubNotes, collectionBooks, collections, connections, familyMembers, readingDays, readingProgress, savedWords, sessions, storageSources, subscriptions, users } from '@digibook/db';
 import { and, desc, eq, gt, isNull, or } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -35,7 +35,9 @@ meRoutes.get('/', async (c) => {
       )
     : [];
   const invited = family.length > 0 && family.every((f) => !f.userId && f.ownerId !== user.id);
-  return c.json({ user: { ...user, sends, tools: { translate, ai }, features, family: family.length > 0, invited }, plan });
+  // In a club someone else started: the app shows clubs, whoever may start one.
+  const clubs = plan ? (await asUser(db, user.id, (tx) => tx.select({ id: clubMembers.clubId }).from(clubMembers).where(eq(clubMembers.userId, user.id)).limit(1))).length > 0 : false;
+  return c.json({ user: { ...user, sends, tools: { translate, ai }, features, clubs, family: family.length > 0, invited }, plan });
 });
 
 /** Reading defaults for the EPUB reader. Only known keys with sane values are kept. */
@@ -115,6 +117,7 @@ meRoutes.get('/export', async (c) => {
       .where(eq(books.status, 'ready')),
     notes: await tx.select().from(annotations),
     readingTime: await tx.select({ day: readingDays.day, bookId: readingDays.bookId, seconds: readingDays.seconds }).from(readingDays),
+    clubNotes: await tx.select({ clubId: clubNotes.clubId, quote: clubNotes.quote, note: clubNotes.note, label: clubNotes.label, createdAt: clubNotes.createdAt }).from(clubNotes).where(eq(clubNotes.userId, me.id)),
     words: await tx.select({ word: savedWords.word, meaning: savedWords.meaning, sentence: savedWords.sentence, language: savedWords.language, bookId: savedWords.bookId, due: savedWords.due, savedAt: savedWords.createdAt }).from(savedWords),
     catalogues: await tx.select({ name: catalogues.name, url: catalogues.url }).from(catalogues),
     connections: await tx.select({ kind: connections.kind, since: connections.createdAt }).from(connections),
