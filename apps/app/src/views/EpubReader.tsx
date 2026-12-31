@@ -8,7 +8,8 @@ import { ColorDots, NoteEditor, NotesList, SearchPanel, type SearchHit } from '.
 import { Voicebar } from '../components/Voicebar';
 import { BackIcon, BookmarkIcon, CloseIcon, ContentsIcon, HeadphonesIcon, InfoIcon, SearchIcon, TypeIcon } from '../icons';
 import type { OpenedBook } from '../lib/books';
-import { addNote, deleteNote, listNotes, NOTE_COLORS, updateNote, type Note, type NoteColor } from '../lib/library';
+import { NOTE_COLORS, type Note, type NoteColor } from '../lib/library';
+import { addNote, deleteNote, listNotes, updateNote } from '../lib/notes';
 import { PanelView } from '../components/PanelView';
 import { panelAt, panelsOf, type Rect } from '../lib/panels';
 import { attachDrag, canSlide, flip, holding, stopFlip, touches, type Drag, type Side } from '../lib/flip';
@@ -455,7 +456,7 @@ export function EpubReader({
     if (!loc?.cfi || !cfiLib) return;
     if (bookmark) {
       setNotes((x) => x.filter((n) => n.id !== bookmark.id));
-      await deleteNote(bookmark.id).catch(() => setNotes((x) => [...x, bookmark]));
+      await deleteNote(bookmark).catch(() => setNotes((x) => [...x, bookmark]));
       return;
     }
     const created = await addNote({ bookId: book.id, kind: 'bookmark', locator: cfiLib.collapse(loc.cfi), quote: '', note: '', label: loc.tocItem?.label?.trim() ?? '', progress: loc.fraction }).catch(() => null);
@@ -477,14 +478,14 @@ export function EpubReader({
     setPop(null);
     setNotes((x) => x.map((y) => (y.id === n.id ? { ...y, color } : y)));
     void viewRef.current?.addAnnotation({ value: n.locator, color });
-    await updateNote(n.id, { color }).catch(() => {});
+    await updateNote(n, { color }).catch(() => {});
   }
 
   async function remove(n: Note) {
     setPop(null);
     setNotes((x) => x.filter((y) => y.id !== n.id));
     if (n.kind === 'highlight') void viewRef.current?.deleteAnnotation({ value: n.locator });
-    await deleteNote(n.id).catch(() => setNotes((x) => [...x, n]));
+    await deleteNote(n).catch(() => setNotes((x) => [...x, n]));
   }
 
   const editNote = (n: Note) =>
@@ -494,7 +495,7 @@ export function EpubReader({
       save: (text) => {
         setEditing(null);
         setNotes((x) => x.map((y) => (y.id === n.id ? { ...y, note: text } : y)));
-        void updateNote(n.id, { note: text }).catch(() => {});
+        void updateNote(n, { note: text }).catch(() => {});
       },
     });
 

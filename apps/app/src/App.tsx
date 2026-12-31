@@ -5,6 +5,7 @@ import { InstallBar } from './components/InstallBar';
 import { Starting } from './components/Waiting';
 import { LibraryIcon, PlusIcon, ReadingIcon, SearchIcon, SettingsIcon } from './icons';
 import type { PlanState } from './lib/library';
+import { flushNotes } from './lib/notes';
 import { flushProgress } from './lib/offline';
 import { clearPlaces } from './lib/place';
 import { useAppUpdated } from './lib/pwa';
@@ -100,10 +101,13 @@ export function App() {
       .catch(() => setMeState(cachedMe()));
   }, [session?.session.id]);
 
-  // Reading positions saved while offline go up when the connection is back.
+  // Reading positions, highlights and bookmarks saved while offline go up when the connection is back. `me` is the
+  // server's answer to who is signed in, so one reader's changes never go up as another's.
   useEffect(() => {
-    if (online && session) void flushProgress();
-  }, [online, session?.session.id]);
+    if (!online || !session || me?.id !== session.user.id) return;
+    void flushProgress();
+    void flushNotes().catch(() => {});
+  }, [online, session?.session.id, me?.id]);
 
   useEffect(() => {
     if (isPending || offlineMe) return;

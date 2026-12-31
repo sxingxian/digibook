@@ -59,7 +59,7 @@ noteRoutes.get('/', async (c) => {
 });
 
 noteRoutes.post('/', async (c) => {
-  const input = await json(c, z.object({ bookId: z.uuid(), kind: z.enum(['bookmark', 'highlight']), ...noteFields }));
+  const input = await json(c, z.object({ id: z.uuid().optional(), bookId: z.uuid(), kind: z.enum(['bookmark', 'highlight']), ...noteFields }));
   const user = me(c);
   const row = await asUser(c.get('db'), user.id, async (tx) => {
     const [book] = await tx.select({ id: books.id }).from(books).where(and(eq(books.id, input.bookId), eq(books.status, 'ready'))).limit(1);
@@ -69,8 +69,12 @@ noteRoutes.post('/', async (c) => {
     const [created] = await tx
       .insert(annotations)
       .values({ ...input, userId: user.id, color: input.kind === 'highlight' ? (input.color ?? 'yellow') : null, progress: input.progress ?? null })
+      .onConflictDoNothing({ target: annotations.id })
       .returning(noteColumns);
-    return created;
+    if (created) return created;
+    // The app makes the id, and sends again when an answer got lost: the note is already here. Another reader's is not visible.
+    const [mine] = await tx.select(noteColumns).from(annotations).where(eq(annotations.id, input.id!)).limit(1);
+    return mine ?? fail(409, 'taken', 'Not saved. Try again.');
   });
   return c.json({ note: row }, 201);
 });
