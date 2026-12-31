@@ -828,6 +828,71 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     expect(await list(owner)).toEqual([]);
   });
 
+  it('keeps audiobooks on the reader\'s own storage and serves them piece by piece', async () => {
+    const { chunkSize: CS } = (await (await call('app', `/api/books/${bookId}/key`, { cookie: owner })).json()) as { chunkSize: number };
+    const size = CS + 1000;
+    const start = (cookie: string, sourceId: string, more: object = {}) =>
+      call('app', '/api/books', { ...json({ format: 'm4b', title: 'Heard', size, sourceId, audio: { duration: 3600.5, chapters: [{ title: 'One', start: 0 }, { title: 'Two', start: 1800 }], ebookId: bookId }, ...more }), cookie });
+    const hosted = (await hostedId(owner)).id;
+    expect((await start(owner, hosted)).status).toBe(403);
+    await call('admin', '/admin/api/admin/settings/features', { method: 'PUT', body: JSON.stringify({ audio: 'everyone' }), cookie: admin, access: 'owner@example.com' });
+    expect(await (await start(owner, hosted)).json()).toMatchObject({ error: 'own_storage' });
+
+    // A small S3 to stand in for the reader's own.
+    const files = new Map<string, Uint8Array>();
+    const parts: Uint8Array[] = [];
+    const ranges: (string | null)[] = [];
+    const before = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo, init?: RequestInit) => {
+      const r = new Request(input, init);
+      const u = new URL(r.url);
+      if (u.hostname !== 'nas.example.com') return before(input, init);
+      if (r.method === 'POST' && u.searchParams.has('uploads')) return (parts.length = 0), new Response('<UploadId>u1</UploadId>');
+      if (r.method === 'PUT') return (parts[Number(u.searchParams.get('partNumber')) - 1] = new Uint8Array(await r.arrayBuffer())), new Response('', { headers: { ETag: '"e"' } });
+      if (r.method === 'POST') return files.set(u.pathname, new Uint8Array(await new Blob(parts as Uint8Array<ArrayBuffer>[]).arrayBuffer())), new Response('<ok/>');
+      if (r.method === 'DELETE') return files.delete(u.pathname), new Response(null, { status: 204 });
+      ranges.push(r.headers.get('Range'));
+      const m = /bytes=(\d+)-(\d+)/.exec(r.headers.get('Range') ?? '');
+      const all = files.get(u.pathname)!;
+      return new Response((m ? all.slice(Number(m[1]), Number(m[2]) + 1) : all) as Uint8Array<ArrayBuffer>, { status: m ? 206 : 200 });
+    }) as typeof fetch;
+    try {
+      const add = await call('app', '/api/storage', { ...json({ name: 'NAS', endpoint: 'https://nas.example.com', bucket: 'books', accessKeyId: 'key', secretAccessKey: 'secretsecret' }), cookie: owner });
+      expect(add.status, await add.clone().text()).toBe(201);
+      const nas = ((await add.json()) as { id: string }).id;
+      expect((await start(owner, nas, { audio: undefined })).status).toBe(400); // Sound without its length and chapters.
+      expect((await start(owner, nas, { format: 'epub' })).status).toBe(400);
+      expect((await start(owner, nas, { audio: { duration: 1, chapters: [{ title: 'x', start: 0 }], ebookId: crypto.randomUUID() } })).status).toBe(404);
+      const up = await start(owner, nas);
+      expect(up.status, await up.clone().text()).toBe(201);
+      const { id } = (await up.json()) as { id: string };
+      const sealed = [new Uint8Array(CS + 16).fill(1), new Uint8Array(1016).fill(2)];
+      for (const [i, body] of sealed.entries()) expect((await call('app', `/api/books/${id}/parts/${i + 1}`, { method: 'PUT', body, cookie: owner, headers: { 'Content-Length': String(body.length) } })).status).toBe(200);
+      expect((await call('app', `/api/books/${id}/complete`, { ...json({}), cookie: owner })).status).toBe(200);
+
+      ranges.length = 0;
+      const last = await call('app', `/api/books/${id}/file?chunk=1`, { cookie: owner });
+      expect(new Uint8Array(await last.arrayBuffer())).toEqual(sealed[1]);
+      expect(ranges).toEqual([`bytes=${CS + 16}-${CS + 16 + 1015}`]);
+      for (const bad of ['2', '-1', 'x', '1.5', '']) expect((await call('app', `/api/books/${id}/file?chunk=${bad}`, { cookie: owner })).status, bad).toBe(400);
+      expect((await call('app', `/api/books/${id}/file?chunk=0`, { cookie: reader })).status).toBe(404);
+      expect((await call('app', `/api/books/${id}/file?chunk=0`)).status).toBe(401);
+
+      const info = async () => ((await (await call('app', `/api/books/${id}/key`, { cookie: owner })).json()) as { audio: { duration: number; chapters: object[]; ebookId: string | null } }).audio;
+      expect(await info()).toEqual({ duration: 3600.5, chapters: [{ title: 'One', start: 0 }, { title: 'Two', start: 1800 }], ebookId: bookId });
+      const link = (ebookId: string | null, cookie = owner) => call('app', `/api/books/${id}`, { method: 'PATCH', body: JSON.stringify({ ebookId }), cookie });
+      expect((await link(id)).status).toBe(400); // Not to itself.
+      expect((await link(null, reader)).status).toBe(404);
+      expect((await link(null)).status).toBe(200);
+      expect((await info()).ebookId).toBeNull();
+      expect((await call('app', `/api/books/${id}`, { method: 'DELETE', cookie: owner })).status).toBe(200);
+      expect(files.size).toBe(0);
+      await call('app', `/api/storage/${nas}`, { method: 'DELETE', cookie: owner });
+    } finally {
+      globalThis.fetch = before;
+    }
+  });
+
   describe('translation and AI help', () => {
     const post = (path: string, body: object, cookie: string) => call('app', path, { ...json(body), cookie });
     const set = (body: object) => call('admin', '/admin/api/admin/settings/help', { method: 'PUT', body: JSON.stringify(body), cookie: admin, access: 'owner@example.com' });
@@ -931,6 +996,6 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     expect(r.status).toBe(200);
     expect((env.BOOKS as unknown as { objects: Map<string, Uint8Array> }).objects.size).toBe(0);
     const [ev] = await sql`select count(*)::int as n from audit_events where action in ('book.upload', 'book.delete')`;
-    expect(ev!.n).toBe(2);
+    expect(ev!.n).toBe(4); // This book and the audiobook.
   });
 });

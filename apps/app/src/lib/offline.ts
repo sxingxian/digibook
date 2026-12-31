@@ -40,10 +40,15 @@ export interface OfflineRecord {
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB, 2);
+    const req = indexedDB.open(DB, 3);
     req.onupgradeneeded = (e) => {
       if (e.oldVersion < 1) req.result.createObjectStore(STORE, { keyPath: 'id' }).createIndex('user', 'userId');
       if (e.oldVersion < 2) req.result.createObjectStore(NOTES, { keyPath: 'bookId' });
+      if (e.oldVersion < 3) {
+        // Audiobooks (lib/listen): the key, and the encrypted pieces one by one.
+        req.result.createObjectStore('audio', { keyPath: 'id' });
+        req.result.createObjectStore('audiochunks', { keyPath: ['id', 'i'] });
+      }
     };
     // Another tab still has the old version open. Waiting for it could take forever.
     req.onblocked = () => reject(new Error('blocked'));
@@ -106,11 +111,21 @@ export async function listOffline(userId: string): Promise<Map<string, number>> 
     };
     req.onerror = () => resolve();
   });
+  const audio = await new Promise<{ id: string; userId: string; kept: boolean; expiresAt: number }[]>((resolve) => {
+    const req = db.transaction('audio').objectStore('audio').getAll();
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => resolve([]);
+  });
+  for (const a of audio) if (a.kept && a.userId === userId && a.expiresAt > Date.now()) out.set(a.id, a.expiresAt);
   db.close();
   return out;
 }
 
-export const removeOffline = (id: string) => run('readwrite', (s) => s.delete(id)).then(() => undefined);
+export async function removeOffline(id: string): Promise<void> {
+  await run('readwrite', (s) => s.delete(id));
+  await transact('audio', 'readwrite', (s) => s.delete(id));
+  await transact('audiochunks', 'readwrite', (s) => s.delete(IDBKeyRange.bound([id, 0], [id, Infinity])));
+}
 
 /** Sign-out: no copy of any book stays on the device. */
 export async function clearOffline(): Promise<void> {

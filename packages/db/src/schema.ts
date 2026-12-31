@@ -160,7 +160,7 @@ export const storageSources = pgTable('storage_sources', {
   createdAt: ts('created_at').notNull().defaultNow(),
 });
 
-export const BOOK_FORMATS = ['epub', 'pdf', 'cbz', 'mobi', 'azw3', 'fb2'] as const;
+export const BOOK_FORMATS = ['epub', 'pdf', 'cbz', 'mobi', 'azw3', 'fb2', 'm4b', 'mp3'] as const;
 
 export const books = pgTable('books', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -230,6 +230,14 @@ export const readingDays = pgTable(
   },
   (t) => [primaryKey({ columns: [t.userId, t.day, t.bookId] })],
 );
+
+export const audiobooks = pgTable('audiobooks', {
+  bookId: uuid('book_id').primaryKey().references(() => books.id, { onDelete: 'cascade' }),
+  ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  duration: real('duration').notNull(),
+  chapters: jsonb('chapters').$type<{ title: string; start: number }[]>().notNull().default([]),
+  ebookId: uuid('ebook_id').references(() => books.id, { onDelete: 'set null' }),
+});
 
 /** Saved words. `card` is ts-fsrs's state: only the API reads and writes it. */
 export const savedWords = pgTable('saved_words', {

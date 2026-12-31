@@ -6,7 +6,7 @@ import { Cover } from '../components/Cover';
 import { BackIcon, CheckIcon } from '../icons';
 import { cachedBooks, listBooks, openBook, type Book } from '../lib/books';
 import { findQuotes, type Place } from '../lib/findwords';
-import { ACCEPT } from '../lib/formats';
+import { ACCEPT, isAudio } from '../lib/formats';
 import { bookFor, clipId, readKindleFile, type ClippedBook } from '../lib/kindle';
 import { link } from '../router';
 import { QueueItem, useUploads } from './Upload';
@@ -24,10 +24,10 @@ const placed = (r: Row) => r.places?.filter(Boolean).length ?? 0;
 
 /** The move from a Kindle: books first, then the highlights that belong in them. */
 export function Kindle({ me }: { me: Me }) {
-  const uploads = useUploads();
+  const uploads = useUploads(me);
   const [books, setBooks] = useState<Book[]>(() => cachedBooks() ?? []);
   const added = uploads.items.filter((i) => i.state === 'added').length;
-  useEffect(() => void listBooks().then(setBooks, () => {}), [added]);
+  useEffect(() => void listBooks().then((all) => setBooks(all.filter((b) => !isAudio(b.format))), () => {}), [added]);
 
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -48,7 +48,7 @@ export function Kindle({ me }: { me: Me }) {
     setError(null);
     const found = await readKindleFile(file).catch(() => []);
     if (!found.length) return setError('No highlights found in this file. Choose My Clippings.txt, or the HTML file the Kindle app exports.');
-    const library = await listBooks().catch(() => books);
+    const library = (await listBooks().catch(() => books)).filter((b) => !isAudio(b.format));
     const next = found.map((clipped): Row => ({ clipped, book: bookFor(clipped, library), state: 'idle' })).sort((a, b) => Number(Boolean(b.book)) - Number(Boolean(a.book)));
     setRows(next);
     // One at a time: each book is downloaded and read on this device.

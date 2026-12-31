@@ -2,7 +2,8 @@ import { api, ApiError } from '@digibook/ui';
 import { chunkCount, importBookKey, openFile, sealChunk, toB64 } from './bookcrypto';
 import { flushProgress, getOffline, pendingProgress, queueProgress, saveOffline } from './offline';
 import { fileHash } from './filehash';
-import { FORMATS, type Format } from './formats';
+import { FORMATS, isAudio, type Format } from './formats';
+import type { AudioInfo } from './audio';
 import { listNotes } from './notes';
 
 export type Status = 'to_read' | 'reading' | 'finished';
@@ -25,6 +26,9 @@ export interface Book {
   locator: string | null;
   device: string | null;
   readAt: string | null;
+  /** Audiobooks: seconds, and the ebook of the same work. */
+  duration?: number | null;
+  ebookId?: string | null;
 }
 
 export interface Source {
@@ -60,7 +64,7 @@ export function nextInSeries(book: { id: string; series?: string | null; seriesI
   const later = all.filter((b) => b.id !== book.id && sameSeries(b.series, book.series) && b.seriesIndex !== null && b.seriesIndex > book.seriesIndex!);
   return later.sort((a, b) => a.seriesIndex! - b.seriesIndex!)[0] ?? null;
 }
-export const updateBook = (id: string, patch: Partial<Pick<Book, 'title' | 'authors' | 'series' | 'seriesIndex' | 'readingStatus'>>) => api(`/books/${id}`, { method: 'PATCH', body: patch });
+export const updateBook = (id: string, patch: Partial<Pick<Book, 'title' | 'authors' | 'series' | 'seriesIndex' | 'readingStatus' | 'ebookId'>>) => api(`/books/${id}`, { method: 'PATCH', body: patch });
 
 /** The library, and a copy kept for when the device is offline (titles only; files stay encrypted). */
 export const listBooks = () =>
@@ -117,13 +121,13 @@ async function putPart(id: string, n: number, body: ArrayBuffer, onSent: (bytes:
 /** Encrypts and uploads one checked book, part by part. `onProgress` gets 0 to 1; at 1 every part is stored and only the finishing is left. Cleans up if anything fails. */
 export async function uploadBook(
   file: File,
-  meta: { format: Format; title: string; authors: string; language?: string; series?: string; seriesIndex?: number; cover?: Blob },
+  meta: { format: Format; title: string; authors: string; language?: string; series?: string; seriesIndex?: number; cover?: Blob; audio?: AudioInfo & { ebookId?: string | null } },
   sourceId: string,
   onProgress: (fraction: number) => void,
 ): Promise<string> {
   const start = await api<{ id: string; key: string; nonce: string; chunkSize: number; parts: number }>('/books', {
     method: 'POST',
-    body: { format: meta.format, title: meta.title, authors: meta.authors, language: meta.language, series: meta.series, seriesIndex: meta.seriesIndex, size: file.size, sourceId, fileHash: await fileHash(file) },
+    body: { format: meta.format, title: meta.title, authors: meta.authors, language: meta.language, series: meta.series, seriesIndex: meta.seriesIndex, audio: meta.audio, size: file.size, sourceId, fileHash: await fileHash(file) },
   });
   try {
     const key = await importBookKey(start.key, start.nonce, start.chunkSize, 'encrypt');
@@ -228,6 +232,8 @@ export async function openBook(id: string, userId: string, on: { onInfo?: (info:
   }
   const info = meta ?? copy!.meta;
   on.onInfo?.({ format: info.format, title: info.title, authors: info.authors, hasCover: info.hasCover, size: info.size, locator: info.locator, progress: info.progress }, Boolean(copy));
+  // An audiobook is played piece by piece (lib/listen), never downloaded whole to look at.
+  if (isAudio(info.format)) throw new ApiError(409, 'audio', 'This is an audiobook.');
   const pending = pendingProgress(id);
   const key = copy ? copy.key : await importBookKey(meta!.key, meta!.nonce, meta!.chunkSize, 'decrypt');
   const cipher = copy ? copy.cipher : await downloadCipher(id, meta!.size + chunkCount(meta!.size, meta!.chunkSize) * 16, on.onProgress, on.signal);

@@ -1,17 +1,20 @@
 import { api, ApiError, formatBytes, formatDateTime, Working } from '@digibook/ui';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CloseIcon } from '../icons';
-import { keepOffline, openBook, STATUSES, statusOf, updateBook, type OpenedBook, type Status } from '../lib/books';
+import { minutes } from '../views/Reading';
+import { inPages, isAudio } from '../lib/formats';
+import { keepAudio, wholeAudio } from '../lib/listen';
+import { cachedBooks, keepOffline, openBook, STATUSES, statusOf, updateBook, type OpenedBook, type Status } from '../lib/books';
 import { createCollection, download, fileName, listCollections, setInCollection, type Collection } from '../lib/library';
 import { removeNotes } from '../lib/notes';
-import { getOffline, OFFLINE_DAYS, removeOffline } from '../lib/offline';
+import { listOffline, OFFLINE_DAYS, removeOffline } from '../lib/offline';
 import { removePlace } from '../lib/place';
 import { ofBytes } from '../lib/wait';
 import { Progress } from './Bits';
 import { Cover } from './Cover';
 
 /** The file is there when the book is open; from the library it is fetched only if asked for. */
-type Details = Pick<OpenedBook, 'id' | 'format' | 'title' | 'authors' | 'hasCover' | 'source' | 'createdAt' | 'progress' | 'size' | 'series' | 'seriesIndex' | 'readingStatus'> & { file?: File };
+type Details = Pick<OpenedBook, 'id' | 'format' | 'title' | 'authors' | 'hasCover' | 'source' | 'createdAt' | 'progress' | 'size' | 'series' | 'seriesIndex' | 'readingStatus'> & { file?: File; audio?: { duration: number; ebookId: string | null } | null };
 
 /** Book details: title, authors, series, tags, reading status, offline copy, download, delete. */
 export function BookDialog({
@@ -20,12 +23,14 @@ export function BookDialog({
   onClose,
   onSaved,
   onDeleted,
+  onLink,
 }: {
   book: Details;
   userId: string;
   onClose: () => void;
   onSaved: (p: { title: string; authors: string; series: string | null; seriesIndex: number | null; readingStatus: Status | null }) => void;
   onDeleted: () => void;
+  onLink?: (ebookId: string | null) => void;
 }) {
   const [title, setTitle] = useState(book.title);
   const [authors, setAuthors] = useState(book.authors);
@@ -40,12 +45,14 @@ export function BookDialog({
   const [busy, setBusy] = useState(false);
   const [fetching, setFetching] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [ebook, setEbook] = useState(book.audio?.ebookId ?? '');
+  const [ebooks] = useState(() => (book.audio ? (cachedBooks() ?? []).filter((b) => !isAudio(b.format) && !inPages(b.format)).sort((a, b) => a.title.localeCompare(b.title)) : []));
   const first = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     first.current?.focus();
     void listCollections().then(setCollections, () => setCollections([]));
-    void getOffline(book.id, userId).then((r) => setOfflineUntil(r?.expiresAt ?? null), () => {});
+    void listOffline(userId).then((all) => setOfflineUntil(all.get(book.id) ?? null), () => {});
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     addEventListener('keydown', esc);
     return () => removeEventListener('keydown', esc);
@@ -68,7 +75,8 @@ export function BookDialog({
         // Left alone, it goes on following the reading position.
         readingStatus: status === statusOf(book) ? (book.readingStatus ?? null) : status,
       };
-      await updateBook(book.id, patch);
+      await updateBook(book.id, book.audio && ebook !== (book.audio.ebookId ?? '') ? { ...patch, ebookId: ebook || null } : patch);
+      if (book.audio) onLink?.(ebook || null);
       onSaved(patch);
       onClose();
     } catch (err) {
@@ -106,7 +114,7 @@ export function BookDialog({
     }
     setSaving(0);
     try {
-      await keepOffline(book.id, userId, setSaving);
+      await (book.audio ? keepAudio : keepOffline)(book.id, userId, setSaving);
       setOfflineUntil(Date.now() + OFFLINE_DAYS * 86400_000);
     } catch (err) {
       fail(err, 'This book could not be kept offline. Your browser may be out of space.');
@@ -134,7 +142,7 @@ export function BookDialog({
     setError(null);
     setFetching(0);
     try {
-      download(book.file ?? (await openBook(book.id, userId, { onProgress: setFetching })).file, fileName(title || book.title, book.format));
+      download(book.audio ? (await wholeAudio(book.id, userId, setFetching)).file : book.file ?? (await openBook(book.id, userId, { onProgress: setFetching })).file, fileName(title || book.title, book.format));
     } catch (err) {
       fail(err, 'Not downloaded. Try again.');
     } finally {
@@ -155,6 +163,7 @@ export function BookDialog({
           <Cover book={book} ribbon={false} />
           <p className="meta">
             {book.format.toUpperCase()}, {formatBytes(book.size)}
+            {book.audio && `, ${minutes(book.audio.duration / 60)}`}
             <br />
             {book.source}, encrypted
             <br />
@@ -180,6 +189,20 @@ export function BookDialog({
             <input id="bd-n" className="input" inputMode="decimal" maxLength={8} disabled={!series.trim()} value={number} onChange={(e) => setNumber(e.target.value.replace(/[^\d.,]/g, ''))} />
           </div>
         </div>
+
+        {book.audio && ebooks.length > 0 && (
+          <div className="field">
+            <label htmlFor="bd-e">Ebook of the same book</label>
+            <select id="bd-e" className="input" value={ebook} onChange={(e) => setEbook(e.target.value)}>
+              <option value="">None</option>
+              {ebooks.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.title}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         <fieldset className="cols">
           <legend>Status</legend>
@@ -226,7 +249,7 @@ export function BookDialog({
                 ? `Downloading, ${ofBytes(saving, book.size)}`
                 : offlineUntil
                   ? `Opens without a connection until ${new Date(offlineUntil).toLocaleDateString()}.`
-                  : `Read without a connection for ${OFFLINE_DAYS} days. The copy stays encrypted.`}
+                  : `${book.audio ? 'Listen' : 'Read'} without a connection for ${OFFLINE_DAYS} days. The copy stays encrypted.`}
             </span>
             {saving !== null && <Progress value={saving} label="Downloading" />}
           </div>

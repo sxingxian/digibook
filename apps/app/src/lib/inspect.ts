@@ -4,6 +4,7 @@
  * Files only ever open for their owner, in a reader that runs no book scripts, so these checks protect the reader from
  * broken or hostile files; the server only stores ciphertext.
  */
+import { inspectAudio, isAudioFile, type AudioInfo } from './audio';
 import { comicPages, readComicInfo } from './comic';
 import { OPENS, type Format } from './formats';
 import { loadPdf } from './pdf';
@@ -14,7 +15,7 @@ import { openZip, zipProblem } from './zipcheck';
 export const MAX_BOOK_BYTES = 500_000_000;
 
 export type Inspection =
-  | { ok: true; format: Format; title: string; authors: string; language?: string; series?: string; seriesIndex?: number; cover?: Blob; /** What to keep, when it isn't the file as given. */ file?: File }
+  | { ok: true; audio?: AudioInfo; format: Format; title: string; authors: string; language?: string; series?: string; seriesIndex?: number; cover?: Blob; /** What to keep, when it isn't the file as given. */ file?: File }
   | { ok: false; reason: string };
 
 const REASONS = {
@@ -41,8 +42,15 @@ const no = (reason: string): Inspection => ({ ok: false, reason });
 // Font obfuscation is not DRM: it only scrambles embedded fonts, and every reader undoes it.
 const FONT_OBFUSCATION = new Set(['http://www.idpf.org/2008/embedding', 'http://ns.adobe.com/pdf/enc#RC']);
 
+/** Several files are the parts of one audiobook. */
+export async function inspectParts(files: File[]): Promise<Inspection> {
+  const r = await inspectAudio(files);
+  return r.ok ? { ...r, cover: r.cover ? await shrinkCover(r.cover) : undefined } : no(r.reason);
+}
+
 export async function inspectBook(file: File): Promise<Inspection> {
   if (file.size === 0) return no(REASONS.empty);
+  if (isAudioFile(file)) return inspectParts([file]);
   if (file.size > MAX_BOOK_BYTES) return no(REASONS.size);
   const head = new Uint8Array(await file.slice(0, 1024).arrayBuffer());
   if (head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04) return inspectZip(file);
