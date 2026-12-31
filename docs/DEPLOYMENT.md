@@ -248,9 +248,9 @@ Once a day the API Worker cleans up unfinished uploads, tests up to three reader
 
 digibook uses no Cloudflare cron triggers (Workers Free allows only 5 per account). Instead, the first visit to the app, admin portal or landing page after 24 hours starts the run in the background, after that visitor's page has loaded. With no visitors for a day, the run waits for the next one, which is fine: nothing in it is urgent. `digibook-api` → **Settings → Triggers** should list no cron schedules.
 
-## Readium LCP books
+## Books with DRM
 
-Not available yet, by design. Reading LCP-protected EPUBs needs a production certificate and the LCP library from EDRLab (edrlab.org), licensed per app, plus a security review on their side. Until then digibook refuses LCP books at upload with a plain message, and it never removes or bypasses DRM. Admin → Settings shows this as **Not available**. When the licence is in hand, it is a separate piece of work.
+digibook refuses protected books at upload with a plain message, Readium LCP books included, and never removes or bypasses DRM. EDRLab does not license LCP for web apps.
 
 ## Upgrading a deployment made before book uploads
 

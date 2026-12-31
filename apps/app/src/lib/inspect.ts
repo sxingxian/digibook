@@ -30,7 +30,7 @@ const REASONS = {
   zipBomb: 'This file unpacks to far more than its size, so it was not added.',
   adobe: 'This book is protected by Adobe DRM, which only Adobe-licensed apps can open. Get the DRM-free edition from your store.',
   apple: 'This book is protected by Apple Books DRM and only opens in Apple Books.',
-  lcp: 'This book is protected with Readium LCP. LCP books will open in digibook with the Plus plan, coming soon.',
+  lcp: "This book is protected with Readium LCP. digibook can't open those. Get the DRM-free edition from your store.",
   otherDrm: "This book is encrypted with DRM digibook can't open. Get the DRM-free edition from your store.",
   pdfPassword: 'This PDF needs a password to open. Save a copy without the password and upload that.',
   unreadable: "We couldn't read this book. It may be damaged.",

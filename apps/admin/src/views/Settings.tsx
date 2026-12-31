@@ -434,19 +434,6 @@ export function Settings({ me }: { me: Me }) {
             <span>Keys live as encrypted secrets on the API Worker in Cloudflare. They are never shown here or sent to the browser.</span>
           </div>
         </div>
-
-        <div className="panel off" aria-disabled="true">
-          <div className="ph">
-            <h2>Readium LCP books</h2>
-            <span className="pill">Not available</span>
-          </div>
-          <div className="pb">
-            <p className="meta">
-              Opening LCP-protected EPUBs needs a production certificate and the LCP library from EDRLab, which they license per app. Until digibook has
-              that licence, LCP books are refused at upload with a clear message, and no other DRM is removed or bypassed.
-            </p>
-          </div>
-        </div>
       </div>
     </section>
   );
