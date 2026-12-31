@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { asUser } from '../db';
 import { fail, type AppEnv } from '../http';
 
-/** Bookmarks, highlights and notes (/notes), and collections (/collections). Every query runs under row-level security. */
+/** Bookmarks, highlights and notes (/notes), and tags (/collections, their name in the database). Every query runs under row-level security. */
 type C = Context<AppEnv>;
 const me = (c: C) => c.get('me')!.user;
 
@@ -155,7 +155,7 @@ collectionRoutes.get('/', async (c) => {
 
 const uniqueName = (err: unknown): never => {
   const e = err as { code?: string; cause?: { code?: string } };
-  if (e?.code === '23505' || e?.cause?.code === '23505') fail(409, 'exists', 'You already have a collection with that name.');
+  if (e?.code === '23505' || e?.cause?.code === '23505') fail(409, 'exists', 'You already have a tag with that name.');
   throw err;
 };
 
@@ -164,7 +164,7 @@ collectionRoutes.post('/', async (c) => {
   const user = me(c);
   const row = await asUser(c.get('db'), user.id, async (tx) => {
     const [count] = await tx.select({ n: sql<number>`count(*)::int` }).from(collections);
-    if ((count?.n ?? 0) >= MAX_COLLECTIONS) fail(409, 'too_many', `You can have up to ${MAX_COLLECTIONS} collections.`);
+    if ((count?.n ?? 0) >= MAX_COLLECTIONS) fail(409, 'too_many', `You can have up to ${MAX_COLLECTIONS} tags.`);
     const [created] = await tx.insert(collections).values({ ownerId: user.id, name }).returning({ id: collections.id, name: collections.name });
     return created!;
   }).catch(uniqueName);

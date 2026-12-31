@@ -93,7 +93,7 @@ meRoutes.get('/export', async (c) => {
   const [account] = await db.select({ email: users.email, name: users.name, theme: users.theme, readingPrefs: users.readingPrefs, createdAt: users.createdAt }).from(users).where(eq(users.id, me.id));
   const data = await asUser(db, me.id, async (tx) => ({
     books: await tx
-      .select({ id: books.id, title: books.title, authors: books.authors, format: books.format, language: books.language, sizeBytes: books.sizeBytes, addedAt: books.createdAt, storage: storageSources.name, position: readingProgress.locator, progress: readingProgress.progress })
+      .select({ id: books.id, title: books.title, authors: books.authors, format: books.format, language: books.language, series: books.series, seriesIndex: books.seriesIndex, readingStatus: books.readingStatus, sizeBytes: books.sizeBytes, addedAt: books.createdAt, storage: storageSources.name, position: readingProgress.locator, progress: readingProgress.progress })
       .from(books)
       .innerJoin(storageSources, eq(storageSources.id, books.sourceId))
       .leftJoin(readingProgress, and(eq(readingProgress.bookId, books.id), eq(readingProgress.userId, me.id)))

@@ -1,5 +1,5 @@
-import { books, readingProgress, storageSources } from '@digibook/db';
-import { and, desc, eq, lt, sql } from 'drizzle-orm';
+import { BOOK_FORMATS, books, readingProgress, storageSources } from '@digibook/db';
+import { and, desc, eq, lt, or, sql } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { audit } from '../audit';
@@ -62,6 +62,9 @@ bookRoutes.get('/', async (c) => {
         format: books.format,
         title: books.title,
         authors: books.authors,
+        series: books.series,
+        seriesIndex: books.seriesIndex,
+        readingStatus: books.readingStatus,
         sizeBytes: books.sizeBytes,
         hasCover: sql<boolean>`${books.cover} is not null`,
         createdAt: books.createdAt,
@@ -106,8 +109,14 @@ bookRoutes.get('/:id/cover', async (c) => {
 
 // ===== Upload: start, parts, finish =====
 
+const seriesFields = {
+  series: z.string().trim().max(200).nullable().transform((s) => s || null).optional(),
+  seriesIndex: z.number().min(0).max(100_000).nullable().optional(),
+};
+
 const startSchema = z.object({
-  format: z.enum(['epub', 'pdf']),
+  ...seriesFields,
+  format: z.enum(BOOK_FORMATS),
   title: z.string().trim().min(1).max(500),
   authors: z.string().trim().max(500).default(''),
   language: z.string().trim().max(35).optional(),
@@ -146,6 +155,8 @@ bookRoutes.post('/', async (c) => {
       title: input.title,
       authors: input.authors,
       language: input.language || null,
+      series: input.series ?? null,
+      seriesIndex: input.series ? (input.seriesIndex ?? null) : null,
       sizeBytes: input.size,
       chunkSize: CHUNK,
       dekWrapped: key.wrapped,
@@ -246,6 +257,9 @@ bookRoutes.get('/:id/key', async (c) => {
     format: book.format,
     title: book.title,
     authors: book.authors,
+    series: book.series,
+    seriesIndex: book.seriesIndex,
+    readingStatus: book.readingStatus,
     language: book.language,
     hasCover: book.cover !== null,
     source: source.name,
@@ -277,6 +291,13 @@ bookRoutes.put('/:id/progress', async (c) => {
       .insert(readingProgress)
       .values({ userId: user.id, bookId: id, ...values })
       .onConflictDoUpdate({ target: [readingProgress.userId, readingProgress.bookId], set: values, setWhere: input.age === undefined ? undefined : lt(readingProgress.updatedAt, values.updatedAt) });
+    // Reading a book kept for later starts it, and reaching the end finishes it: the status follows from the position again.
+    if (input.progress > 0) {
+      await tx
+        .update(books)
+        .set({ readingStatus: null })
+        .where(and(eq(books.id, id), or(eq(books.readingStatus, 'to_read'), and(eq(books.readingStatus, 'reading'), sql`${input.progress} >= 0.995`))));
+    }
   });
   return c.json({ ok: true });
 });
@@ -285,7 +306,8 @@ bookRoutes.put('/:id/progress', async (c) => {
 
 bookRoutes.patch('/:id', async (c) => {
   const id = bookId(c);
-  const input = await json(c, z.object({ title: z.string().trim().min(1).max(500).optional(), authors: z.string().trim().max(500).optional() }).strict());
+  const input = await json(c, z.object({ title: z.string().trim().min(1).max(500).optional(), authors: z.string().trim().max(500).optional(), ...seriesFields, readingStatus: z.enum(['to_read', 'reading', 'finished']).nullable().optional() }).strict());
+  if (input.series === null) input.seriesIndex = null;
   await asUser(c.get('db'), me(c).id, async (tx) => {
     await loadBook(tx, id);
     await tx.update(books).set(input).where(eq(books.id, id));

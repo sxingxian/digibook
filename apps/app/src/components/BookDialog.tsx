@@ -1,7 +1,7 @@
 import { api, ApiError, formatBytes, formatDateTime, Working } from '@digibook/ui';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CloseIcon } from '../icons';
-import { keepOffline, openBook, type OpenedBook } from '../lib/books';
+import { keepOffline, openBook, STATUSES, statusOf, updateBook, type OpenedBook, type Status } from '../lib/books';
 import { createCollection, download, fileName, listCollections, setInCollection, type Collection } from '../lib/library';
 import { removeNotes } from '../lib/notes';
 import { getOffline, OFFLINE_DAYS, removeOffline } from '../lib/offline';
@@ -11,9 +11,9 @@ import { Progress } from './Bits';
 import { Cover } from './Cover';
 
 /** The file is there when the book is open; from the library it is fetched only if asked for. */
-type Details = Pick<OpenedBook, 'id' | 'format' | 'title' | 'authors' | 'hasCover' | 'source' | 'createdAt' | 'progress' | 'size'> & { file?: File };
+type Details = Pick<OpenedBook, 'id' | 'format' | 'title' | 'authors' | 'hasCover' | 'source' | 'createdAt' | 'progress' | 'size' | 'series' | 'seriesIndex' | 'readingStatus'> & { file?: File };
 
-/** Book details: title and authors, collections, offline copy, download, delete. */
+/** Book details: title, authors, series, tags, reading status, offline copy, download, delete. */
 export function BookDialog({
   book,
   userId,
@@ -24,11 +24,14 @@ export function BookDialog({
   book: Details;
   userId: string;
   onClose: () => void;
-  onSaved: (p: { title: string; authors: string }) => void;
+  onSaved: (p: { title: string; authors: string; series: string | null; seriesIndex: number | null; readingStatus: Status | null }) => void;
   onDeleted: () => void;
 }) {
   const [title, setTitle] = useState(book.title);
   const [authors, setAuthors] = useState(book.authors);
+  const [series, setSeries] = useState(book.series ?? '');
+  const [number, setNumber] = useState(book.seriesIndex?.toString() ?? '');
+  const [status, setStatus] = useState<Status>(() => statusOf(book));
   const [collections, setCollections] = useState<Collection[] | null>(null);
   const [newCol, setNewCol] = useState('');
   const [offlineUntil, setOfflineUntil] = useState<number | null>(null);
@@ -55,8 +58,18 @@ export function BookDialog({
     setBusy(true);
     setError(null);
     try {
-      await api(`/books/${book.id}`, { method: 'PATCH', body: { title: title.trim(), authors: authors.trim() } });
-      onSaved({ title: title.trim(), authors: authors.trim() });
+      const n = parseFloat(number.replace(',', '.'));
+      const name = series.trim() || null;
+      const patch = {
+        title: title.trim(),
+        authors: authors.trim(),
+        series: name,
+        seriesIndex: name && Number.isFinite(n) && n >= 0 ? Math.min(n, 100_000) : null,
+        // Left alone, it goes on following the reading position.
+        readingStatus: status === statusOf(book) ? (book.readingStatus ?? null) : status,
+      };
+      await updateBook(book.id, patch);
+      onSaved(patch);
       onClose();
     } catch (err) {
       fail(err, 'Not saved. Try again.');
@@ -80,7 +93,7 @@ export function BookDialog({
       setCollections((all) => [...(all ?? []), { ...c, bookIds: [book.id] }]);
       setNewCol('');
     } catch (err) {
-      fail(err, 'The collection was not created.');
+      fail(err, 'The tag was not created.');
     }
   }
 
@@ -157,8 +170,30 @@ export function BookDialog({
           <input id="bd-a" className="input" maxLength={500} value={authors} onChange={(e) => setAuthors(e.target.value)} />
         </div>
 
+        <div className="fields">
+          <div className="field">
+            <label htmlFor="bd-s">Series</label>
+            <input id="bd-s" className="input" maxLength={200} value={series} onChange={(e) => setSeries(e.target.value)} />
+          </div>
+          <div className="field num">
+            <label htmlFor="bd-n">Number</label>
+            <input id="bd-n" className="input" inputMode="decimal" maxLength={8} disabled={!series.trim()} value={number} onChange={(e) => setNumber(e.target.value.replace(/[^\d.,]/g, ''))} />
+          </div>
+        </div>
+
         <fieldset className="cols">
-          <legend>Collections</legend>
+          <legend>Status</legend>
+          <div className="seg">
+            {STATUSES.map(([s, label]) => (
+              <button key={s} type="button" aria-pressed={status === s} onClick={() => setStatus(s)}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+
+        <fieldset className="cols">
+          <legend>Tags</legend>
           {collections?.map((c) => (
             <button key={c.id} type="button" className="chip" aria-pressed={c.bookIds.includes(book.id)} onClick={() => void toggleCollection(c, !c.bookIds.includes(book.id))}>
               {c.name}
@@ -166,12 +201,12 @@ export function BookDialog({
           ))}
           <span className="newcol">
             <label className="sr" htmlFor="bd-nc">
-              New collection
+              New tag
             </label>
             <input
               id="bd-nc"
               className="input"
-              placeholder="New collection"
+              placeholder="New tag"
               maxLength={80}
               value={newCol}
               onChange={(e) => setNewCol(e.target.value)}

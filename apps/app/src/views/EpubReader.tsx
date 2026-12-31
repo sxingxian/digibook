@@ -25,7 +25,8 @@ import { attachPinch } from '../lib/pinch';
 import { passageAt, savePlace } from '../lib/place';
 import { useProgressSaver } from '../lib/progress';
 import { useRoom } from '../lib/room';
-import { stripScripts } from '../lib/sanitize';
+import { TheEnd } from '../components/TheEnd';
+import { cleanPage, stripScripts } from '../lib/sanitize';
 import { sentences, type Sentence, type SpeechSource } from '../lib/voice';
 import { link } from '../router';
 import { minutes } from './Reading';
@@ -57,7 +58,7 @@ function bookCss(p: ReadingPrefs, room: string): string {
 
 interface View extends HTMLElement {
   book: FoliateBook & { metadata?: { language?: string | string[] }; dir?: string };
-  renderer: HTMLElement & { setStyles?(css: string): void; nextSection(): Promise<void>; getContents(): { doc: Document; index: number }[] };
+  renderer: HTMLElement & { setStyles?(css: string): void; nextSection(): Promise<void>; getContents(): { doc: Document; index: number }[]; atEnd?: boolean; index?: number; end?: number; viewSize?: number };
   lastLocation: Relocate | null;
   tts: { start(): string | undefined; next(): string | undefined; from(range: Range): string | undefined; setMark(mark: string): void } | null;
   open(book: FoliateBook): Promise<void>;
@@ -89,6 +90,14 @@ interface Relocate {
 
 /** A pop-up anchored over the text: a new selection, or a highlight that was tapped. */
 type Pop = { x: number; y: number; below: boolean } & ({ kind: 'select'; cfi: string; text: string; doc: Document } | { kind: 'note'; note: Note });
+
+/** On the last page of the book. */
+function atEnd(v: View): boolean {
+  const { atEnd, end, viewSize, index } = v.renderer;
+  const sections = v.book.sections ?? [];
+  if (v.renderer.getAttribute('flow') === 'scrolled' && end !== undefined && viewSize !== undefined) return v.lastLocation?.section?.current === sections.length - 1 && end >= viewSize - 4;
+  return atEnd ?? index === sections.length - 1; // Fixed pages know only which one they are.
+}
 
 /** Turns foliate's SSML (one block, with a <mark> before each sentence) into sentences that mark their place. */
 function ssmlSentences(ssml: string | undefined, view: View, lang: string | null): Sentence[] | null {
@@ -178,6 +187,8 @@ export function EpubReader({
   const [cfiLib, setCfiLib] = useState<typeof import('foliate-js/epubcfi.js') | null>(null);
   const [lookup, setLookup] = useState<string | null>(null);
   const [footnote, setFootnote] = useState<Footnote | null>(null);
+  const [ended, setEnded] = useState(false);
+  const [last, setLast] = useState(false); // Scrolled to the end, where no page turn can say so.
   const [said, setSaid] = useState<string | null>(null);
   // Where the reader was before a link, a search result or the contents took them elsewhere.
   const [back, setBack] = useState<{ cfi: string; at: number; turns: number } | null>(null);
@@ -244,6 +255,8 @@ export function EpubReader({
         const d = (e as CustomEvent<{ data: unknown; type: string }>).detail;
         if (/html|xml/.test(d.type)) d.data = Promise.resolve(d.data).then((x) => (typeof x === 'string' ? stripScripts(x) : x));
       });
+      // Kindle books have no such hook, but write their pages through this.
+      if (parsed.serializer) parsed.serializer = { serializeToString: (d) => new XMLSerializer().serializeToString(cleanPage(d)) };
       if (cancelled) return;
       // The next chapter is unpacked ahead (a held reference in foliate's loader), so turning into it is instant.
       // Moving on lets the previous hold go; the reader itself already lets go of chapters it has left.
@@ -276,6 +289,7 @@ export function EpubReader({
         setPop(null);
         // Reading on for a few pages means the reader is staying.
         setBack((b) => (b && b.turns < 6 ? { ...b, turns: b.turns + 1 } : null));
+        setLast(!inPages() && atEnd(view!));
         save(d.cfi, d.fraction);
         savePlace(book.id, { locator: d.cfi, progress: d.fraction, label: d.tocItem?.label?.trim() ?? '', left: d.time?.total, ...passageAt(d.range, book.language) });
         prefetch(view!.renderer.getContents()[0]?.index);
@@ -349,6 +363,7 @@ export function EpubReader({
       if (!v || holding()) return;
       const go = () => (side === 'left' ? v.goLeft() : v.goRight());
       // An open menu lies over the page, and a turning page would cover it.
+      if (inPages() && (side === 'right') !== (v.book.dir === 'rtl') && atEnd(v)) return setEnded(true);
       if (!inPages() || root.current!.querySelector('.pop')) return void go();
       const rtl = v.book.dir === 'rtl';
       const el = stage.current!;
@@ -555,6 +570,7 @@ export function EpubReader({
     return () => clearTimeout(t);
   }, [said]);
 
+  const stay = useCallback(() => setEnded(false), []);
   const openPanel = (p: typeof panel) => {
     if (panel === 'search' && p !== 'search') viewRef.current?.clearSearch();
     setPop(null);
@@ -712,6 +728,12 @@ export function EpubReader({
       {editing && <NoteEditor note={editing} onSave={editing.save} onClose={() => setEditing(null)} />}
 
       {voice && loc && <Voicebar source={speech} lang={lang} chapters book={book} place={loc.tocItem?.label?.trim() ?? ''} auto />}
+      {last && !back && !panel && !footnote && !lookup && (
+        <button type="button" className="btn pri goback" onClick={() => setEnded(true)}>
+          Finish
+        </button>
+      )}
+      {ended && <TheEnd book={book} notes={notes} onBack={stay} />}
       {back && !footnote && !lookup && (
         <button
           type="button"

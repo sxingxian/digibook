@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { Note } from '../lib/library';
+import { isComic, isRtl } from '../lib/comic';
 import type { PdfDoc } from '../lib/pdf';
 import { cropped, spreadOf, WHOLE, type Area, type Crops } from '../lib/pdfview';
 import { PdfText, type Picked, type Shown } from './PdfText';
@@ -113,12 +114,14 @@ export function PdfPages({
     };
     void (async () => {
       const order = Array.from({ length: total }, (_, i) => i + 1).sort((a, b) => Math.abs(a - page) - Math.abs(b - page));
-      const span = view === 'two' || crops ? 5 : 40; // Finding margins draws each page, so it is done only near the reader.
+      // Finding margins draws each page, and a comic unpacks each picture, so both are done only near the reader.
+      const near = view === 'two' || crops || isComic(pdf);
+      const span = near ? 5 : 40;
       for (let i = 0; i < order.length && live; i += span) {
         const some = await Promise.all(order.slice(i, i + span).map(size));
         if (!live) return;
         setSizes((m) => new Map([...m, ...some]));
-        if (view === 'two' || crops) return;
+        if (near) return;
       }
     })().catch(() => {});
     return () => {
@@ -229,7 +232,7 @@ export function PdfPages({
   return (
     <>
       {all.map((s) => (
-        <div key={s[0]} className="spread" hidden={s !== now}>
+        <div key={s[0]} className="spread" data-rtl={isRtl(pdf) || undefined} hidden={s !== now}>
           {s.map((n) => (
             <PageBox key={n} {...rest} page={shown(n, 2)!} near={sizes.has(n)} onDrawn={n === page ? onReady : undefined} />
           ))}

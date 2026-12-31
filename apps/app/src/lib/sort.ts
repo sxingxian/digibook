@@ -1,6 +1,6 @@
 import { finished, type Book } from './books';
 
-export const SORTS = { read: 'Recently read', added: 'Date added', title: 'Title', author: 'Author', nearly: 'Nearly finished' } as const;
+export const SORTS = { read: 'Recently read', added: 'Date added', title: 'Title', author: 'Author', series: 'Series', nearly: 'Nearly finished' } as const;
 export type Sort = keyof typeof SORTS;
 
 const time = (s: string | null) => (s ? new Date(s).getTime() : 0);
@@ -18,6 +18,8 @@ export function sortBooks(books: Book[], by: Sort): Book[] {
     title,
     // Books without an author go last.
     author: (a, b) => Number(!a.authors) - Number(!b.authors) || words.compare(a.authors, b.authors) || title(a, b),
+    // By series, each in its own order; books outside a series after them.
+    series: (a, b) => Number(!a.series) - Number(!b.series) || words.compare(a.series ?? '', b.series ?? '') || (a.seriesIndex ?? 1e9) - (b.seriesIndex ?? 1e9) || title(a, b),
     nearly: (a, b) => near(b) - near(a) || title(a, b),
   };
   return [...books].sort(order[by]);

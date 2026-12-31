@@ -234,7 +234,7 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
             <div className="li">
               <div className="tx">
                 <p>Account export</p>
-                <span>Your account, books list, reading positions, highlights and collections as JSON. Download book files from each book's details.</span>
+                <span>Your account, books list, reading positions, highlights and tags as JSON. Download book files from each book's details.</span>
               </div>
               <a className="btn line" href="/api/me/export" download>
                 Export
@@ -367,7 +367,7 @@ function PlanPanel({ plan: initial, say }: { plan: PlanState | null; say: (m: st
                   : plan!.currentPeriodEnd
                     ? `Renews on ${new Date(plan!.currentPeriodEnd).toLocaleDateString()}.`
                     : 'Active.'
-              : 'Read DRM-free EPUB and PDF from your own storage, with device voices.'}
+              : 'Read DRM-free books and comics from your own storage, with device voices.'}
           </span>
         </div>
         {plan?.hasCustomer && (
@@ -416,7 +416,7 @@ function ReadingPanel({ me, onChanged, say }: { me: Me; onChanged: (m: Me) => vo
     <section aria-labelledby="s-read">
       <h2 id="s-read">Reading defaults</h2>
       <p className="meta" style={{ marginTop: 0 }}>
-        Used for every EPUB on every device. Changes made in a book are saved here too.
+        Used for every book with flowing text, on every device. Changes made in a book are saved here too.
       </p>
       <div className="field">
         <span className="lbl">Page colour</span>
@@ -466,7 +466,7 @@ function DeleteAccount({ email, onClose }: { email: string; onClose: () => void 
       <form className="panel" role="dialog" aria-modal="true" aria-labelledby="da-h" onSubmit={submit}>
         <h2 id="da-h">Delete your account</h2>
         <p className="meta">
-          This deletes every book and its file, your highlights, collections and reading positions, and cancels Plus. Files on your own storage are removed too, as far as one
+          This deletes every book and its file, your highlights, tags and reading positions, and cancels Plus. Files on your own storage are removed too, as far as one
           request allows; any left there can't be opened without your account. Download anything you want to keep first.
         </p>
         <div className="field">

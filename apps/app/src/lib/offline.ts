@@ -1,4 +1,5 @@
 import type { BookKey } from './bookcrypto';
+import type { Format } from './formats';
 import { clearPlaces } from './place';
 import { clearRoom } from './room';
 
@@ -14,9 +15,11 @@ const STORE = 'books';
 export const NOTES = 'notes';
 
 export interface OfflineMeta {
-  format: 'epub' | 'pdf';
+  format: Format;
   title: string;
   authors: string;
+  series?: string | null;
+  seriesIndex?: number | null;
   language: string | null;
   hasCover: boolean;
   source: string;

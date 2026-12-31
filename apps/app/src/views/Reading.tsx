@@ -5,13 +5,14 @@ import { Progress, Ribbon } from '../components/Bits';
 import { Cover } from '../components/Cover';
 import { Shapes } from '../components/Waiting';
 import { HeadphonesIcon, KeyIcon } from '../icons';
-import { cachedBooks, finished, listBooks, type Book } from '../lib/books';
+import { cachedBooks, finished, listBooks, statusOf, type Book } from '../lib/books';
+import { inPages } from '../lib/formats';
 import { placeOf } from '../lib/place';
 import { setRoom } from '../lib/room';
 import { link } from '../router';
 
 const STRIP = 8;
-const started = (b: Book) => (b.progress ?? 0) > 0 && !finished(b);
+const started = (b: Book) => statusOf(b) === 'reading';
 
 /** What this device read a moment ago, or offline, counts before the server has heard of it. */
 function withPlace(b: Book): Book {
@@ -90,8 +91,8 @@ export function Reading({ me }: { me: Me }) {
 function Open({ book }: { book: Book }) {
   const place = placeOf(book);
   const progress = book.progress ?? 0;
-  const reading = progress > 0 && progress < 0.995;
-  const page = book.format === 'pdf' && book.locator ? `Page ${book.locator}` : '';
+  const reading = progress > 0 && !finished(book);
+  const page = inPages(book.format) && book.locator ? `Page ${book.locator}` : '';
   const facts = [place?.label || page || book.authors, reading ? `${Math.round(progress * 100)}% read` : ''].filter(Boolean);
   return (
     <section className="open">
@@ -137,7 +138,7 @@ function Welcome({ name }: { name: string }) {
           <a className="btn pri big" href="/upload" onClick={link}>
             Add a book
           </a>
-          <span className="sub">EPUB or PDF</span>
+          <span className="sub">EPUB, PDF, comics and more</span>
         </div>
       </section>
       <PasskeyPrompt />
