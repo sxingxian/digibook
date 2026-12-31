@@ -1,3 +1,4 @@
+import { followTouch } from './touch';
 import { drawCurl, fold, type Paper, type Point } from '@digibook/ui/curl';
 
 export type Side = 'left' | 'right';
@@ -161,6 +162,7 @@ export function attachDrag(target: Window, o: { ready: (e: Event) => boolean; tu
     from = t.length === 1 && o.ready(e) && !holding() ? { x: t[0]!.screenX, y: t[0]!.screenY } : null;
     speed = 0;
     at = e.timeStamp;
+    if (from) followTouch(e, onMove, end);
   };
   const onMove = (e: Event) => {
     const t = (e as TouchEvent).touches;
