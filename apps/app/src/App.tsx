@@ -23,6 +23,10 @@ import { Reading } from './views/Reading';
 import { Settings } from './views/Settings';
 import { Upload } from './views/Upload';
 
+export interface Tools {
+  translate: boolean;
+  ai: boolean;
+}
 export interface Me {
   id: string;
   email: string;
@@ -33,6 +37,8 @@ export interface Me {
   plan: PlanState | null;
   /** Highlights go on to Readwise or Notion. */
   sends?: boolean;
+  /** Translation and AI help: switched on by an admin, for this reader. */
+  tools?: Tools;
 }
 
 /** The signed-in reader, kept so the library and offline books still open with no connection. */

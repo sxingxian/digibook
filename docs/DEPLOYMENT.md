@@ -86,6 +86,7 @@ Worker → **Settings → Variables and secrets** → add, each as type **Secret
 | `STRIPE_SECRET_KEY` | Optional, section 10. Until it is set, Plus can't be bought and the app says so. |
 | `STRIPE_WEBHOOK_SECRET` | Optional, section 10. Set it together with `STRIPE_SECRET_KEY`. |
 | `AZURE_SPEECH_KEY` | Optional, section 11. Needed only for cloud voices. |
+| `AZURE_TRANSLATOR_KEY` | Optional, section 11a. Needed only for translation. |
 | `LOOKUP_CONTACT` | Optional (a plain variable is fine). A web page or email address Wikimedia can write to about dictionary lookups. It asks every app to give one, and may slow down apps that do not. |
 
 The daily job (section 12) needs no secret, no setup and no Cloudflare cron trigger.
@@ -220,6 +221,18 @@ Device voices are free and always on. Cloud voices are a Plus extra: the text be
 2. Open the resource → **Keys and Endpoint** → copy **KEY 1** into `digibook-api` as the secret `AZURE_SPEECH_KEY`, then **Deployments → Retry**.
 3. Admin → **Settings → Cloud voices** → **Microsoft Azure**, type the region exactly as Azure shows it without spaces (for example `southeastasia`), Save.
 4. Admin → **Plans** sets how many characters a month each Plus reader gets. Keep the total under the free 500,000 unless you move the resource to a paid tier.
+
+## 11a. Translation and AI help (optional)
+
+Both are off until you switch them on in Admin → **Settings → Translation and AI**, where you also choose who gets them: staff, Plus or everyone. Readers are asked before the first use in each book, because the words go to another service.
+
+**Translation**
+
+1. `portal.azure.com` → **Create a resource** → search **Translator** → Create. Pricing tier **Free F0** (two million characters a month at no cost). Region: **Southeast Asia** (or the one nearest your readers).
+2. Open the resource → **Keys and Endpoint** → copy **KEY 1** into `digibook-api` as the secret `AZURE_TRANSLATOR_KEY`, then **Deployments → Retry**.
+3. In Admin, type the region exactly as Azure shows it without spaces, choose who can use it, Save.
+
+**AI help** uses Cloudflare Workers AI, which the deploy connects by itself. There is no key. The site stops for the day at 9,000 of the 10,000 neurons Cloudflare gives free each day, so it does not turn into a bill. Cloudflare says it does not keep the text or train on it. To try another model from Cloudflare's catalogue, set the plain variable `AI_MODEL` on `digibook-api`.
 
 ## 12. Daily checks
 

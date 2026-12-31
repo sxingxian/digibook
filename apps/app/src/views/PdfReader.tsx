@@ -3,13 +3,16 @@ import { flushSync } from 'react-dom';
 import { Spin } from '@digibook/ui';
 import { Lines } from '../components/Waiting';
 import { NoteEditor, NotesList, SearchPanel, type SearchHit } from '../components/ReaderPanels';
+import type { Tools } from '../App';
 import { LookupSheet } from '../components/LookupSheet';
+import { SoFarSheet } from '../components/SoFarSheet';
+import { TranslateSheet } from '../components/TranslateSheet';
 import { PdfPages } from '../components/PdfPages';
 import { PdfText, type Picked, type Shown } from '../components/PdfText';
 import { CropDialog, PdfViewSheet, type PdfView, type Trim } from '../components/PdfViewSheet';
 import { SelectionMenu } from '../components/SelectionMenu';
 import { Voicebar } from '../components/Voicebar';
-import { BackIcon, BookmarkIcon, ContentsIcon, FitIcon, ForwardIcon, HeadphonesIcon, InfoIcon, MinusIcon, PanelsIcon, PlusIcon, ReturnIcon, SearchIcon, TypeIcon } from '../icons';
+import { BackIcon, BookmarkIcon, ContentsIcon, FitIcon, ForwardIcon, HeadphonesIcon, InfoIcon, MinusIcon, PanelsIcon, PlusIcon, ReturnIcon, SearchIcon, SoFarIcon, TypeIcon } from '../icons';
 import { PanelView } from '../components/PanelView';
 import { panelAt, panelsOf, type Rect } from '../lib/panels';
 import type { OpenedBook } from '../lib/books';
@@ -52,7 +55,7 @@ function savedTrim(id: string): Trim {
 }
 
 /** One page at a time, drawn to a canvas (PdfPages draws the other views). Zoom is relative to fit width (1); night mode inverts the page. */
-export function PdfReader({ book, onInfo, onReady, listen, at }: { book: OpenedBook; at: string | null; onInfo: () => void; onReady: () => void; listen: boolean }) {
+export function PdfReader({ book, onInfo, onReady, listen, at, tools }: { book: OpenedBook; tools: Tools | undefined; at: string | null; onInfo: () => void; onReady: () => void; listen: boolean }) {
   const [pdf, setPdf] = useState<PdfDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(() => Math.max(1, Number(book.locator) || 1));
@@ -96,6 +99,9 @@ export function PdfReader({ book, onInfo, onReady, listen, at }: { book: OpenedB
   const [shown, setShown] = useState<Shown | null>(null);
   const [pop, setPop] = useState<Pop | null>(null);
   const [lookup, setLookup] = useState<string | null>(null);
+  const [translating, setTranslating] = useState<string | null>(null);
+  const [soFar, setSoFar] = useState(false);
+  const closeSheets = useCallback(() => (setLookup(null), setTranslating(null), setSoFar(false)), []);
   const [said, setSaid] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ quote: string; note: string; save: (text: string) => void } | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -397,7 +403,7 @@ export function PdfReader({ book, onInfo, onReady, listen, at }: { book: OpenedB
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') return setPanel(null), setPop(null), setLookup(null);
+      if (e.key === 'Escape') return setPanel(null), setPop(null), closeSheets();
       if ((e.target as HTMLElement)?.closest?.('input, select, textarea')) return;
       if (e.key === 'ArrowLeft' || e.key === 'PageUp') step(e.key === 'PageUp' ? -1 : (-ahead as 1 | -1));
       if (e.key === 'ArrowRight' || e.key === 'PageDown') step(e.key === 'PageDown' ? 1 : ahead);
@@ -514,6 +520,13 @@ export function PdfReader({ book, onInfo, onReady, listen, at }: { book: OpenedB
     [pdf],
   );
 
+  /** Every word from the first page to this one. */
+  const gather = useCallback(async () => {
+    const parts: string[] = [];
+    for (let n = 1; n <= page; n++) parts.push((await pageText(n)).replace(/\s+/g, ' ').trim());
+    return parts.filter(Boolean).join('\n');
+  }, [page, pageText]);
+
   const speech = useMemo<SpeechSource>(() => {
     let at = 0;
     const read = async (n: number) => {
@@ -564,7 +577,7 @@ export function PdfReader({ book, onInfo, onReady, listen, at }: { book: OpenedB
     if (created) setNotes((x) => [...x, created]);
   }
   const sortedNotes = [...notes].sort((a, b) => pageOf(a.locator) - pageOf(b.locator) || a.locator.localeCompare(b.locator, undefined, { numeric: true }));
-  const toggle = (p: typeof panel) => (setPop(null), setLookup(null), setPanel(panel === p ? null : p));
+  const toggle = (p: typeof panel) => (setPop(null), closeSheets(), setPanel(panel === p ? null : p));
 
   // ===== Highlights =====
 
@@ -691,6 +704,12 @@ export function PdfReader({ book, onInfo, onReady, listen, at }: { book: OpenedB
                     Notes
                   </button>
                 </div>
+                {tools?.ai && !comic && panel === 'outline' && (
+                  <button type="button" className="sofar" onClick={() => (setPanel(null), setSoFar(true))}>
+                    <SoFarIcon />
+                    The story so far
+                  </button>
+                )}
                 {panel === 'outline' && (outline === null ? <Lines n={7} label="Loading the outline" /> : outline.length ? <Outline items={outline} go={jump} current={page} /> : <p className="meta pad">This PDF has no outline. Use Pages instead.</p>)}
                 {panel === 'pages' && pdf && <Thumbs pdf={pdf} current={page} go={go} />}
                 {panel === 'notes' && <NotesList notes={sortedNotes} bookId={book.id} canHighlight go={(n) => jump(pageOf(n.locator))} onEdit={editNote} onDelete={removeNote} />}
@@ -726,7 +745,9 @@ export function PdfReader({ book, onInfo, onReady, listen, at }: { book: OpenedB
         <PdfViewSheet view={view} onView={pickView} trim={trim} onTrim={setTrim} onArea={() => (setPanel(null), setArea(true))} night={night} onNight={() => setNight(!night)} onClose={() => setPanel(null)} />
       )}
       {area && pdf && <CropDialog pdf={pdf} page={page} start={trim.area ?? shown?.crop ?? { x: 0.08, y: 0.08, w: 0.84, h: 0.84 }} onUse={(a) => (setTrim({ on: true, area: a }), setArea(false))} onClose={closeArea} />}
-      {lookup && <LookupSheet key={lookup} text={lookup} lang={book.language} onClose={() => setLookup(null)} />}
+      {lookup && <LookupSheet key={lookup} text={lookup} lang={book.language} onClose={closeSheets} />}
+      {translating && <TranslateSheet key={translating} text={translating} bookId={book.id} lang={book.language} onClose={closeSheets} />}
+      {soFar && <SoFarSheet bookId={book.id} percent={Math.round((page / total) * 100)} gather={gather} onClose={closeSheets} />}
       {pop && !panelView && (
         <SelectionMenu
           at={pop}
@@ -735,9 +756,20 @@ export function PdfReader({ book, onInfo, onReady, listen, at }: { book: OpenedB
           onCopy={() => copy(pop.kind === 'select' ? pop.picked.text : pop.note.quote)}
           onLookup={() => {
             setPanel(null);
+            closeSheets();
             setLookup((pop.kind === 'select' ? pop.picked.text : pop.note.quote).slice(0, 120));
             closePop();
           }}
+          onTranslate={
+            tools?.translate
+              ? () => {
+                  setPanel(null);
+                  closeSheets();
+                  setTranslating(pop.kind === 'select' ? pop.picked.text : pop.note.quote);
+                  closePop();
+                }
+              : undefined
+          }
           onNote={() => {
             if (pop.kind === 'note') return setPop(null), editNote(pop.note);
             const { picked } = pop;

@@ -103,7 +103,7 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
         wikiCalls.push([href(input), new Headers(init?.headers)]);
         return href(input).endsWith('/darkling') ? Response.json({ en: [{ partOfSpeech: 'Adjective', language: 'English', definitions: [{ definition: '<b>Growing</b> dark' }] }] }) : new Response('{}', { status: 404 });
       }
-      if (/^https:\/\/(readwise\.io|api\.notion\.com|books\.example\.org|cdn\.example\.net)\//.test(href(input))) {
+      if (/^https:\/\/(readwise\.io|api\.cognitive\.microsofttranslator\.com|api\.notion\.com|books\.example\.org|cdn\.example\.net)\//.test(href(input))) {
         outside.push({ url: href(input), method: init?.method ?? 'GET', headers: new Headers(init?.headers), body: init?.body ? JSON.parse(String(init.body)) : null });
         return answer(outside.at(-1)!);
       }
@@ -765,6 +765,93 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     expect((await call('app', `/api/lookup?kind=word&q=${'x'.repeat(200)}`, { cookie: reader })).status).toBe(400);
     await sql`update rate_limits set count = 120 where key like 'lookup:%'`;
     expect((await call('app', '/api/lookup?kind=word&q=darkling', { cookie: reader })).status).toBe(429);
+  });
+
+  describe('translation and AI help', () => {
+    const post = (path: string, body: object, cookie: string) => call('app', path, { ...json(body), cookie });
+    const set = (body: object) => call('admin', '/admin/api/admin/settings/help', { method: 'PUT', body: JSON.stringify(body), cookie: admin, access: 'owner@example.com' });
+    const tools = async (cookie: string) => ((await (await call('app', '/api/me', { cookie })).json()) as { user: { tools: object } }).user.tools;
+    const asks: { model: string; input: { messages: { role: string; content: string }[] } }[] = [];
+    let think: () => unknown = () => ({ choices: [{ message: { content: '**Ahab** wants the whale.' } }] });
+    let stranger = '';
+
+    it('stays off until an admin switches it on, with a key', async () => {
+      stranger = (await signIn('app', 'fourth@example.com')).cookie;
+      env.AI = { run: async (model: string, input: never) => (asks.push({ model, input }), think()) } as unknown as Ai;
+      expect(await tools(owner)).toEqual({ translate: false, ai: false });
+      expect((await post('/api/translate', { text: 'Hello', to: 'fr' }, owner)).status).toBe(403);
+      expect((await post('/api/ai', { bookId, kind: 'recap', text: 'Once.' }, owner)).status).toBe(403);
+      const on = { translateAccess: 'plus', translateRegion: 'southeastasia', aiAccess: 'plus' };
+      expect((await set(on)).status).toBe(400); // No key yet.
+      env.AZURE_TRANSLATOR_KEY = 'azure-translate-test';
+      expect((await set({ ...on, translateRegion: null })).status).toBe(400);
+      expect((await set({ ...on, translateRegion: 'evil.example/x' })).status).toBe(400);
+      expect((await set(on)).status).toBe(200);
+      expect(await tools(owner)).toEqual({ translate: true, ai: true });
+      expect(await tools(reader)).toEqual({ translate: true, ai: true }); // Plus
+      expect(await tools(stranger)).toEqual({ translate: false, ai: false });
+      expect((await post('/api/translate', { text: 'Hello', to: 'fr' }, stranger)).status).toBe(403);
+      expect((await post('/api/ai', { bookId, kind: 'recap', text: 'Once.' }, stranger)).status).toBe(403);
+      expect((await call('app', '/api/ai', json({ bookId, kind: 'recap', text: 'Once.' }))).status).toBe(401);
+      expect((await call('admin', '/admin/api/translate', { ...json({ text: 'Hello', to: 'fr' }), cookie: admin, access: 'owner@example.com' })).status).toBe(404);
+      expect(outside.filter((o) => o.url.includes('translator'))).toHaveLength(0);
+      expect(asks).toHaveLength(0);
+    });
+
+    it('translates only the picked words, within an allowance', async () => {
+      outside.length = 0;
+      answer = () => Response.json([{ detectedLanguage: { language: 'en' }, translations: [{ text: 'Bonjour', to: 'fr' }] }]);
+      expect(await (await post('/api/translate', { text: 'Hello', to: 'fr' }, reader)).json()).toEqual({ text: 'Bonjour', from: 'en' });
+      expect(outside[0]!.url).toBe('https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&textType=plain&to=fr');
+      expect(outside[0]!.body).toEqual([{ Text: 'Hello' }]);
+      expect(outside[0]!.headers.get('Ocp-Apim-Subscription-Key')).toBe('azure-translate-test');
+      for (const bad of [{ text: 'Hello', to: 'fr&to=de' }, { text: '', to: 'fr' }, { text: 'a'.repeat(3001), to: 'fr' }]) expect((await post('/api/translate', bad, reader)).status).toBe(400);
+      answer = () => new Response('{"error":{"message":"secret detail"}}', { status: 403 });
+      const full = await post('/api/translate', { text: 'Hello', to: 'fr' }, reader);
+      expect(full.status).toBe(503);
+      expect(await full.text()).not.toContain('secret detail');
+      await sql`update rate_limits set count = 99998 where key like 'translate:%'`;
+      const n = outside.length;
+      expect((await post('/api/translate', { text: 'Hello', to: 'fr' }, reader)).status).toBe(429);
+      answer = () => Response.json([{ translations: [{ text: 'Si' }] }]);
+      expect((await post('/api/translate', { text: 'So', to: 'fr' }, reader)).status).toBe(200); // What still fits goes through.
+      expect(outside).toHaveLength(n + 1);
+    });
+
+    it('answers from the text it is given, for the reader\'s own book only', async () => {
+      const say = (body: object, cookie = owner) => post('/api/ai', { bookId, kind: 'recap', text: 'Call me Ishmael.', ...body }, cookie);
+      expect(await (await say({})).json()).toEqual({ text: 'Ahab wants the whale.' });
+      const [system, user] = asks[0]!.input.messages;
+      expect(system!.role).toBe('system');
+      expect(system!.content).not.toContain('Ishmael');
+      expect(user!.content).toMatch(/<<([0-9a-f-]{36})>>\nCall me Ishmael\.\n<<\1>>/);
+      expect(JSON.stringify(asks[0])).not.toMatch(/tools"|owner@example/);
+      expect((await say({}, reader)).status).toBe(404); // Not in their library.
+      expect((await say({ kind: 'ask' })).status).toBe(400);
+      expect((await say({ text: 'a'.repeat(60_001) })).status).toBe(400);
+      expect((await say({ kind: 'ask', question: 'Who is he?' })).status).toBe(200);
+      expect(asks[1]!.input.messages[1]!.content).toContain('Question: Who is he?');
+      expect(asks).toHaveLength(2);
+    });
+
+    it('stops at the daily limits, and says so when Cloudflare does', async () => {
+      const say = (cookie = owner) => post('/api/ai', { bookId, kind: 'recap', text: 'Call me Ishmael.' }, cookie);
+      think = () => {
+        throw new Error('3036: you have used up your daily free allocation of 10,000 neurons');
+      };
+      const spent = await say();
+      expect(spent.status).toBe(503);
+      expect(((await spent.json()) as { message: string }).message).toContain('today');
+      think = () => ({ choices: [{ message: { content: '' } }] });
+      expect((await say()).status).toBe(503);
+      await sql`update rate_limits set count = 8999 where key like 'ai-all:%'`;
+      const n = asks.length;
+      expect((await say()).status).toBe(429);
+      await sql`update rate_limits set count = 0 where key like 'ai-all:%'`;
+      await sql`update rate_limits set count = 20 where key like 'ai:%'`;
+      expect((await say()).status).toBe(429);
+      expect(asks).toHaveLength(n);
+    });
   });
 
   it('deletes an account only with a typed confirmation', async () => {

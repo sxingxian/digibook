@@ -92,6 +92,9 @@ export const appSettings = pgTable('app_settings', {
   stripeProductId: text('stripe_product_id'),
   ttsProvider: text('tts_provider', { enum: ['off', 'azure'] }).notNull().default('off'),
   ttsRegion: text('tts_region'),
+  translateAccess: text('translate_access', { enum: ['off', 'staff', 'plus', 'everyone'] }).notNull().default('off'),
+  translateRegion: text('translate_region'),
+  aiAccess: text('ai_access', { enum: ['off', 'staff', 'plus', 'everyone'] }).notNull().default('off'),
   storageAlertAt: ts('storage_alert_at'),
   dailyJobAt: ts('daily_job_at'),
   /** Landing pricing words, checked by the API (workers/api/src/pricing.ts). Null: the built-in words. */
