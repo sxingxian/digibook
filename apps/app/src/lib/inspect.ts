@@ -5,8 +5,10 @@
  * broken or hostile files; the server only stores ciphertext.
  */
 import { comicPages, readComicInfo } from './comic';
-import type { Format } from './formats';
+import { OPENS, type Format } from './formats';
 import { loadPdf } from './pdf';
+import { kindOf, toEpub, type DocKind } from './toepub';
+import { unpackComic } from './unpack';
 import { openZip, zipProblem } from './zipcheck';
 
 export const MAX_BOOK_BYTES = 500_000_000;
@@ -16,11 +18,12 @@ export type Inspection =
   | { ok: false; reason: string };
 
 const REASONS = {
-  type: 'This is not a book file digibook opens. EPUB, PDF, CBZ, MOBI, AZW3 and FB2 work.',
-  rar: 'This comic is a CBR (RAR) file. Save it as CBZ in your comic app and add that.',
+  type: 'This is not a book file digibook opens. These work: ' + OPENS + '.',
   kindle: 'This book is protected by Kindle DRM and only opens in Kindle apps.',
   kfx: "This is Amazon's KFX format, which only Kindle apps open.",
   zipPassword: 'This file is locked with a password, so it was not added.',
+  long: 'This text is too long for one book. Split it and add the parts.',
+  oldWord: 'This is an old Word file (DOC). Save it as DOCX in Word and add that.',
   size: 'Books can be up to 500 MB.',
   empty: 'This file is empty.',
   damaged: 'This file looks damaged, so it was not added.',
@@ -46,11 +49,31 @@ export async function inspectBook(file: File): Promise<Inspection> {
   if (new TextDecoder('latin1').decode(head).includes('%PDF-')) return inspectPdf(file);
   if (new TextDecoder('latin1').decode(head.subarray(60, 68)) === 'BOOKMOBI') return inspectKindle(file);
   const start = new TextDecoder('latin1').decode(head);
-  if (start.startsWith('Rar!')) return no(REASONS.rar);
+  if (start.startsWith('Rar!') || start.startsWith('7z\xbc\xaf\x27\x1c') || start.slice(257, 262) === 'ustar') return inspectArchive(file);
   if (start.startsWith('CONT') || start.includes('DRMION')) return no(REASONS.kfx);
   if (/\.fb2$/i.test(file.name) || /<FictionBook[\s>]/.test(start.replace(/\0/g, ''))) return inspectFb2(file);
   if (/\.lcpl$/i.test(file.name)) return no(REASONS.lcp);
-  return no(REASONS.type);
+  if (/\.doc$/i.test(file.name)) return no(REASONS.oldWord);
+  const kind = kindOf(file.name);
+  return kind ? inspectDocument(file, kind) : no(REASONS.type);
+}
+
+/** A comic in RAR, 7-Zip or TAR: kept as CBZ, which every reader's browser can open page by page. */
+async function inspectArchive(file: File): Promise<Inspection> {
+  const got = await unpackComic(file, MAX_BOOK_BYTES);
+  if (!got.ok) return no({ ...ZIP_REASONS, type: REASONS.type }[got.problem]);
+  const comic = new File([got.zip], `${baseName(file.name)}.cbz`);
+  if (comic.size > MAX_BOOK_BYTES) return no(REASONS.size);
+  const result = await inspectZip(comic);
+  return result.ok ? { ...result, file: comic } : result;
+}
+
+/** Word, Markdown, web pages and plain text: kept as EPUB. */
+async function inspectDocument(file: File, kind: DocKind): Promise<Inspection> {
+  const book = await toEpub(file, kind, baseName(file.name)).catch(() => 'damaged' as const);
+  if (!(book instanceof File)) return no(REASONS[book]);
+  const result = await inspectEpub(book);
+  return result.ok ? { ...result, language: result.language === 'und' ? undefined : result.language, file: book } : result;
 }
 
 const ZIP_REASONS = { damaged: REASONS.damaged, password: REASONS.zipPassword, bomb: REASONS.zipBomb };
@@ -60,6 +83,7 @@ async function inspectZip(file: File): Promise<Inspection> {
   const zip = await openZip(file);
   try {
     const entries = zip.entries;
+    if (entries?.some((e) => e.filename === 'word/document.xml')) return inspectDocument(file, 'docx');
     if (!entries || entries.some((e) => e.filename === 'mimetype' || e.filename.startsWith('META-INF/'))) return inspectEpub(file);
     const problem = zipProblem(entries);
     if (problem) return no(ZIP_REASONS[problem]);
@@ -126,7 +150,7 @@ function authorsOf(a: NonNullable<FoliateBook['metadata']>['author']): string {
     .join(', ');
 }
 
-const baseName = (name: string) => name.replace(/\.(epub|pdf|cbz|zip|mobi|azw3?|prc|fb2|fbz)$/i, '').replace(/[_]+/g, ' ').trim() || 'Untitled';
+const baseName = (name: string) => name.replace(/\.(epub|pdf|cbz|zip|mobi|azw3?|prc|fb2|fbz|cb[r7t]|rar|7z|tar|docx|txt|text|md|markdown|x?html?)$/i, '').replace(/[_]+/g, ' ').trim() || 'Untitled';
 
 async function inspectEpub(file: File): Promise<Inspection> {
   const problem = await checkEpubZip(file);

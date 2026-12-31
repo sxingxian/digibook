@@ -7,7 +7,7 @@ import { Lines } from '../components/Waiting';
 import { LockIcon } from '../icons';
 import { listSources, uploadBook, type Source } from '../lib/books';
 import { listCatalogues, type Catalogue } from '../lib/connections';
-import { ACCEPT, type Format } from '../lib/formats';
+import { ACCEPT, OPENS, type Format } from '../lib/formats';
 import { inspectBook, MAX_BOOK_BYTES } from '../lib/inspect';
 import { ofBytes } from '../lib/wait';
 import { link } from '../router';
@@ -123,7 +123,7 @@ export function Upload({ me }: { me: Me }) {
         </h1>
         <span className="do">
           <span className="btn pri big">Choose files</span>
-          <span className="sub">EPUB, PDF, CBZ, MOBI, AZW3 and FB2 without DRM, up to {formatBytes(MAX_BOOK_BYTES)} each</span>
+          <span className="sub">{OPENS}, without DRM, up to {formatBytes(MAX_BOOK_BYTES)} each</span>
         </span>
         <input
           className="sr"

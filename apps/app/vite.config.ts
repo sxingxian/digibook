@@ -11,6 +11,8 @@ function serviceWorker(): Plugin {
     generateBundle(_, bundle) {
       const files = Object.keys(bundle)
         .filter((f) => f.startsWith('assets/') && !f.endsWith('.map'))
+        // Only needed while adding a book, which needs the network anyway.
+        .filter((f) => !/^assets\/(unpack|libarchive|mammoth|marked)/.test(f))
         .map((f) => `/${f}`)
         .sort();
       const version = createHash('sha256').update(files.join('\n')).digest('hex').slice(0, 12);
