@@ -6,6 +6,7 @@ import { audit } from '../audit';
 import { asUser } from '../db';
 import { fail, type AppEnv } from '../http';
 import { planFor, subscriptionActive } from '../plan';
+import { toolsFor } from './help';
 import { isFresh } from '../policy';
 import { driverFor } from '../storage';
 import { stripe, StripeError } from '../stripe';
@@ -24,7 +25,8 @@ meRoutes.get('/', async (c) => {
   const plan = c.get('surface') === 'app' ? await planFor(db, user) : null;
   // Highlights go to Readwise or Notion when the app opens and a book closes, so it needs to know whether to ask.
   const sends = c.get('surface') === 'app' && (await asUser(db, user.id, (tx) => tx.select({ kind: connections.kind }).from(connections).limit(1))).length > 0;
-  return c.json({ user: { ...user, sends }, plan });
+  const { translate, ai } = plan ? await toolsFor(c, user.role, plan) : { translate: false, ai: false };
+  return c.json({ user: { ...user, sends, tools: { translate, ai } }, plan });
 });
 
 /** Reading defaults for the EPUB reader. Only known keys with sane values are kept. */

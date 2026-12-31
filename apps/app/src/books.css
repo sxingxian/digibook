@@ -344,6 +344,24 @@ h1.passage{margin:0}
 .found.note{font:400 18px/1.6 var(--read);overflow-wrap:anywhere}
 .found.note :is(ul,ol,blockquote){margin:0 0 12px;padding-left:24px}
 .pop.low>.btn{align-self:flex-start;margin-top:14px}
+.found.words{font:400 18px/1.6 var(--read);overflow-wrap:anywhere}
+.pop.low .ask{margin:0 0 18px;line-height:1.55}
+.pop.low .acts{display:flex;flex-wrap:wrap;gap:10px}
+.pop.low .into{margin:0 0 16px}
+.pop.low .into label{display:block;margin-bottom:6px;font-size:15px}
+.pop.low .said{white-space:pre-line}
+.pop.low .people{margin:0;font:400 17px/1.5 var(--sans)}
+.pop.low .people div{padding:10px 0;border-top:1px solid var(--line)}
+.pop.low .people div:first-child{border-top:0;padding-top:0}
+.pop.low .people dt{font-weight:600}
+.pop.low .people dd{margin:0}
+.pop.low .askbox{display:flex;align-items:center;gap:6px;margin-bottom:14px}
+.pop.low .askbox .input{flex:1;min-width:0}
+.pop.low .asked{font:500 16px/1.45 var(--sans)}
+.pop.low .linkish{padding:0;border:0;background:none;color:inherit;font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.sofar{display:flex;align-items:center;gap:14px;width:100%;min-height:52px;margin:0 0 10px;padding:8px 14px;border:0;border-radius:18px;background:color-mix(in srgb,var(--i) 8%,transparent);color:inherit;font-weight:500;text-align:left}
+.sofar:hover{background:color-mix(in srgb,var(--i) 14%,transparent)}
+.sofar svg{width:22px;height:22px;flex:none}
 .goback{position:absolute;z-index:3;left:50%;bottom:calc(104px + env(safe-area-inset-bottom));transform:translateX(-50%);min-height:52px;border-radius:26px;box-shadow:0 18px 34px -14px rgba(0,0,0,.6);animation:fade .2s}
 .theend{position:absolute;inset:0;z-index:6;overflow:auto;background:var(--g);color:var(--i);display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:max(10px,env(safe-area-inset-top)) max(26px,calc(50% - 260px)) calc(32px + env(safe-area-inset-bottom));animation:fade .25s}
 .theend>.icon{margin:0 0 28px -14px;flex:none}

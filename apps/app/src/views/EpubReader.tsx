@@ -10,10 +10,13 @@ import { ChapterBar } from '../components/ChapterBar';
 import { NoteEditor, NotesList, SearchPanel, type SearchHit } from '../components/ReaderPanels';
 import { Voicebar } from '../components/Voicebar';
 import { FootnoteSheet, type Footnote } from '../components/FootnoteSheet';
+import type { Tools } from '../App';
 import { LookupSheet } from '../components/LookupSheet';
+import { SoFarSheet } from '../components/SoFarSheet';
+import { TranslateSheet } from '../components/TranslateSheet';
 import { SelectionMenu } from '../components/SelectionMenu';
 import { MAX_SIZE, MIN_SIZE, READING_DEFAULTS, TextPanel, THEMES, type ReadingPrefs } from '../components/TextPanel';
-import { BackIcon, BookmarkIcon, CloseIcon, ContentsIcon, HeadphonesIcon, InfoIcon, ReturnIcon, SearchIcon, TypeIcon } from '../icons';
+import { BackIcon, BookmarkIcon, CloseIcon, ContentsIcon, HeadphonesIcon, InfoIcon, ReturnIcon, SearchIcon, SoFarIcon, TypeIcon } from '../icons';
 import type { OpenedBook } from '../lib/books';
 import { NOTE_COLORS, type Note, type NoteColor } from '../lib/library';
 import { addNote, deleteNote, listNotes, updateNote } from '../lib/notes';
@@ -28,6 +31,7 @@ import { useRoom } from '../lib/room';
 import { TheEnd } from '../components/TheEnd';
 import { cleanPage, stripScripts } from '../lib/sanitize';
 import { isNarrated, narration } from '../lib/narrator';
+import { textOf, textUpTo } from '../lib/sofar';
 import { fromXPointer, toXPointer } from '../lib/xpointer';
 import { sentences, type Sentence, type SpeechSource } from '../lib/voice';
 import { link } from '../router';
@@ -154,7 +158,9 @@ export function EpubReader({
   onReady,
   listen,
   at,
+  tools,
 }: {
+  tools: Tools | undefined;
   /** Where to open, other than the reader's own place. */
   at: string | null;
   /** The first page is on screen, or there is an error to show in its place. */
@@ -206,7 +212,11 @@ export function EpubReader({
   const [editing, setEditing] = useState<{ quote: string; note: string; save: (text: string) => void } | null>(null);
   const [cfiLib, setCfiLib] = useState<typeof import('foliate-js/epubcfi.js') | null>(null);
   const [lookup, setLookup] = useState<string | null>(null);
+  const [translating, setTranslating] = useState<string | null>(null);
+  const [soFar, setSoFar] = useState(false);
   const [footnote, setFootnote] = useState<Footnote | null>(null);
+  const sheet = Boolean(lookup || translating || soFar);
+  const closeSheets = useCallback(() => (setLookup(null), setTranslating(null), setSoFar(false)), []);
   const [ended, setEnded] = useState(false);
   const [last, setLast] = useState(false); // Scrolled to the end, where no page turn can say so.
   const [said, setSaid] = useState<string | null>(null);
@@ -248,7 +258,7 @@ export function EpubReader({
       if (!el) return follow();
       setPop(null);
       setPanel(null);
-      setLookup(null);
+      closeSheets();
       setFootnote({ label: a.textContent!.trim().replace(/^[[(]|[\])]$/g, ''), el, go: onlyPopup(el) ? undefined : follow });
     } catch {
       follow();
@@ -423,7 +433,7 @@ export function EpubReader({
       if (e.key === 'Escape') {
         setPanel(null);
         setPop(null);
-        setLookup(null);
+        closeSheets();
         setFootnote(null);
         return;
       }
@@ -610,6 +620,20 @@ export function EpubReader({
     }
   }, []);
 
+  /** Every word from the start to the end of the page on screen. */
+  const gather = useCallback(async () => {
+    const v = viewRef.current;
+    const here = v?.renderer.getContents()[0]?.index;
+    if (!v?.book || here === undefined || !loc) return '';
+    const parts: string[] = [];
+    for (const s of (v.book.sections ?? []).slice(0, here)) {
+      const doc = await s.createDocument?.().catch(() => null);
+      if (doc) parts.push(textOf(doc.querySelector('body') ?? doc.documentElement));
+    }
+    if (loc.range) parts.push(textUpTo(loc.range));
+    return parts.filter(Boolean).join('\n');
+  }, [loc]);
+
   function closePop() {
     if (pop?.kind === 'select') pop.doc.getSelection()?.removeAllRanges();
     setPop(null);
@@ -631,7 +655,7 @@ export function EpubReader({
   const openPanel = (p: typeof panel) => {
     if (panel === 'search' && p !== 'search') viewRef.current?.clearSearch();
     setPop(null);
-    setLookup(null);
+    closeSheets();
     setFootnote(null);
     setPanel(panel === p ? null : p);
   };
@@ -673,7 +697,7 @@ export function EpubReader({
       <span className="edge" aria-hidden="true" style={{ width: Math.round((loc?.fraction ?? 0) * 20) * 4 }} />
       <span className="edge right" aria-hidden="true" style={{ width: Math.round((1 - (loc?.fraction ?? 0)) * 20) * 4 }} />
 
-      <div className="stage" ref={stage} onClick={() => (setPanel(null), setLookup(null), setFootnote(null))}>
+      <div className="stage" ref={stage} onClick={() => (setPanel(null), closeSheets(), setFootnote(null))}>
         {error && <div className="status">{error}</div>}
         {panelView && (
           <PanelView
@@ -718,6 +742,12 @@ export function EpubReader({
           </div>
           {panel === 'toc' ? (
             <>
+              {tools?.ai && (
+                <button type="button" className="sofar" onClick={() => (setPanel(null), setSoFar(true))}>
+                  <SoFarIcon />
+                  The story so far
+                </button>
+              )}
               {toc.length === 0 && <p className="meta pad">This book has no table of contents.</p>}
               <TocList
                 items={toc}
@@ -755,7 +785,9 @@ export function EpubReader({
         </div>
       )}
       {panel === 'type' && <TextPanel prefs={prefs} set={set} onClose={() => setPanel(null)} />}
-      {lookup && <LookupSheet key={lookup} text={lookup} lang={lang} onClose={() => setLookup(null)} />}
+      {lookup && <LookupSheet key={lookup} text={lookup} lang={lang} onClose={closeSheets} />}
+      {translating && <TranslateSheet key={translating} text={translating} bookId={book.id} lang={lang} onClose={closeSheets} />}
+      {soFar && <SoFarSheet bookId={book.id} percent={Math.round((loc?.fraction ?? 0) * 100)} gather={gather} onClose={closeSheets} />}
       {footnote && <FootnoteSheet note={footnote} onClose={() => setFootnote(null)} />}
 
       {pop && (
@@ -767,9 +799,21 @@ export function EpubReader({
           onLookup={() => {
             setFootnote(null);
             setPanel(null);
+            closeSheets();
             setLookup((pop.kind === 'select' ? pop.text : pop.note.quote).slice(0, 120));
             closePop();
           }}
+          onTranslate={
+            tools?.translate
+              ? () => {
+                  setFootnote(null);
+                  setPanel(null);
+                  closeSheets();
+                  setTranslating(pop.kind === 'select' ? pop.text : pop.note.quote);
+                  closePop();
+                }
+              : undefined
+          }
           onNote={() => {
             if (pop.kind === 'note') return setPop(null), editNote(pop.note);
             setEditing({ quote: pop.text, note: '', save: (t) => (setEditing(null), void highlight('yellow', t)) });
@@ -785,13 +829,13 @@ export function EpubReader({
       {editing && <NoteEditor note={editing} onSave={editing.save} onClose={() => setEditing(null)} />}
 
       {voice && loc && <Voicebar source={speech} narrator={narrator} lang={lang} chapters book={book} place={loc.tocItem?.label?.trim() ?? ''} auto />}
-      {last && !back && !panel && !footnote && !lookup && (
+      {last && !back && !panel && !footnote && !sheet && (
         <button type="button" className="btn pri goback" onClick={() => setEnded(true)}>
           Finish
         </button>
       )}
       {ended && <TheEnd book={book} notes={notes} onBack={stay} />}
-      {back && !footnote && !lookup && (
+      {back && !footnote && !sheet && (
         <button
           type="button"
           className="btn pri goback"

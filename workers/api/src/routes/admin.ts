@@ -231,7 +231,10 @@ adminRoutes.get('/settings', async (c) => {
     hostedCapBytes: s?.hostedCapBytes ?? null,
     ttsProvider: s?.ttsProvider ?? 'off',
     ttsRegion: s?.ttsRegion ?? null,
-    secrets: { stripe: Boolean(c.env.STRIPE_SECRET_KEY), stripeWebhook: Boolean(c.env.STRIPE_WEBHOOK_SECRET), azureSpeech: Boolean(c.env.AZURE_SPEECH_KEY) },
+    translateAccess: s?.translateAccess ?? 'off',
+    translateRegion: s?.translateRegion ?? null,
+    aiAccess: s?.aiAccess ?? 'off',
+    secrets: { stripe: Boolean(c.env.STRIPE_SECRET_KEY), stripeWebhook: Boolean(c.env.STRIPE_WEBHOOK_SECRET), azureSpeech: Boolean(c.env.AZURE_SPEECH_KEY), azureTranslator: Boolean(c.env.AZURE_TRANSLATOR_KEY), ai: Boolean(c.env.AI) },
     updatedAt: s?.updatedAt,
   });
 });
@@ -311,6 +314,18 @@ adminRoutes.put('/settings/voices', async (c) => {
   const db = c.get('db');
   await db.update(appSettings).set({ ttsProvider: input.provider, ttsRegion: input.region, updatedBy: c.get('me')!.user.id }).where(eq(appSettings.id, 1));
   await audit(db, c.env, c.req.raw, actor(c), 'settings.voices', { targetType: 'settings', metadata: input });
+  return c.json({ ok: true });
+});
+
+const access = z.enum(['off', 'staff', 'plus', 'everyone']);
+adminRoutes.put('/settings/help', async (c) => {
+  requireFresh(c);
+  const input = await body(c, z.object({ translateAccess: access, translateRegion: z.string().trim().toLowerCase().regex(/^[a-z0-9]{2,30}$/).nullable(), aiAccess: access }));
+  if (input.translateAccess !== 'off' && !input.translateRegion) fail(400, 'invalid', 'Enter the Azure region, for example southeastasia.');
+  if (input.translateAccess !== 'off' && !c.env.AZURE_TRANSLATOR_KEY) fail(400, 'no_key', 'Add the AZURE_TRANSLATOR_KEY secret to the API Worker first.');
+  const db = c.get('db');
+  await db.update(appSettings).set({ ...input, updatedBy: c.get('me')!.user.id }).where(eq(appSettings.id, 1));
+  await audit(db, c.env, c.req.raw, actor(c), 'settings.help', { targetType: 'settings', metadata: input });
   return c.json({ ok: true });
 });
 

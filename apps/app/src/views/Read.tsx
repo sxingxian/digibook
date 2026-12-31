@@ -73,9 +73,9 @@ export function Read({ id, me, onMe, onTheme }: { id: string; me: Me; onMe: (m: 
       {book && (
         <div className="under" inert={!ready}>
           {!inPages(book.format) ? (
-            <EpubReader book={book} at={at} listen={listen} onReady={onReady} onTheme={onTheme} onInfo={() => setDetails(true)} prefs={me.readingPrefs as Partial<ReadingPrefs>} onPrefs={(p) => onMe({ ...me, readingPrefs: { ...me.readingPrefs, ...p } })} />
+            <EpubReader book={book} tools={me.tools} at={at} listen={listen} onReady={onReady} onTheme={onTheme} onInfo={() => setDetails(true)} prefs={me.readingPrefs as Partial<ReadingPrefs>} onPrefs={(p) => onMe({ ...me, readingPrefs: { ...me.readingPrefs, ...p } })} />
           ) : (
-            <PdfReader book={book} at={at} listen={listen} onReady={onReady} onInfo={() => setDetails(true)} />
+            <PdfReader book={book} tools={me.tools} at={at} listen={listen} onReady={onReady} onInfo={() => setDetails(true)} />
           )}
         </div>
       )}

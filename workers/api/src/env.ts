@@ -21,6 +21,12 @@ export interface Env {
   STRIPE_WEBHOOK_SECRET?: string;
   /** Azure AI Speech key for cloud voices. */
   AZURE_SPEECH_KEY?: string;
+  /** Azure AI Translator key. */
+  AZURE_TRANSLATOR_KEY?: string;
+  /** Workers AI, for the story so far and questions about a book. */
+  AI?: Ai;
+  /** Another Workers AI chat model instead of the one in routes/help.ts. */
+  AI_MODEL?: string;
   /** Optional: a web page or address Wikimedia can write to about dictionary lookups. It asks every app for one. */
   LOOKUP_CONTACT?: string;
   /** This address can always create an account and becomes the owner. Used once, to set up the first admin. */

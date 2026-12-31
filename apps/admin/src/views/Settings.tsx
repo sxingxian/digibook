@@ -25,7 +25,10 @@ interface StorageSettings {
 interface VoiceSettings {
   ttsProvider: 'off' | 'azure';
   ttsRegion: string | null;
-  secrets: { stripe: boolean; stripeWebhook: boolean; azureSpeech: boolean };
+  translateAccess: Hosted;
+  translateRegion: string | null;
+  aiAccess: Hosted;
+  secrets: { stripe: boolean; stripeWebhook: boolean; azureSpeech: boolean; azureTranslator: boolean; ai: boolean };
 }
 
 interface Invite {
@@ -48,6 +51,7 @@ export function Settings({ me }: { me: Me }) {
   const [voice, setVoice] = useState<VoiceSettings | null>(null);
   const [provider, setProvider] = useState<'off' | 'azure'>('off');
   const [region, setRegion] = useState('');
+  const [help, setHelp] = useState<{ translateAccess: Hosted; translateRegion: string; aiAccess: Hosted }>({ translateAccess: 'off', translateRegion: '', aiAccess: 'off' });
 
   const loadInvites = () => adminApi<{ invites: Invite[] }>('/invites').then((r) => setInvites(r.invites));
   useEffect(() => {
@@ -56,6 +60,7 @@ export function Settings({ me }: { me: Me }) {
       setVoice(s);
       setProvider(s.ttsProvider);
       setRegion(s.ttsRegion ?? '');
+      setHelp({ translateAccess: s.translateAccess, translateRegion: s.translateRegion ?? '', aiAccess: s.aiAccess });
       setHosted(s.hostedStorage);
       setCap(s.hostedCapBytes ? String(+(s.hostedCapBytes / 1024 ** 3).toFixed(2)) : '');
       setSaved(s);
@@ -105,6 +110,19 @@ export function Settings({ me }: { me: Me }) {
       await adminApi('/settings/voices', { method: 'PUT', body: { provider, region: r } });
       setVoice((v) => v && { ...v, ttsProvider: provider, ttsRegion: r });
       setMsg(provider === 'off' ? 'Cloud voices are off. Readers keep their device voices.' : 'Cloud voices saved.');
+    } catch (err) {
+      setMsg((err as Error).message);
+    }
+  }
+
+  const helpDirty = voice && (help.translateAccess !== voice.translateAccess || (help.translateRegion.trim() || null) !== voice.translateRegion || help.aiAccess !== voice.aiAccess);
+  async function saveHelp(e: FormEvent) {
+    e.preventDefault();
+    const next = { ...help, translateRegion: help.translateRegion.trim().toLowerCase() || null };
+    try {
+      await adminApi('/settings/help', { method: 'PUT', body: next });
+      setVoice((v) => v && { ...v, ...next });
+      setMsg('Translation and AI settings saved.');
     } catch (err) {
       setMsg((err as Error).message);
     }
@@ -235,6 +253,47 @@ export function Settings({ me }: { me: Me }) {
           </div>
         </form>
 
+        <form className="panel" onSubmit={saveHelp}>
+          <div className="ph">
+            <h2>Translation and AI</h2>
+            <span className="pill">{!voice ? '…' : [voice.translateAccess !== 'off' && 'Translation', voice.aiAccess !== 'off' && 'AI'].filter(Boolean).join(' and ') || 'Off'}</span>
+          </div>
+          <div className="field">
+            <label htmlFor="tra">Translate selected text, with Microsoft Azure</label>
+            <select id="tra" className="input" value={help.translateAccess} onChange={(e) => setHelp({ ...help, translateAccess: e.target.value as Hosted })}>
+              {HOSTED.map((h) => (
+                <option key={h.mode} value={h.mode}>
+                  {h.title}
+                </option>
+              ))}
+            </select>
+            <p className="meta">Two million characters a month are free for the whole site. Each reader gets 100,000. {voice?.secrets.azureTranslator ? 'AZURE_TRANSLATOR_KEY is set.' : 'Add the AZURE_TRANSLATOR_KEY secret to the API Worker first.'}</p>
+          </div>
+          {help.translateAccess !== 'off' && (
+            <div className="field">
+              <label htmlFor="trreg">Azure region of your Translator resource</label>
+              <input id="trreg" className="input" placeholder="e.g. southeastasia" maxLength={30} value={help.translateRegion} onChange={(e) => setHelp({ ...help, translateRegion: e.target.value.replace(/[^a-zA-Z0-9]/g, '') })} />
+            </div>
+          )}
+          <div className="field">
+            <label htmlFor="aia">The story so far, people and questions, with Cloudflare Workers AI</label>
+            <select id="aia" className="input" value={help.aiAccess} onChange={(e) => setHelp({ ...help, aiAccess: e.target.value as Hosted })}>
+              {HOSTED.map((h) => (
+                <option key={h.mode} value={h.mode}>
+                  {h.title}
+                </option>
+              ))}
+            </select>
+            <p className="meta">Stops for the day before Cloudflare&apos;s free daily allowance runs out, which is about 50 answers for the whole site. Each reader gets 20 a day.</p>
+          </div>
+          <div className="formacts">
+            <button className="btn pri" type="submit" disabled={!helpDirty || (help.translateAccess !== 'off' && !help.translateRegion.trim())}>
+              Save
+            </button>
+            <span className="sync">Readers are asked first, book by book.</span>
+          </div>
+        </form>
+
         <div className="panel">
           <div className="ph">
             <h2>Invites</h2>
@@ -313,6 +372,14 @@ export function Settings({ me }: { me: Me }) {
             <div>
               <span>Azure Speech key</span>
               <b>{voice ? (voice.secrets.azureSpeech ? 'Set' : 'Missing') : '…'}</b>
+            </div>
+            <div>
+              <span>Azure Translator key</span>
+              <b>{voice ? (voice.secrets.azureTranslator ? 'Set' : 'Missing') : '…'}</b>
+            </div>
+            <div>
+              <span>Workers AI</span>
+              <b>{voice ? (voice.secrets.ai ? 'Connected' : 'Missing') : '…'}</b>
             </div>
           </div>
           <div className="note">

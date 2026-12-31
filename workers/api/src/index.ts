@@ -12,6 +12,7 @@ import { lookupRoutes } from './routes/lookup';
 import { catalogueRoutes } from './routes/catalogues';
 import { connectionRoutes } from './routes/connections';
 import { koreaderRoutes } from './routes/koreader';
+import { aiRoutes, translateRoutes } from './routes/help';
 import { timeRoutes } from './routes/time';
 import { ttsRoutes } from './routes/tts';
 import { bookRoutes } from './routes/books';
@@ -58,7 +59,7 @@ api.on(['GET', 'POST'], '/auth/*', (c) => {
 api.use('/me/*', loadSession);
 api.use('/me', loadSession);
 api.use('/admin/*', loadSession);
-for (const p of ['/books', '/books/*', '/storage', '/storage/*', '/notes', '/notes/*', '/collections', '/collections/*', '/tts', '/tts/*', '/lookup', '/reading-time', '/connections', '/connections/*', '/catalogues', '/catalogues/*']) api.use(p, loadSession);
+for (const p of ['/books', '/books/*', '/storage', '/storage/*', '/notes', '/notes/*', '/collections', '/collections/*', '/tts', '/tts/*', '/lookup', '/reading-time', '/connections', '/connections/*', '/catalogues', '/catalogues/*', '/translate', '/ai']) api.use(p, loadSession);
 // Billing needs a session, except Stripe's webhook, which proves itself with its signature instead.
 for (const p of ['/billing', '/billing/checkout', '/billing/portal']) api.use(p, loadSession);
 
@@ -84,6 +85,8 @@ api.route('/billing', billingRoutes);
 api.route('/tts', ttsRoutes);
 api.route('/lookup', lookupRoutes);
 api.route('/reading-time', timeRoutes);
+api.route('/translate', translateRoutes);
+api.route('/ai', aiRoutes);
 api.route('/connections', connectionRoutes);
 api.route('/catalogues', catalogueRoutes);
 api.route('/koreader', koreaderRoutes); // Its own name and password, not a session.
