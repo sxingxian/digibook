@@ -790,6 +790,44 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     expect((await call('app', `/api/notes/${note.id}`, { method: 'DELETE', cookie: owner })).status).toBe(200);
   });
 
+  it('keeps words and brings each one back when it is due', async () => {
+    const word = { bookId, word: ' Hillock ', meaning: 'a small hill', sentence: 'He sat on a hillock.', language: 'en' };
+    const add = (cookie: string, w: object = word) => call('app', '/api/words', { ...json(w), cookie });
+    const list = async (cookie: string) => ((await (await call('app', '/api/words', { cookie })).json()) as { words: { id: string; word: string; title: string; due: string }[] }).words;
+    const answer = async (id: string, knew: boolean, cookie = owner) => call('app', `/api/words/${id}/review`, { ...json({ knew }), cookie });
+    expect((await add(owner)).status).toBe(403);
+    await call('admin', '/admin/api/admin/settings/features', { method: 'PUT', body: JSON.stringify({ words: 'everyone' }), cookie: admin, access: 'owner@example.com' });
+
+    expect((await add(owner)).status).toBe(201);
+    expect((await add(owner, { ...word, word: 'hillock', meaning: 'other' })).status).toBe(201); // Kept once.
+    expect((await add(reader)).status).toBe(404); // Someone else's book.
+    expect((await add(owner, { ...word, word: 'x'.repeat(121) })).status).toBe(400);
+    const [w, ...more] = await list(owner);
+    expect(more).toEqual([]);
+    expect(w).toMatchObject({ word: 'Hillock', meaning: 'a small hill' });
+    expect(await list(reader)).toEqual([]);
+
+    expect((await answer(w!.id, true, reader)).status).toBe(404);
+    const { due } = (await (await answer(w!.id, true)).json()) as { due: string };
+    expect(Date.parse(due) - Date.now()).toBeGreaterThan(86400_000);
+    expect(((await (await answer(w!.id, false)).json()) as { due: string }).due).toBe(due); // Not due: a second device changes nothing.
+    const mine = <T>(run: (tx: postgres.TransactionSql) => Promise<T>) =>
+      sql.begin(async (tx) => {
+        await tx`select set_config('app.user_id', (select id::text from users where email = 'owner@example.com'), true)`;
+        return run(tx);
+      });
+    await mine((tx) => tx`update saved_words set due = now() - interval '1 day'`);
+    expect((await answer(w!.id, false)).status).toBe(200);
+    const [row] = (await mine((tx) => tx`select card from saved_words`)) as { card: object }[];
+    expect(row!.card).toMatchObject({ reps: 2, lapses: 1 });
+
+    expect(((await (await call('app', '/api/me/export', { cookie: owner })).json()) as { words: object[] }).words).toHaveLength(1);
+    await call('app', `/api/words/${w!.id}`, { method: 'DELETE', cookie: reader });
+    expect(await list(owner)).toHaveLength(1);
+    await call('app', `/api/words/${w!.id}`, { method: 'DELETE', cookie: owner });
+    expect(await list(owner)).toEqual([]);
+  });
+
   describe('translation and AI help', () => {
     const post = (path: string, body: object, cookie: string) => call('app', path, { ...json(body), cookie });
     const set = (body: object) => call('admin', '/admin/api/admin/settings/help', { method: 'PUT', body: JSON.stringify(body), cookie: admin, access: 'owner@example.com' });

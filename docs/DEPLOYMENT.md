@@ -229,6 +229,7 @@ Bigger additions arrive switched off. Admin → **Settings → New features** ha
 | Feature | What it does |
 | --- | --- |
 | Moving in from Kindle | Add books → **Kindle**. Explains which Kindle books can be moved (only those sold without DRM), and puts the highlights from `My Clippings.txt` or a Kindle notebook export in the matching books. The highlights file is read in the browser and never uploaded. |
+| Learning words | **Save word** when looking up or translating. Library → **Words** lists them, with a review of up to 20 a day and a download for Anki. Saved words and their sentences are stored in Neon, like highlights. |
 
 ## 11b. Translation and AI help (optional)
 

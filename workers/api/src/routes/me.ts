@@ -1,4 +1,4 @@
-import { annotations, books, catalogues, collectionBooks, collections, connections, readingDays, readingProgress, sessions, storageSources, subscriptions, users } from '@digibook/db';
+import { annotations, books, catalogues, collectionBooks, collections, connections, readingDays, readingProgress, savedWords, sessions, storageSources, subscriptions, users } from '@digibook/db';
 import { and, desc, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -108,6 +108,7 @@ meRoutes.get('/export', async (c) => {
       .where(eq(books.status, 'ready')),
     notes: await tx.select().from(annotations),
     readingTime: await tx.select({ day: readingDays.day, bookId: readingDays.bookId, seconds: readingDays.seconds }).from(readingDays),
+    words: await tx.select({ word: savedWords.word, meaning: savedWords.meaning, sentence: savedWords.sentence, language: savedWords.language, bookId: savedWords.bookId, due: savedWords.due, savedAt: savedWords.createdAt }).from(savedWords),
     catalogues: await tx.select({ name: catalogues.name, url: catalogues.url }).from(catalogues),
     connections: await tx.select({ kind: connections.kind, since: connections.createdAt }).from(connections),
     collections: await tx.select({ id: collections.id, name: collections.name }).from(collections),

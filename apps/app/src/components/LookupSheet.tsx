@@ -1,6 +1,7 @@
 import { api, ApiError } from '@digibook/ui';
 import { useEffect, useState } from 'react';
 import { CloseIcon } from '../icons';
+import { Hear, SaveWord, type Saving } from './SaveWord';
 
 interface Word {
   title: string;
@@ -17,7 +18,7 @@ type Kind = 'word' | 'wiki';
 type Found = { word?: Word; wiki?: Article };
 
 /** What a word means, or what Wikipedia says about it, over the page. */
-export function LookupSheet({ text, lang, onClose }: { text: string; lang: string | null; onClose: () => void }) {
+export function LookupSheet({ text, lang, saving, onClose }: { text: string; lang: string | null; saving?: Saving; onClose: () => void }) {
   // One or two words are looked up as a word; a longer selection is a name or a subject.
   const [kind, setKind] = useState<Kind>(text.split(/\s+/).length > 2 ? 'wiki' : 'word');
   const [found, setFound] = useState<Found>({});
@@ -55,7 +56,10 @@ export function LookupSheet({ text, lang, onClose }: { text: string; lang: strin
         </button>
       </div>
       <div className="found" aria-live="polite">
-        <h2>{now?.title ?? text}</h2>
+        <div className="wd1">
+          <h2>{now?.title ?? text}</h2>
+          {kind === 'word' && <Hear word={text} lang={lang} />}
+        </div>
         {error ? (
           <p>{error}</p>
         ) : !now ? (
@@ -86,6 +90,7 @@ export function LookupSheet({ text, lang, onClose }: { text: string; lang: strin
           </>
         )}
       </div>
+      {saving && kind === 'word' && word && word.entries.length > 0 && <SaveWord word={text} meaning={word.entries[0]!.meanings.slice(0, 2).map((m) => m.replace(/\.$/, '')).join('; ')} lang={lang} to={saving} />}
       <p className="meta">
         {now?.url ? (
           <a href={now.url} target="_blank" rel="noreferrer noopener">

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { NOTE_COLORS, type Note } from '../lib/library';
 import type { PdfDoc } from '../lib/pdf';
 import { boxesOf, lines, pageOf, type Area } from '../lib/pdfview';
+import { nearby, type Near } from '../lib/words';
 
 export interface Shown {
   n: number;
@@ -16,6 +17,7 @@ export interface Picked {
   n: number;
   boxes: Area[];
   text: string;
+  near: Near;
   at: DOMRect;
 }
 
@@ -72,7 +74,7 @@ export function PdfText({ pdf, page, notes, onPick, onNote }: { pdf: PdfDoc; pag
           return { x, y, w: clip((q.right - whole.left) / whole.width) - x, h: clip((q.bottom - whole.top) / whole.height) - y };
         }),
       );
-      if (text && boxes.length) pick.current({ n, boxes, text: text.slice(0, 4000), at: around(rects) });
+      if (text && boxes.length) pick.current({ n, boxes, text: text.slice(0, 4000), near: nearby(r, null, el), at: around(rects) });
     };
     const soon = (ms: number) => (clearTimeout(timer), (timer = setTimeout(read, ms)));
     const onDown = () => void (down = true);

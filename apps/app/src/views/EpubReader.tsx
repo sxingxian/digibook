@@ -33,6 +33,7 @@ import { cleanPage, stripScripts } from '../lib/sanitize';
 import { isNarrated, narration } from '../lib/narrator';
 import { textOf, textUpTo } from '../lib/sofar';
 import { fromXPointer, toXPointer } from '../lib/xpointer';
+import { nearby, type Near } from '../lib/words';
 import { sentences, type Sentence, type SpeechSource } from '../lib/voice';
 import { link } from '../router';
 import { minutes } from './Reading';
@@ -95,7 +96,13 @@ interface Relocate {
 }
 
 /** A pop-up anchored over the text: a new selection, or a highlight that was tapped. */
-type Pop = { x: number; y: number; below: boolean } & ({ kind: 'select'; cfi: string; text: string; doc: Document } | { kind: 'note'; note: Note });
+type Pop = { x: number; y: number; below: boolean } & ({ kind: 'select'; cfi: string; text: string; near: Near; doc: Document } | { kind: 'note'; note: Note });
+
+/** What was selected, or a tapped highlight, with the words around it. */
+const pickedIn = (pop: Pop, max = 4000) => {
+  const text = (pop.kind === 'select' ? pop.text : pop.note.quote).slice(0, max);
+  return { text, near: pop.kind === 'select' ? pop.near : { sentence: text.slice(0, 600), paragraph: '' } };
+};
 
 /** KOReader's place in the book as one of ours, or null when this book has no such place. */
 async function placeFrom(view: View, book: FoliateBook, xpointer: string): Promise<string | null> {
@@ -159,8 +166,11 @@ export function EpubReader({
   listen,
   at,
   tools,
+  words,
 }: {
   tools: Tools | undefined;
+  /** Saving words is switched on for this reader. */
+  words?: boolean;
   /** Where to open, other than the reader's own place. */
   at: string | null;
   /** The first page is on screen, or there is an error to show in its place. */
@@ -211,8 +221,8 @@ export function EpubReader({
   const [pop, setPop] = useState<Pop | null>(null);
   const [editing, setEditing] = useState<{ quote: string; note: string; save: (text: string) => void } | null>(null);
   const [cfiLib, setCfiLib] = useState<typeof import('foliate-js/epubcfi.js') | null>(null);
-  const [lookup, setLookup] = useState<string | null>(null);
-  const [translating, setTranslating] = useState<string | null>(null);
+  const [lookup, setLookup] = useState<{ text: string; near: Near } | null>(null);
+  const [translating, setTranslating] = useState<{ text: string; near: Near } | null>(null);
   const [soFar, setSoFar] = useState(false);
   const [footnote, setFootnote] = useState<Footnote | null>(null);
   const sheet = Boolean(lookup || translating || soFar);
@@ -374,7 +384,7 @@ export function EpubReader({
             const text = sel.toString().trim();
             const at = placeOver(range, doc);
             if (!text || !at || !viewRef.current) return;
-            setPop({ kind: 'select', cfi: viewRef.current.getCFI(index, range), text: text.slice(0, 4000), doc, ...at });
+            setPop({ kind: 'select', cfi: viewRef.current.getCFI(index, range), text: text.slice(0, 4000), near: nearby(range, doc.documentElement.lang || null), doc, ...at });
           }, 10);
         doc.addEventListener('pointerup', onSelect);
         doc.addEventListener('keyup', (k) => k.shiftKey && onSelect());
@@ -785,8 +795,8 @@ export function EpubReader({
         </div>
       )}
       {panel === 'type' && <TextPanel prefs={prefs} set={set} onClose={() => setPanel(null)} />}
-      {lookup && <LookupSheet key={lookup} text={lookup} lang={lang} onClose={closeSheets} />}
-      {translating && <TranslateSheet key={translating} text={translating} bookId={book.id} lang={lang} onClose={closeSheets} />}
+      {lookup && <LookupSheet key={lookup.text} text={lookup.text} lang={lang} saving={words ? { bookId: book.id, near: lookup.near } : undefined} onClose={closeSheets} />}
+      {translating && <TranslateSheet key={translating.text} text={translating.text} near={translating.near} canSave={words} bookId={book.id} lang={lang} onClose={closeSheets} />}
       {soFar && <SoFarSheet bookId={book.id} percent={Math.round((loc?.fraction ?? 0) * 100)} gather={gather} onClose={closeSheets} />}
       {footnote && <FootnoteSheet note={footnote} onClose={() => setFootnote(null)} />}
 
@@ -800,7 +810,7 @@ export function EpubReader({
             setFootnote(null);
             setPanel(null);
             closeSheets();
-            setLookup((pop.kind === 'select' ? pop.text : pop.note.quote).slice(0, 120));
+            setLookup(pickedIn(pop, 120));
             closePop();
           }}
           onTranslate={
@@ -809,7 +819,7 @@ export function EpubReader({
                   setFootnote(null);
                   setPanel(null);
                   closeSheets();
-                  setTranslating(pop.kind === 'select' ? pop.text : pop.note.quote);
+                  setTranslating(pickedIn(pop));
                   closePop();
                 }
               : undefined

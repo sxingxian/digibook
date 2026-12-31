@@ -89,6 +89,7 @@ export const PencilIcon = icon('M4 20l1-4L16 5l3 3L8 19zM14 7l3 3');
 export const SortIcon = icon('M4 6h9M4 12h7M4 18h5M17 5v14m0 0 3.5-3.5M17 19l-3.5-3.5');
 export const ReturnIcon = icon('M9 14 4 9l5-5M4 9h10a6 6 0 0 1 6 6v4');
 export const ScrollIcon = icon('M6 8h12v8H6zM6 4h12M6 20h12');
+export const SpeakerIcon = icon('M5 10v4h3l5 4V6L8 10zM16 9.5a4 4 0 0 1 0 5M18.5 7a8 8 0 0 1 0 10');
 export const CheckIcon = icon('m5 12.5 4.5 4.5L19 7.5');
 export const PageIcon = icon('M6 3h12v18H6z');
 export const TwoPagesIcon = icon('M4 4h16v16H4zM12 4v16');

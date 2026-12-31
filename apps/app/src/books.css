@@ -719,3 +719,41 @@ textarea.input{min-height:120px;resize:vertical;padding:14px 16px;line-height:1.
 .kinbooks .pbar{margin-top:10px;color:var(--i)}
 .kinbooks svg{width:24px;height:24px}
 .kin .btn.big{width:100%}
+
+/* Saved words */
+.wd1{display:flex;align-items:center;gap:6px}
+.wd1 .icon{flex:none}
+.saveword{margin-top:14px}
+.saveword .btn{width:100%}
+.saveword .btn:disabled{opacity:1}
+.saveword .error{margin:0 0 10px}
+.saveword+.meta{margin:10px 0 0}
+.wd{max-width:860px}
+.wd>.btn.big{width:100%;margin-bottom:20px}
+.wordlist{list-style:none;margin:0;padding:0}
+.wordlist li{border-top:1px solid var(--line)}
+.wordlist summary{display:flex;align-items:center;justify-content:space-between;gap:18px;min-height:72px;padding:12px 0;cursor:pointer;list-style:none}
+.wordlist summary::-webkit-details-marker{display:none}
+.wordlist summary>:first-child{min-width:0}
+.wordlist summary>:last-child{flex:none}
+.wordlist b{display:block;font:600 18px/1.4 var(--read);overflow-wrap:anywhere}
+.wordlist .one{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.wordlist [open] .one{display:none}
+.wordlist .more{padding:0 0 12px}
+.wordlist .more p{margin:0 0 10px;line-height:1.5}
+.wordlist .more>div{display:flex;align-items:center}
+.wordlist .more>div .meta{flex:1}
+.sentence{font:400 18px/1.55 var(--read);overflow-wrap:anywhere}
+.sentence mark{color:inherit;background:color-mix(in srgb,#F2C230 42%,transparent);border-radius:3px;padding:0 2px}
+.review{display:flex;flex-direction:column;max-width:640px;min-height:min(720px,calc(100dvh - 120px))}
+.revtop{display:flex;align-items:center;gap:12px;margin-left:-12px;color:var(--i)}
+.revtop .pbar{flex:1}
+.revtop .meta{font-variant-numeric:tabular-nums}
+.review .card{flex:1;display:flex;flex-direction:column;justify-content:center;padding:24px 0;animation:openbook .3s var(--ease-out)}
+.review h1{font:400 clamp(38px,9vw,52px)/1.15 var(--read);letter-spacing:-.012em;overflow-wrap:anywhere}
+.review .card .sentence{font-size:21px;margin:20px 0 0}
+.answer{margin-top:24px;padding-top:22px;border-top:1px solid var(--line);animation:pop .2s var(--ease-out)}
+.answer p{margin:0 0 6px;font-size:20px;line-height:1.45;font-weight:500}
+.revacts{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:10px}
+.revdone{flex:1;display:flex;flex-direction:column;justify-content:center;gap:28px;align-items:flex-start}
+@media (prefers-reduced-motion:reduce){.review .card,.answer{animation:none}}

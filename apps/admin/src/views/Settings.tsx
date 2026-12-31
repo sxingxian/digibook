@@ -41,6 +41,7 @@ interface Invite {
 /** Names of what an admin can open one by one. Those the API doesn't know yet are not shown. */
 const FEATURES: Record<string, { title: string; text: string }> = {
   kindle: { title: 'Moving in from Kindle', text: 'A guide for DRM-free Kindle books, and Kindle highlights placed in the right book.' },
+  words: { title: 'Learning words', text: 'Saving words from a book with their sentence, and a daily review of up to 20.' },
 };
 
 export function Settings({ me }: { me: Me }) {

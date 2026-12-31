@@ -93,7 +93,7 @@ export function Library({ me }: { me: Me }) {
           </button>
         )}
       </div>
-      <LibrarySwitch on="books" />
+      <LibrarySwitch on="books" me={me} />
       {books === null &&
         (error ? (
           <div className="again">
