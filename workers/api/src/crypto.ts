@@ -26,6 +26,22 @@ export async function openBookKey(env: Env, userId: string, wrapped: Uint8Array)
   return new Uint8Array((await crypto.subtle.exportKey('raw', dek)) as ArrayBuffer);
 }
 
+/**
+ * The codes in an author's single-use links: 128 bits of HMAC(FILE_KEY_SECRET, claim id). Made again whenever the author
+ * downloads the unused ones, so only a hash is stored.
+ */
+export async function claimCodes(env: Env, ids: string[]): Promise<{ id: string; code: string; hash: Uint8Array }[]> {
+  const base = await crypto.subtle.importKey('raw', enc.encode(env.FILE_KEY_SECRET), 'HKDF', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: enc.encode('claims'), info: enc.encode('digibook claim links v1') }, base, { name: 'HMAC', hash: 'SHA-256', length: 256 }, false, ['sign']);
+  return Promise.all(
+    ids.map(async (id) => {
+      const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(id)));
+      const code = b64(mac.subarray(0, 16)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      return { id, code, hash: new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(code))) };
+    }),
+  );
+}
+
 const credentialKey = (env: Env) => derive(env, 'storage', 'digibook storage credentials v1', ['encrypt', 'decrypt'], { name: 'AES-GCM', length: 256 });
 
 /** Seals a secret for the database: 12-byte IV, then AES-GCM ciphertext. The id of what it belongs to is bound in as AAD. */

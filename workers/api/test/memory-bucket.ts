@@ -35,8 +35,8 @@ export function memoryBucket(): R2Bucket & { objects: Map<string, Uint8Array> } 
       const data = at ? all?.slice(at.offset, at.offset + at.length) : all;
       return data ? { body: new Response(data).body, size: data.length } : null;
     },
-    async delete(key: string) {
-      objects.delete(key);
+    async delete(keys: string | string[]) {
+      for (const key of [keys].flat()) objects.delete(key);
     },
   } as unknown as R2Bucket & { objects: Map<string, Uint8Array> };
 }

@@ -1071,6 +1071,95 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     await setting({ clubs: 'off' });
   });
 
+  it('gives a reader an author\'s book once per link, and keeps it theirs', async () => {
+    const store = (env.BOOKS as unknown as { objects: Map<string, Uint8Array> }).objects;
+    const staff = (path: string, body: object, method = 'POST') => call('admin', `/admin/api/admin${path}`, { method, body: JSON.stringify(body), cookie: admin, access: 'owner@example.com' });
+    const go = (path: string, cookie: string, body?: object, method = body ? 'POST' : 'GET') => call('app', `/api${path}`, { method, body: body && JSON.stringify(body), cookie });
+    const before = store.size;
+    const publish = async (cookie: string, id: string | null, over: object = {}, fill = 1) => {
+      const start = await go('/books', cookie, { format: 'epub', title: 'Leagues', authors: 'J. Verne', size: 1000, publish: { id }, ...over });
+      if (start.status !== 201) return { status: start.status, id: '', key: '' };
+      const s = (await start.json()) as { id: string; key: string };
+      const body = new Uint8Array(1016).fill(fill);
+      expect((await call('app', `/api/books/${s.id}/parts/1`, { method: 'PUT', body, cookie, headers: { 'Content-Length': '1016' } })).status).toBe(200);
+      const done = await go(`/books/${s.id}/complete`, cookie, {});
+      expect(done.status, await done.clone().text()).toBe(200);
+      return { status: 201, key: s.key, upload: s.id, id: ((await done.json()) as { editionId: string }).editionId };
+    };
+    type Row = { id: string; title: string; made: number; claimed: number; open: boolean; sizeBytes: number };
+    const list = async () => (await (await go('/published', reader)).json()) as { books: Row[]; used: number };
+    const [r] = await sql`select id from users where email = 'new@example.com'`;
+
+    // Only when switched on, and only for someone staff approved.
+    expect((await publish(reader, null)).status).toBe(403);
+    await staff('/settings/features', { authors: 'everyone' }, 'PUT');
+    expect((await publish(reader, null)).status).toBe(403);
+    expect((await go('/published', reader)).status).toBe(403);
+    expect((await staff(`/users/${r!.id}/author`, { on: true })).status).toBe(200);
+    expect((await publish(reader, null, { size: 200_000_001 })).status).toBe(409);
+    // A cancelled upload leaves nothing.
+    const draft = (await (await go('/books', reader, { format: 'epub', title: 'Draft', size: 1000, publish: { id: null } })).json()) as { id: string };
+    expect((await go(`/books/${draft.id}`, reader, undefined, 'DELETE')).status).toBe(200);
+    expect(await list()).toMatchObject({ books: [], used: 0 });
+
+    const first = await publish(reader, null);
+    expect(await list()).toMatchObject({ books: [{ id: first.id, title: 'Leagues', made: 0 }], used: 1000 });
+    const { codes } = (await (await go(`/published/${first.id}/links`, reader, { count: 3 })).json()) as { codes: string[] };
+    expect(new Set(codes).size).toBe(3);
+    expect(JSON.stringify(await sql.begin(async (tx) => (await tx`select set_config('app.system', 'on', true)`, tx`select * from claims`)))).not.toContain(codes[0]);
+    // Another author has no business with it.
+    for (const [path, body, method] of [[`/published/${first.id}/links`, { count: 1 }, 'POST'], [`/published/${first.id}`, { open: false }, 'PATCH'], [`/published/${first.id}`, undefined, 'DELETE']] as const) expect((await go(path, owner, body, method)).status).toBe(404);
+    expect(((await (await go(`/published/${first.id}/links`, owner)).json()) as { codes: string[] }).codes).toEqual([]);
+    expect((await publish(owner, first.id)).status).toBe(404);
+
+    // One link, one reader.
+    expect((await go('/claims', owner, { code: 'A'.repeat(22) })).status).toBe(404);
+    expect(await (await go('/claims/look', owner, { code: codes[0]! })).json()).toMatchObject({ title: 'Leagues', authors: 'J. Verne', bookId: null });
+    const took = await go('/claims', owner, { code: codes[0]! });
+    expect(took.status, await took.clone().text()).toBe(201);
+    const copy = ((await took.json()) as { id: string }).id;
+    expect((await go('/claims', reader, { code: codes[0]! })).status).toBe(201); // The author has it already; nothing is used.
+    expect(((await (await go('/claims', owner, { code: codes[1]! })).json()) as { id: string }).id).toBe(copy);
+    expect((await list()).books[0]).toMatchObject({ made: 3, claimed: 1 });
+    const unused = ((await (await go(`/published/${first.id}/links`, reader)).json()) as { codes: string[] }).codes;
+    expect(unused.toSorted()).toEqual(codes.slice(1).toSorted());
+    // The same file and key as the author put up, taking none of the reader's space.
+    const open = async (id: string, cookie: string) => (await (await go(`/books/${id}/key`, cookie)).json()) as { key: string; sealedAs: string; source: string };
+    expect(await open(copy, owner)).toMatchObject({ key: first.key, sealedAs: first.upload, source: 'From the author' });
+    expect(new Uint8Array(await (await go(`/books/${copy}/file`, owner)).arrayBuffer())[0]).toBe(1);
+    expect(store.size).toBe(before + 1);
+
+    // A new version reaches every copy, and the old file goes.
+    expect((await publish(reader, first.id, { format: 'pdf' })).status).toBe(400);
+    const second = await publish(reader, first.id, { size: 1000 }, 7);
+    expect(second.id).toBe(first.id);
+    expect(await open(copy, owner)).toMatchObject({ key: second.key, sealedAs: second.upload });
+    expect(second.key).not.toBe(first.key);
+    expect(new Uint8Array(await (await go(`/books/${copy}/file`, owner)).arrayBuffer())[0]).toBe(7);
+    expect(store.size).toBe(before + 1);
+
+    // Stopped: new claims wait, what someone has is theirs, also after they deleted it by mistake.
+    expect((await go(`/published/${first.id}`, reader, { open: false }, 'PATCH')).status).toBe(200);
+    expect((await go(`/books/${copy}`, owner, undefined, 'DELETE')).status).toBe(200);
+    expect(store.size).toBe(before + 1); // Their copy went, the file did not.
+    expect((await go('/claims', owner, { code: codes[2]! })).status).toBe(410);
+    const again = ((await (await go('/claims', owner, { code: codes[0]! })).json()) as { id: string }).id;
+    expect((await go(`/published/${first.id}`, reader, undefined, 'DELETE')).status).toBe(409);
+    expect((await call('admin', `/admin/api/admin/files/${again}`, { method: 'DELETE', body: JSON.stringify({ reason: 'test' }), cookie: admin, access: 'owner@example.com' })).status).toBe(404);
+
+    // Taken down: the file is gone, the entry says so.
+    expect((await staff(`/published/${first.id}/take-down`, { reason: 'Not theirs' })).status).toBe(200);
+    expect(store.size).toBe(before);
+    const gone = await go(`/books/${again}/key`, owner);
+    expect(gone.status).toBe(410);
+    expect((await go('/claims', owner, { code: codes[2]! })).status).toBe(410);
+    expect((await go(`/books/${again}`, owner, undefined, 'DELETE')).status).toBe(200);
+    // One nobody claimed: it goes with the author's account, in the last tests here.
+    await publish(reader, null, { title: 'Unclaimed' });
+    expect(store.size).toBe(before + 1);
+    await sql`update app_settings set features = '{}'`;
+  });
+
   describe('translation and AI help', () => {
     const post = (path: string, body: object, cookie: string) => call('app', path, { ...json(body), cookie });
     const set = (body: object) => call('admin', '/admin/api/admin/settings/help', { method: 'PUT', body: JSON.stringify(body), cookie: admin, access: 'owner@example.com' });
@@ -1174,6 +1263,6 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     expect(r.status).toBe(200);
     expect((env.BOOKS as unknown as { objects: Map<string, Uint8Array> }).objects.size).toBe(0);
     const [ev] = await sql`select count(*)::int as n from audit_events where action in ('book.upload', 'book.delete')`;
-    expect(ev!.n).toBe(4); // This book and the audiobook.
+    expect(ev!.n).toBe(6); // This book, the audiobook, and two copies of the author's book.
   });
 });

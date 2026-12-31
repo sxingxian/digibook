@@ -17,7 +17,9 @@ import { Highlights } from './views/Highlights';
 import { clearTime, sendTime } from './lib/clock';
 import { sendQuietly } from './lib/connections';
 import { Catalogue } from './views/Catalogue';
-import { ClubView, Clubs, Join, joinAsked, keepJoin } from './views/Clubs';
+import { asked, keep } from './lib/asked';
+import { ClubView, Clubs, Join } from './views/Clubs';
+import { Claim, EditionView } from './views/Publish';
 import { Library } from './views/Library';
 import { Read } from './views/Read';
 import { Reading } from './views/Reading';
@@ -49,6 +51,8 @@ export interface Me {
   invited?: boolean;
   /** In a book club. */
   clubs?: boolean;
+  /** Staff let them publish books. */
+  author?: boolean;
 }
 
 /** The signed-in reader, kept so the library and offline books still open with no connection. */
@@ -90,6 +94,7 @@ export function App() {
   const reading = /^\/read\/([0-9a-f-]{36})$/.exec(path)?.[1];
   const from = /^\/upload\/from\/([0-9a-f-]{36})$/.exec(path)?.[1];
   const club = /^\/club\/([0-9a-f-]{36})$/.exec(path)?.[1];
+  const edition = /^\/published\/([0-9a-f-]{36})$/.exec(path)?.[1];
   const updated = useAppUpdated();
   // A phone can say it is online with nothing getting through. Only an answer from the server means signed out; no answer
   // means the reader stays in, as when offline. Kept while a new try is on its way, so an open book is not closed.
@@ -141,9 +146,9 @@ export function App() {
 
   useEffect(() => {
     if (isPending || offlineMe) return;
-    if (!session && path === '/join') keepJoin();
+    if (!session && location.hash && (path === '/join' || path === '/claim')) keep(path);
     if (!session && path !== '/sign-in') go(`/sign-in${location.search}`, true);
-    if (session && path === '/sign-in') go(joinAsked() ? `/join#${joinAsked()}` : nikoAsked() ? '/settings#superior-niko' : '/', true);
+    if (session && path === '/sign-in') go(asked() ?? nikoAsked() ? '/settings#superior-niko' : '/', true);
   }, [isPending, session, path, offlineMe]);
 
   const user = me ?? offlineMe;
@@ -172,7 +177,7 @@ export function App() {
     setMe({ ...user, theme });
     void api('/me', { method: 'PATCH', body: { theme } }).catch(() => {});
   };
-  const spot = path.startsWith('/club/') ? '/library' : path;
+  const spot = path.startsWith('/club/') ? '/library' : edition ? '/settings' : path;
   const current = (href: string) => ((href === '/' ? !NAV.some((n) => n.href !== '/' && spot.startsWith(n.href)) : spot.startsWith(href)) ? 'page' : undefined);
 
   return (
@@ -220,6 +225,10 @@ export function App() {
         <Clubs me={user} onChanged={setMe} />
       ) : club ? (
         <ClubView id={club} key={club} />
+      ) : edition ? (
+        <EditionView id={edition} key={edition} />
+      ) : path === '/claim' ? (
+        <Claim />
       ) : path === '/join' ? (
         <Join me={user} onChanged={setMe} />
       ) : path === '/habits' ? (

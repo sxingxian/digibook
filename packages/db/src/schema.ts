@@ -19,6 +19,8 @@ export const users = pgTable('users', {
   role: text('role', { enum: ['reader', 'admin', 'owner'] }).notNull().default('reader'),
   banned: boolean('banned').notNull().default(false),
   banReason: text('ban_reason'),
+  /** Staff let them publish books (routes/editions). */
+  author: boolean('author').notNull().default(false),
   theme: text('theme', { enum: ['system', 'light', 'dark'] }).notNull().default('system'),
   readingPrefs: jsonb('reading_prefs').$type<Record<string, unknown>>().notNull().default({}),
   createdAt: ts('created_at').notNull().defaultNow(),
@@ -185,9 +187,45 @@ export const books = pgTable('books', {
   coverType: text('cover_type'),
   status: text('status', { enum: ['uploading', 'ready'] }).notNull().default('uploading'),
   uploadId: text('upload_id'),
+  /** Got from an author (editions): the file is shared, and its key is wrapped for the edition. */
+  editionId: uuid('edition_id'),
+  /** The id the file's pieces were sealed with, when it isn't this row's. */
+  sealedAs: uuid('sealed_as'),
   parts: jsonb('parts').$type<{ n: number; etag: string }[]>().notNull().default([]),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
+});
+
+/** A book an author published: one file, which every reader's copy in books points at. */
+export const editions = pgTable('editions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  authorId: uuid('author_id').references(() => users.id, { onDelete: 'set null' }),
+  title: text('title').notNull(),
+  authors: text('authors').notNull().default(''),
+  language: text('language'),
+  format: text('format', { enum: BOOK_FORMATS }).notNull(),
+  sourceId: uuid('source_id').notNull().references(() => storageSources.id),
+  objectKey: text('object_key'),
+  sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
+  chunkSize: integer('chunk_size').notNull(),
+  dekWrapped: bytea('dek_wrapped').notNull(),
+  nonce: bytea('nonce').notNull(),
+  sealedAs: uuid('sealed_as').notNull(),
+  fileHash: text('file_hash'),
+  cover: bytea('cover'),
+  coverType: text('cover_type'),
+  open: boolean('open').notNull().default(true),
+  takenDownAt: ts('taken_down_at'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+export const claims = pgTable('claims', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  editionId: uuid('edition_id').notNull().references(() => editions.id, { onDelete: 'cascade' }),
+  codeHash: bytea('code_hash').notNull().unique(),
+  expiresAt: ts('expires_at').notNull(),
+  claimedAt: ts('claimed_at'),
+  claimedBy: uuid('claimed_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: ts('created_at').notNull().defaultNow(),
 });
 
 export const readingProgress = pgTable(

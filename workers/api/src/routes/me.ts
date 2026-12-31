@@ -1,5 +1,6 @@
 import { annotations, books, catalogues, clubMembers, clubNotes, collectionBooks, collections, connections, familyMembers, readingDays, readingProgress, savedWords, sessions, storageSources, subscriptions, users } from '@digibook/db';
-import { and, desc, eq, gt, isNull, or } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, or, isNotNull } from 'drizzle-orm';
+import { forgetEditions, isAuthor } from './editions';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { audit } from '../audit';
@@ -37,7 +38,8 @@ meRoutes.get('/', async (c) => {
   const invited = family.length > 0 && family.every((f) => !f.userId && f.ownerId !== user.id);
   // In a club someone else started: the app shows clubs, whoever may start one.
   const clubs = plan ? (await asUser(db, user.id, (tx) => tx.select({ id: clubMembers.clubId }).from(clubMembers).where(eq(clubMembers.userId, user.id)).limit(1))).length > 0 : false;
-  return c.json({ user: { ...user, sends, tools: { translate, ai }, features, clubs, family: family.length > 0, invited }, plan });
+  const author = features.includes('authors') && (await isAuthor(c));
+  return c.json({ user: { ...user, sends, tools: { translate, ai }, features, clubs, author, family: family.length > 0, invited }, plan });
 });
 
 /** Reading defaults for the EPUB reader. Only known keys with sane values are kept. */
@@ -158,7 +160,7 @@ meRoutes.post('/delete', async (c) => {
   }
 
   const files = await asUser(db, me.user.id, (tx) =>
-    tx.select({ key: books.objectKey, uploadId: books.uploadId, source: storageSources }).from(books).innerJoin(storageSources, eq(storageSources.id, books.sourceId)),
+    tx.select({ key: books.objectKey, uploadId: books.uploadId, source: storageSources }).from(books).innerJoin(storageSources, eq(storageSources.id, books.sourceId)).where(or(isNull(books.editionId), isNotNull(books.uploadId))),
   );
   const hosted = files.filter((f) => f.source.kind === 'r2');
   for (let i = 0; i < hosted.length; i += 1000) await c.env.BOOKS.delete(hosted.slice(i, i + 1000).map((f) => f.key));
@@ -177,6 +179,12 @@ meRoutes.post('/delete', async (c) => {
     }
   }
 
+  // Published books that readers have stay, without a name. The ones nobody else has go, once the author's own copies have.
+  const published = await asSystem(db, async (tx) => {
+    await tx.delete(books).where(and(eq(books.ownerId, me.user.id), isNotNull(books.editionId)));
+    return forgetEditions(tx, me.user.id);
+  });
+  if (published.length) await c.env.BOOKS.delete(published);
   await db.delete(users).where(eq(users.id, me.user.id));
   await audit(db, c.env, c.req.raw, { id: me.user.id, role: me.user.role }, 'account.delete', {
     targetType: 'user',
