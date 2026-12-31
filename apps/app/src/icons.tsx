@@ -80,3 +80,11 @@ export const ThemeIcon = () => (
   </svg>
 );
 export const TrashIcon = icon('M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3');
+export const CopyIcon = icon('M9 9h11v11H9zM5 15H4V4h11v1');
+export const DictionaryIcon = icon('M5 5a2 2 0 0 1 2-2h12v15H7a2 2 0 0 0-2 2zM5 20a2 2 0 0 0 2 2h12v-4M9 8h6M9 12h4');
+export const PencilIcon = icon('M4 20l1-4L16 5l3 3L8 19zM14 7l3 3');
+export const SortIcon = icon('M4 6h9M4 12h7M4 18h5M17 5v14m0 0 3.5-3.5M17 19l-3.5-3.5');
+export const ReturnIcon = icon('M9 14 4 9l5-5M4 9h10a6 6 0 0 1 6 6v4');
+export const ScrollIcon = icon('M6 8h12v8H6zM6 4h12M6 20h12');
+export const CheckIcon = icon('m5 12.5 4.5 4.5L19 7.5');
+export const PageIcon = icon('M6 3h12v18H6z');

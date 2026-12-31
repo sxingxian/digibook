@@ -31,8 +31,14 @@ const readingPrefs = z
     theme: z.enum(['cover', 'paper', 'sepia', 'night', 'black']),
     size: z.number().int().min(12).max(36),
     spacing: z.number().min(1).max(2.5),
-    font: z.enum(['book', 'literata', 'inter']),
+    font: z.enum(['book', 'literata', 'garamond', 'source', 'inter', 'atkinson']),
     flow: z.enum(['paginated', 'scrolled']),
+    /** Space beside the text, as a share of the page. */
+    margin: z.number().int().min(2).max(24),
+    justify: z.boolean(),
+    hyphens: z.boolean(),
+    /** Keep the screen on while a book is open. */
+    awake: z.boolean(),
     /** The app takes its colours from the cover of the book being read. */
     coverColor: z.boolean(),
   })

@@ -3,6 +3,7 @@ import { Cover } from './Cover';
 import { NextIcon, PauseIcon, PlayIcon, PrevIcon } from '../icons';
 import type { OpenedBook } from '../lib/books';
 import { getTts, listCloudVoices, type TtsState } from '../lib/library';
+import { useLockScreen } from '../lib/lockscreen';
 import { CloudSpeaker, Speaker, speechAvailable, voicesFor, type SpeechSource } from '../lib/voice';
 
 const RATES = [0.8, 1, 1.2, 1.5, 2];
@@ -106,6 +107,17 @@ export function Voicebar({ source, lang, chapters, book, place, auto }: { source
     if (v.startsWith('cloud:') && !localStorage.getItem(consentKey)) return setAsking(v);
     setVoiceName(v);
   }
+
+  useLockScreen({
+    title: place || book.title,
+    artist: place ? book.title : book.authors,
+    cover: book.hasCover ? `/api/books/${book.id}/cover` : null,
+    playing,
+    quiet: !isCloud,
+    play: () => void speaker.current?.play(),
+    pause: () => speaker.current?.pause(),
+    skip: (by) => speaker.current?.skip(by),
+  });
 
   if (!speechAvailable() && !cloud) {
     return (

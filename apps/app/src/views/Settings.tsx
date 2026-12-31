@@ -10,7 +10,7 @@ import { useInstall, type InstallState } from '../lib/pwa';
 import { setCoverColor } from '../lib/room';
 import { nikoAsked, showNiko } from '../lib/superior-niko';
 import { link, useHash } from '../router';
-import { FONTS, PageColours, READING_DEFAULTS, type ReadingPrefs } from './EpubReader';
+import { FlowPicker, FontPicker, FONTS, LayoutRows, PageColours, READING_DEFAULTS, type ReadingPrefs } from '../components/TextPanel';
 
 interface Passkey {
   id: string;
@@ -427,26 +427,14 @@ function ReadingPanel({ me, onChanged, say }: { me: Me; onChanged: (m: Me) => vo
         <input id="rd-size" type="range" min={14} max={30} step={1} value={prefs.size} onChange={(e) => void set({ size: Number(e.target.value) })} />
       </div>
       <div className="field">
-        <span className="lbl">Font</span>
-        <div className="seg" role="group" aria-label="Font">
-          {(['book', 'literata', 'inter'] as const).map((f) => (
-            <button key={f} type="button" aria-pressed={prefs.font === f} onClick={() => void set({ font: f })}>
-              {FONTS[f]}
-            </button>
-          ))}
-        </div>
+        <label htmlFor="rd-font">Font</label>
+        <FontPicker id="rd-font" value={prefs.font} onPick={(font) => void set({ font })} />
       </div>
       <div className="field">
         <span className="lbl">Layout</span>
-        <div className="seg" role="group" aria-label="Layout">
-          <button type="button" aria-pressed={prefs.flow === 'paginated'} onClick={() => void set({ flow: 'paginated' })}>
-            Pages
-          </button>
-          <button type="button" aria-pressed={prefs.flow === 'scrolled'} onClick={() => void set({ flow: 'scrolled' })}>
-            Scroll
-          </button>
-        </div>
+        <FlowPicker value={prefs.flow} set={(p) => void set(p)} />
       </div>
+      <LayoutRows prefs={prefs} set={(p) => void set(p)} />
     </section>
   );
 }

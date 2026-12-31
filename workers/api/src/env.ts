@@ -21,6 +21,8 @@ export interface Env {
   STRIPE_WEBHOOK_SECRET?: string;
   /** Azure AI Speech key for cloud voices. */
   AZURE_SPEECH_KEY?: string;
+  /** Optional: a web page or address Wikimedia can write to about dictionary lookups. It asks every app for one. */
+  LOOKUP_CONTACT?: string;
   /** This address can always create an account and becomes the owner. Used once, to set up the first admin. */
   OWNER_EMAIL?: string;
 }

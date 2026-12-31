@@ -6,10 +6,11 @@ import { BookDialog } from '../components/BookDialog';
 import { Cover } from '../components/Cover';
 import { CollectionsDialog } from '../components/CollectionsDialog';
 import { Shapes } from '../components/Waiting';
-import { MoreIcon, OfflineIcon, SearchIcon } from '../icons';
+import { CheckIcon, CloseIcon, MoreIcon, OfflineIcon, SearchIcon, SortIcon } from '../icons';
 import { cachedBooks, finished, listBooks, type Book } from '../lib/books';
 import { listCollections, type Collection } from '../lib/library';
 import { listOffline } from '../lib/offline';
+import { SORTS, sortBooks, type Sort } from '../lib/sort';
 import { link, useHash } from '../router';
 
 type Filter = 'all' | 'epub' | 'pdf' | 'reading' | 'finished';
@@ -33,6 +34,8 @@ export function Library({ me }: { me: Me }) {
   const [details, setDetails] = useState<Book | null>(null);
   const [offline, setOffline] = useState<Map<string, number>>(new Map());
   const [view, setView] = useState<'grid' | 'list'>(() => (localStorage.getItem('db-shelf') === 'list' ? 'list' : 'grid'));
+  const [sort, setSort] = useState<Sort>(() => { const s = localStorage.getItem('db-sort'); return s && s in SORTS ? (s as Sort) : 'read'; });
+  const [sorting, setSorting] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const hash = useHash();
 
@@ -44,6 +47,7 @@ export function Library({ me }: { me: Me }) {
   }, [me.id]);
   useEffect(reload, [reload]);
   useEffect(() => localStorage.setItem('db-shelf', view), [view]);
+  useEffect(() => localStorage.setItem('db-sort', sort), [sort]);
   const any = Boolean(books?.length);
   useEffect(() => {
     if (hash === 'search') search.current?.focus();
@@ -52,7 +56,7 @@ export function Library({ me }: { me: Me }) {
   const shown = useMemo(() => {
     const needle = q.trim().toLowerCase();
     const inCol = col ? new Set(collections.find((c) => c.id === col)?.bookIds ?? []) : null;
-    return (books ?? []).filter(
+    const some = (books ?? []).filter(
       (b) =>
         (!inCol || inCol.has(b.id)) &&
         (!needle || b.title.toLowerCase().includes(needle) || b.authors.toLowerCase().includes(needle)) &&
@@ -62,7 +66,8 @@ export function Library({ me }: { me: Me }) {
           (filter === 'reading' && (b.progress ?? 0) > 0 && !finished(b)) ||
           (filter === 'finished' && finished(b))),
     );
-  }, [books, q, filter, col, collections]);
+    return sortBooks(some, sort);
+  }, [books, q, filter, col, collections, sort]);
 
   const closeDetails = useCallback(() => {
     setDetails(null);
@@ -79,6 +84,11 @@ export function Library({ me }: { me: Me }) {
             <span className="sr">Search your library</span>
             <input ref={search} type="search" placeholder="Search titles and authors" value={q} onChange={(e) => setQ(e.target.value)} />
           </label>
+        )}
+        {any && (
+          <button className="icon" type="button" aria-label={`Sort: ${SORTS[sort]}`} aria-haspopup="dialog" onClick={() => setSorting(true)}>
+            <SortIcon />
+          </button>
         )}
       </div>
       {books === null &&
@@ -169,6 +179,7 @@ export function Library({ me }: { me: Me }) {
           {shown.length === 0 && <p className="meta">{col ? "No books in this collection yet. Add them from a book's details." : 'No books match.'}</p>}
         </>
       )}
+      {sorting && <SortSheet value={sort} onPick={(s) => (setSort(s), setSorting(false))} onClose={() => setSorting(false)} />}
       {editCols && (
         <CollectionsDialog
           collections={collections}
@@ -181,5 +192,33 @@ export function Library({ me }: { me: Me }) {
       )}
       {details && <BookDialog book={{ ...details, size: details.sizeBytes }} userId={me.id} onClose={closeDetails} onSaved={() => {}} onDeleted={closeDetails} />}
     </main>
+  );
+}
+
+function SortSheet({ value, onPick, onClose }: { value: Sort; onPick: (s: Sort) => void; onClose: () => void }) {
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    addEventListener('keydown', esc);
+    return () => removeEventListener('keydown', esc);
+  }, [onClose]);
+  return (
+    <div className="dialog low" role="presentation" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="panel" role="dialog" aria-modal="true" aria-labelledby="so-h">
+        <div className="sheethead">
+          <h2 id="so-h">Sort by</h2>
+          <button className="icon" type="button" aria-label="Close" onClick={onClose}>
+            <CloseIcon />
+          </button>
+        </div>
+        <div className="picks">
+          {(Object.keys(SORTS) as Sort[]).map((s) => (
+            <button key={s} type="button" aria-pressed={value === s} autoFocus={value === s} onClick={() => onPick(s)}>
+              {SORTS[s]}
+              {value === s && <CheckIcon />}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }

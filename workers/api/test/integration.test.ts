@@ -29,6 +29,8 @@ const ctx = { waitUntil: (p: Promise<unknown>) => pending.push(p), passThroughOn
 
 let mail: { to: string; subject: string; html: string }[] = [];
 const stripeCalls: string[] = [];
+const wikiCalls: [string, Headers][] = [];
+const href = (i: RequestInfo) => (typeof i === 'string' ? i : i.url);
 let ipCounter = 0;
 const realFetch = globalThis.fetch;
 
@@ -87,6 +89,10 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
         const b = JSON.parse(String(init?.body));
         mail.push({ to: b.to[0], subject: b.subject, html: b.html });
         return new Response('{}');
+      }
+      if (href(input).includes('wiktionary.org')) {
+        wikiCalls.push([href(input), new Headers(init?.headers)]);
+        return href(input).endsWith('/darkling') ? Response.json({ en: [{ partOfSpeech: 'Adjective', language: 'English', definitions: [{ definition: '<b>Growing</b> dark' }] }] }) : new Response('{}', { status: 404 });
       }
       return realFetch(input, init);
     });
@@ -518,6 +524,20 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     await Promise.all(pending);
     const [s] = await sql`select daily_job_at from app_settings where id = 1`;
     expect(s?.daily_job_at).toBeTruthy();
+  });
+
+  it('looks up a word without saying who asked, a limited number of times an hour', async () => {
+    expect((await call('app', '/api/lookup?kind=word&q=darkling')).status).toBe(401);
+    const r = await call('app', `/api/lookup?kind=word&lang=en-GB&q=${encodeURIComponent('“Darkling,')}`, { cookie: reader });
+    expect(r.status, await r.clone().text()).toBe(200);
+    expect(((await r.json()) as { entries: { meanings: string[] }[] }).entries[0]!.meanings).toEqual(['Growing dark']);
+    expect(wikiCalls).toHaveLength(1);
+    const [url, headers] = wikiCalls[0]!;
+    expect(url).toBe('https://en.wiktionary.org/api/rest_v1/page/definition/darkling');
+    expect([...headers.keys()].sort()).toEqual(['accept', 'user-agent']);
+    expect((await call('app', `/api/lookup?kind=word&q=${'x'.repeat(200)}`, { cookie: reader })).status).toBe(400);
+    await sql`update rate_limits set count = 120 where key like 'lookup:%'`;
+    expect((await call('app', '/api/lookup?kind=word&q=darkling', { cookie: reader })).status).toBe(429);
   });
 
   it('deletes an account only with a typed confirmation', async () => {

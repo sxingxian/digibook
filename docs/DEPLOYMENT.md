@@ -86,6 +86,7 @@ Worker → **Settings → Variables and secrets** → add, each as type **Secret
 | `STRIPE_SECRET_KEY` | Optional, section 10. Until it is set, Plus can't be bought and the app says so. |
 | `STRIPE_WEBHOOK_SECRET` | Optional, section 10. Set it together with `STRIPE_SECRET_KEY`. |
 | `AZURE_SPEECH_KEY` | Optional, section 11. Needed only for cloud voices. |
+| `LOOKUP_CONTACT` | Optional (a plain variable is fine). A web page or email address Wikimedia can write to about dictionary lookups. It asks every app to give one, and may slow down apps that do not. |
 
 The daily job (section 12) needs no secret, no setup and no Cloudflare cron trigger.
 
