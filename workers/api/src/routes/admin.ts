@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { audit } from '../audit';
 import { asSystem } from '../db';
 import { linkEmail, sendEmail } from '../email';
+import { FEATURES } from '../features';
 import { fail, type AppEnv } from '../http';
 import { isFresh, isStaff, parseDomains } from '../policy';
 import { pricingCopySchema, resolvePricingCopy } from '../pricing';
@@ -234,6 +235,7 @@ adminRoutes.get('/settings', async (c) => {
     translateAccess: s?.translateAccess ?? 'off',
     translateRegion: s?.translateRegion ?? null,
     aiAccess: s?.aiAccess ?? 'off',
+    features: Object.fromEntries(FEATURES.map((f) => [f, s?.features[f] ?? 'off'])),
     secrets: { stripe: Boolean(c.env.STRIPE_SECRET_KEY), stripeWebhook: Boolean(c.env.STRIPE_WEBHOOK_SECRET), azureSpeech: Boolean(c.env.AZURE_SPEECH_KEY), azureTranslator: Boolean(c.env.AZURE_TRANSLATOR_KEY), ai: Boolean(c.env.AI) },
     updatedAt: s?.updatedAt,
   });
@@ -326,6 +328,15 @@ adminRoutes.put('/settings/help', async (c) => {
   const db = c.get('db');
   await db.update(appSettings).set({ ...input, updatedBy: c.get('me')!.user.id }).where(eq(appSettings.id, 1));
   await audit(db, c.env, c.req.raw, actor(c), 'settings.help', { targetType: 'settings', metadata: input });
+  return c.json({ ok: true });
+});
+
+adminRoutes.put('/settings/features', async (c) => {
+  requireFresh(c);
+  const features = await body(c, z.partialRecord(z.enum(FEATURES), access));
+  const db = c.get('db');
+  await db.update(appSettings).set({ features, updatedBy: c.get('me')!.user.id }).where(eq(appSettings.id, 1));
+  await audit(db, c.env, c.req.raw, actor(c), 'settings.features', { targetType: 'settings', metadata: features });
   return c.json({ ok: true });
 });
 
