@@ -1,3 +1,4 @@
+import { setAloud } from '../lib/clock';
 import { useEffect, useRef, useState } from 'react';
 import { Cover } from './Cover';
 import { NextIcon, PauseIcon, PlayIcon, PrevIcon } from '../icons';
@@ -82,6 +83,11 @@ export function Voicebar({ source, lang, chapters, book, place, auto }: { source
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    setAloud(playing);
+    return () => setAloud(false);
+  }, [playing]);
 
   // Sleep timer: minutes count down while playing; "chapter" stops at the end of the current chapter.
   useEffect(() => {

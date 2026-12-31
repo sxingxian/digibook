@@ -292,6 +292,7 @@ bookRoutes.put('/:id/progress', async (c) => {
       .values({ userId: user.id, bookId: id, ...values })
       .onConflictDoUpdate({ target: [readingProgress.userId, readingProgress.bookId], set: values, setWhere: input.age === undefined ? undefined : lt(readingProgress.updatedAt, values.updatedAt) });
     // Reading a book kept for later starts it, and reaching the end finishes it: the status follows from the position again.
+    if (input.progress >= 0.995) await tx.update(books).set({ finishedAt: sql`coalesce(${books.finishedAt}, now())` }).where(eq(books.id, id));
     if (input.progress > 0) {
       await tx
         .update(books)
@@ -310,7 +311,8 @@ bookRoutes.patch('/:id', async (c) => {
   if (input.series === null) input.seriesIndex = null;
   await asUser(c.get('db'), me(c).id, async (tx) => {
     await loadBook(tx, id);
-    await tx.update(books).set(input).where(eq(books.id, id));
+    const { readingStatus: s } = input;
+    await tx.update(books).set({ ...input, ...(s === 'finished' ? { finishedAt: sql`coalesce(${books.finishedAt}, now())` } : s ? { finishedAt: null } : {}) }).where(eq(books.id, id));
   });
   return c.json({ ok: true });
 });

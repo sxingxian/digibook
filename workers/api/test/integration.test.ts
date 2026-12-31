@@ -405,6 +405,55 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     expect((await call('app', '/api/books', { ...json({ format: 'exe', title: 'X', size: 100, sourceId: hosted.id }), cookie: owner })).status).toBe(400);
   });
 
+  it('adds up time spent reading, per day, and forgets it when asked', async () => {
+    const send = (entries: object[], cookie = owner) => call('app', '/api/reading-time', { ...json({ entries }), cookie });
+    const get = async (q = '', cookie = owner) => (await (await call('app', `/api/reading-time${q}`, { cookie })).json()) as { days: { day: string; seconds: number }[] & number; seconds: number; finished: number };
+    const today = new Date().toISOString().slice(0, 10);
+    expect((await send([{ bookId, day: today, seconds: 60 }])).status).toBe(200);
+    await send([{ bookId, day: today, seconds: 30 }, { bookId: crypto.randomUUID(), day: today, seconds: 500 }]);
+    expect((await get()).days).toEqual([{ day: today, seconds: 90 }]);
+    expect(await get(`?book=${bookId}`)).toEqual({ seconds: 90, days: 1 });
+    expect((await send([{ bookId, day: '2001-01-01', seconds: 60 }])).status).toBe(400);
+    expect((await send([{ bookId, day: today, seconds: 90_000 }])).status).toBe(400);
+    const { cookie } = await signIn('app', 'reader@example.com');
+    if (cookie) {
+      await send([{ bookId, day: today, seconds: 60 }], cookie); // Not their book.
+      expect((await get('', cookie)).days).toEqual([]);
+    }
+    await call('app', `/api/books/${bookId}`, { method: 'PATCH', body: JSON.stringify({ readingStatus: 'reading' }), cookie: owner }); // An earlier test finished it.
+    expect((await get()).finished).toBe(0);
+    await call('app', `/api/books/${bookId}`, { method: 'PATCH', body: JSON.stringify({ readingStatus: 'finished' }), cookie: owner });
+    expect((await get()).finished).toBe(1);
+    await call('app', `/api/books/${bookId}`, { method: 'PATCH', body: JSON.stringify({ readingStatus: 'reading' }), cookie: owner });
+    expect((await get()).finished).toBe(0);
+    await call('app', `/api/books/${bookId}`, { method: 'PATCH', body: JSON.stringify({ readingStatus: null }), cookie: owner });
+    await call('app', '/api/reading-time', { method: 'DELETE', cookie: owner });
+    expect((await get()).days).toEqual([]);
+  });
+
+  it('lists the highlights of every book, page by page, and searches them', async () => {
+    type All = { notes: { quote: string; title: string }[]; next: string | null; counts?: { n: number }[] };
+    const all = async (q = '', cookie = owner) => (await (await call('app', `/api/notes/all${q}`, { cookie })).json()) as All;
+    const before = (await all()).notes.length;
+    const ids: string[] = [];
+    for (let i = 0; i < 55; i++) {
+      const id = crypto.randomUUID();
+      ids.push(id);
+      await call('app', '/api/notes', { ...json({ id, bookId, kind: 'highlight', locator: `x${i}`, quote: i === 7 ? '100% sure_thing' : `Line ${i}` }), cookie: owner });
+    }
+    const one = await all();
+    expect(one.notes).toHaveLength(50);
+    expect(one.notes[0]!.quote).toBe('Line 54');
+    const two = await all(`?after=${encodeURIComponent(one.next!)}`);
+    expect(two.notes).toHaveLength(5 + before);
+    expect(two.next).toBeNull();
+    expect((await all('?q=100%25')).notes.map((n) => n.quote)).toEqual(['100% sure_thing']); // % and _ are only letters here
+    expect((await all('?q=e_thing')).notes).toHaveLength(1);
+    const { cookie } = await signIn('app', 'reader@example.com');
+    if (cookie) expect((await all('', cookie)).notes).toEqual([]);
+    for (const id of ids) await call('app', `/api/notes/${id}`, { method: 'DELETE', cookie: owner });
+  });
+
   it('keeps the newer reading position when an older one arrives late', async () => {
     const put = (body: object) => call('app', `/api/books/${bookId}/progress`, { method: 'PUT', body: JSON.stringify(body), cookie: owner });
     const now = async () => ((await (await call('app', '/api/books', { cookie: owner })).json()) as { books: { id: string; progress: number }[] }).books.find((b) => b.id === bookId)?.progress;

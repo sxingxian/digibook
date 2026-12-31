@@ -1,4 +1,4 @@
-import { annotations, books, collectionBooks, collections, readingProgress, sessions, storageSources, subscriptions, users } from '@digibook/db';
+import { annotations, books, collectionBooks, collections, readingDays, readingProgress, sessions, storageSources, subscriptions, users } from '@digibook/db';
 import { and, desc, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -41,6 +41,8 @@ const readingPrefs = z
     awake: z.boolean(),
     /** The app takes its colours from the cover of the book being read. */
     coverColor: z.boolean(),
+    /** Count time spent reading. Missing: yes. */
+    clock: z.boolean(),
   })
   .partial()
   .strict();
@@ -99,6 +101,7 @@ meRoutes.get('/export', async (c) => {
       .leftJoin(readingProgress, and(eq(readingProgress.bookId, books.id), eq(readingProgress.userId, me.id)))
       .where(eq(books.status, 'ready')),
     notes: await tx.select().from(annotations),
+    readingTime: await tx.select({ day: readingDays.day, bookId: readingDays.bookId, seconds: readingDays.seconds }).from(readingDays),
     collections: await tx.select({ id: collections.id, name: collections.name }).from(collections),
     collectionBooks: await tx.select({ collectionId: collectionBooks.collectionId, bookId: collectionBooks.bookId }).from(collectionBooks),
   }));

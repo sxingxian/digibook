@@ -18,6 +18,10 @@ export interface Note {
   createdAt: string;
 }
 
+export type FoundNote = Note & { title: string };
+export const listAllNotes = ({ q = '', book = '', after = '' }) =>
+  api<{ notes: FoundNote[]; next: string | null; counts?: { bookId: string; n: number }[] }>(`/notes/all?${new URLSearchParams({ q, book, after })}`);
+
 export const notesExportUrl = (format: 'md' | 'json', bookId?: string) => `/api/notes/export?format=${format}${bookId ? `&book=${bookId}` : ''}`;
 
 export interface Collection {

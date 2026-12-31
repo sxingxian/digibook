@@ -8,6 +8,7 @@ import { inPages } from '../lib/formats';
 import { setRoom } from '../lib/room';
 import { go } from '../router';
 import type { ReadingPrefs } from '../components/TextPanel';
+import { useClock } from '../lib/clock';
 import { useAwake } from '../lib/lockscreen';
 import { EpubReader } from './EpubReader';
 import { PdfReader } from './PdfReader';
@@ -32,6 +33,8 @@ export function Read({ id, me, onMe, onTheme }: { id: string; me: Me; onMe: (m: 
   const [details, setDetails] = useState(false);
   const [listen] = useState(() => new URLSearchParams(location.search).has('listen'));
 
+  useClock(id, Boolean(book) && ready && me.readingPrefs.clock !== false);
+  const [at] = useState(() => new URLSearchParams(location.search).get('at')?.slice(0, 2000) ?? null); // A highlight opened from the list.
   useAwake(Boolean(book) && me.readingPrefs.awake === true);
 
   useEffect(() => {
@@ -70,9 +73,9 @@ export function Read({ id, me, onMe, onTheme }: { id: string; me: Me; onMe: (m: 
       {book && (
         <div className="under" inert={!ready}>
           {!inPages(book.format) ? (
-            <EpubReader book={book} listen={listen} onReady={onReady} onTheme={onTheme} onInfo={() => setDetails(true)} prefs={me.readingPrefs as Partial<ReadingPrefs>} onPrefs={(p) => onMe({ ...me, readingPrefs: { ...me.readingPrefs, ...p } })} />
+            <EpubReader book={book} at={at} listen={listen} onReady={onReady} onTheme={onTheme} onInfo={() => setDetails(true)} prefs={me.readingPrefs as Partial<ReadingPrefs>} onPrefs={(p) => onMe({ ...me, readingPrefs: { ...me.readingPrefs, ...p } })} />
           ) : (
-            <PdfReader book={book} listen={listen} onReady={onReady} onInfo={() => setDetails(true)} />
+            <PdfReader book={book} at={at} listen={listen} onReady={onReady} onInfo={() => setDetails(true)} />
           )}
         </div>
       )}
