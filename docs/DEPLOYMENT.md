@@ -192,7 +192,7 @@ To add another admin: invite them (Settings → Invites), have them sign in to t
 - [ ] Invite a second email; check it arrives and that address can create an account while sign-up is Invite only.
 - [ ] Suspend that test account, and check it is signed out and can't sign back in. Restore it.
 - [ ] Open `/admin` in a private window: you should see the Cloudflare Access screen, not the portal.
-- [ ] Add books: upload one EPUB and one PDF. A store-bought EPUB with DRM, or a text file, is refused with a plain reason.
+- [ ] Add books: upload one EPUB and one PDF. A store-bought EPUB with DRM is refused with a plain reason.
 - [ ] Open each book. Try the themes and text size in the EPUB, zoom and night mode in the PDF, and Read aloud in both. Close the tab, reopen the book on another browser, and check it opens where you stopped.
 - [ ] Admin → Settings → Hosted storage: it starts as **Staff only**. Overview shows how much of the bucket is used.
 - [ ] In a book: select text and pick a colour, add a note, bookmark a page, search for a word. Open the same book on another browser: the highlights and bookmarks are there.
