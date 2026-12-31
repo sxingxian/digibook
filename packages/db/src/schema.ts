@@ -171,6 +171,8 @@ export const books = pgTable('books', {
   seriesIndex: real('series_index'),
   readingStatus: text('reading_status', { enum: ['to_read', 'reading', 'finished'] }),
   finishedAt: ts('finished_at'),
+  /** KOReader's fingerprint of the file. */
+  fileHash: text('file_hash'),
   sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
   chunkSize: integer('chunk_size').notNull(),
   dekWrapped: bytea('dek_wrapped').notNull(),
@@ -191,6 +193,7 @@ export const readingProgress = pgTable(
     bookId: uuid('book_id').notNull().references(() => books.id, { onDelete: 'cascade' }),
     locator: text('locator').notNull(),
     progress: real('progress').notNull(),
+    xpointer: text('xpointer'),
     device: text('device'),
     updatedAt: ts('updated_at').notNull().defaultNow(),
   },
@@ -269,4 +272,66 @@ export const ttsUsage = pgTable(
     characters: integer('characters').notNull().default(0),
   },
   (t) => [primaryKey({ columns: [t.userId, t.month] })],
+);
+
+export const connections = pgTable(
+  'connections',
+  {
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['readwise', 'notion'] }).notNull(),
+    secretEnc: bytea('secret_enc').notNull(),
+    target: text('target'),
+    targetName: text('target_name'),
+    status: text('status', { enum: ['ok', 'failing'] }).notNull().default('ok'),
+    message: text('message'),
+    sentAt: ts('sent_at'),
+    busyUntil: ts('busy_until'),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.kind] })],
+);
+
+export const connectionItems = pgTable(
+  'connection_items',
+  {
+    userId: uuid('user_id').notNull(),
+    kind: text('kind', { enum: ['readwise', 'notion'] }).notNull(),
+    itemId: uuid('item_id').notNull(),
+    remoteId: text('remote_id'),
+    version: ts('version').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.kind, t.itemId] })],
+);
+
+export const catalogues = pgTable('catalogues', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  url: text('url').notNull(),
+  username: text('username'),
+  secretEnc: bytea('secret_enc'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+export const koreaderLinks = pgTable('koreader_links', {
+  userId: uuid('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  username: text('username').notNull(),
+  keyHash: text('key_hash').notNull(),
+  device: text('device'),
+  seenAt: ts('seen_at'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+export const koreaderProgress = pgTable(
+  'koreader_progress',
+  {
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    document: text('document').notNull(),
+    progress: text('progress').notNull(),
+    percentage: real('percentage').notNull(),
+    device: text('device').notNull().default(''),
+    deviceId: text('device_id').notNull().default(''),
+    updatedAt: ts('updated_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.document] })],
 );

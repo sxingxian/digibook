@@ -5,6 +5,7 @@ import { Cover } from '../components/Cover';
 import { Lines } from '../components/Waiting';
 import { LockIcon } from '../icons';
 import { listSources, uploadBook, type Source } from '../lib/books';
+import { listCatalogues, type Catalogue } from '../lib/connections';
 import { ACCEPT, type Format } from '../lib/formats';
 import { inspectBook, MAX_BOOK_BYTES } from '../lib/inspect';
 import { ofBytes } from '../lib/wait';
@@ -45,6 +46,8 @@ export function Upload() {
     );
   };
   useEffect(load, []);
+  const [cats, setCats] = useState<Catalogue[]>([]);
+  useEffect(() => void listCatalogues().then(setCats, () => {}), []);
   useEffect(() => {
     if (sourceId) localStorage.setItem('db-source', sourceId);
   }, [sourceId]);
@@ -159,6 +162,16 @@ export function Upload() {
               ))}
             </select>
           </div>
+        )}
+        {cats.length > 0 && (
+          <p className="from">
+            Or from{' '}
+            {cats.map((c) => (
+              <a key={c.id} className="btn line" href={`/upload/from/${c.id}`} onClick={link}>
+                {c.name}
+              </a>
+            ))}
+          </p>
         )}
         {target?.status === 'failing' && <p className="error">This source failed its last check. Uploads may not work until it is fixed in Settings.</p>}
         {items.length > 0 && (

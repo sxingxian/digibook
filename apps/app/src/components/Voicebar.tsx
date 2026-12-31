@@ -5,8 +5,10 @@ import { NextIcon, PauseIcon, PlayIcon, PrevIcon } from '../icons';
 import type { OpenedBook } from '../lib/books';
 import { getTts, listCloudVoices, type TtsState } from '../lib/library';
 import { useLockScreen } from '../lib/lockscreen';
+import { Narrator } from '../lib/narrator';
 import { CloudSpeaker, Speaker, speechAvailable, voicesFor, type SpeechSource } from '../lib/voice';
 
+const NARRATOR = 'book:narrator';
 const RATES = [0.8, 1, 1.2, 1.5, 2];
 
 /**
@@ -14,18 +16,19 @@ const RATES = [0.8, 1, 1.2, 1.5, 2];
  * private. On Plus, cloud voices appear in the same list; the first time one is used in a book, the reader is asked,
  * because the text being read is sent to the voice provider.
  */
-export function Voicebar({ source, lang, chapters, book, place, auto }: { source: SpeechSource; lang: string | null; chapters: boolean; book: OpenedBook; place: string; auto?: boolean }) {
+export function Voicebar({ source, narrator, lang, chapters, book, place, auto }: { source: SpeechSource; /** The book's own recording. It is the first choice when there is one. */ narrator?: { source: SpeechSource; loadBlob: (href: string) => Promise<Blob | null> }; lang: string | null; chapters: boolean; book: OpenedBook; place: string; auto?: boolean }) {
   const bookId = book.id;
   const [playing, setPlaying] = useState(false);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>(() => voicesFor(lang));
   const [cloud, setCloud] = useState<{ state: TtsState; voices: { id: string; name: string }[] } | null>(null);
-  const [voiceName, setVoiceName] = useState(() => localStorage.getItem('db-voice') ?? '');
+  const [voiceName, setVoiceName] = useState(() => (narrator && !localStorage.getItem(`db-not-narrator-${bookId}`) ? NARRATOR : (localStorage.getItem('db-voice') ?? '')));
   const [rate, setRate] = useState(() => Number(localStorage.getItem('db-rate')) || 1);
   const [sleep, setSleep] = useState('off');
   const [left, setLeft] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
   const speaker = useRef<Speaker | null>(null);
+  const isNarrator = Boolean(narrator) && voiceName === NARRATOR;
   const isCloud = voiceName.startsWith('cloud:');
 
   // Cloud voices, when this reader has them.
@@ -45,10 +48,10 @@ export function Voicebar({ source, lang, chapters, book, place, auto }: { source
 
   // One speaker per source and engine.
   useEffect(() => {
-    const s = isCloud ? new CloudSpeaker(source, setPlaying, setNotice) : new Speaker(source, setPlaying, setNotice);
+    const s = isNarrator ? new Narrator(narrator!.source, setPlaying, setNotice, narrator!.loadBlob) : isCloud ? new CloudSpeaker(source, setPlaying, setNotice) : new Speaker(source, setPlaying, setNotice);
     speaker.current = s;
     return () => s.destroy();
-  }, [source, isCloud]);
+  }, [source, narrator, isNarrator, isCloud]);
 
   useEffect(() => {
     if (!speechAvailable()) return;
@@ -61,12 +64,13 @@ export function Voicebar({ source, lang, chapters, book, place, auto }: { source
     const s = speaker.current;
     if (!s) return;
     s.rate = rate;
+    localStorage.setItem('db-rate', String(rate));
+    if (s instanceof Narrator) return s.restartSentence();
     if (s instanceof CloudSpeaker) s.cloudVoice = voiceName.slice(6);
     else s.voice = voices.find((v) => v.name === voiceName) ?? voices.find((v) => v.default) ?? voices[0] ?? null;
-    localStorage.setItem('db-rate', String(rate));
     localStorage.setItem('db-voice', voiceName);
     s.restartSentence();
-  }, [rate, voiceName, voices, isCloud]);
+  }, [rate, voiceName, voices, isCloud, isNarrator]);
 
   // A saved cloud voice that this reader no longer has falls back to the device voice.
   useEffect(() => {
@@ -110,6 +114,8 @@ export function Voicebar({ source, lang, chapters, book, place, auto }: { source
   const consentKey = `db-cloud-ok-${bookId}`;
   function pickVoice(v: string) {
     setNotice(null);
+    // Remembered for this book only; other books keep the reader's usual voice.
+    if (narrator) v === NARRATOR ? localStorage.removeItem(`db-not-narrator-${bookId}`) : localStorage.setItem(`db-not-narrator-${bookId}`, '1');
     if (v.startsWith('cloud:') && !localStorage.getItem(consentKey)) return setAsking(v);
     setVoiceName(v);
   }
@@ -119,13 +125,13 @@ export function Voicebar({ source, lang, chapters, book, place, auto }: { source
     artist: place ? book.title : book.authors,
     cover: book.hasCover ? `/api/books/${book.id}/cover` : null,
     playing,
-    quiet: !isCloud,
+    quiet: !isCloud && !isNarrator,
     play: () => void speaker.current?.play(),
     pause: () => speaker.current?.pause(),
     skip: (by) => speaker.current?.skip(by),
   });
 
-  if (!speechAvailable() && !cloud) {
+  if (!speechAvailable() && !cloud && !narrator) {
     return (
       <div className="vbar" role="region" aria-label="Voiceover">
         <span className="vt">This browser has no voices for reading aloud.</span>
@@ -135,7 +141,7 @@ export function Voicebar({ source, lang, chapters, book, place, auto }: { source
 
   const s = speaker.current;
   const status =
-    left !== null ? `Stops in ${Math.ceil(left / 60)} min` : playing ? 'Reading aloud' : isCloud && cloud ? `${Math.max(0, Math.round((cloud.state.cap - cloud.state.used) / 1000))}k characters left` : 'Paused';
+    left !== null ? `Stops in ${Math.ceil(left / 60)} min` : isNarrator ? "The book's own narrator" : playing ? 'Reading aloud' : isCloud && cloud ? `${Math.max(0, Math.round((cloud.state.cap - cloud.state.used) / 1000))}k characters left` : 'Paused';
   return (
     <div className="vwrap">
       {asking && (
@@ -191,6 +197,7 @@ export function Voicebar({ source, lang, chapters, book, place, auto }: { source
           Voice
         </label>
         <select id="voice" value={voiceName} onChange={(e) => pickVoice(e.target.value)}>
+          {narrator && <option value={NARRATOR}>The book&apos;s narrator</option>}
           <option value="">Device voice</option>
           <optgroup label="On this device">
             {voices.map((v) => (

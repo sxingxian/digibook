@@ -7,6 +7,7 @@ import { b64, newBookKey, openBookKey, unb64 } from '../crypto';
 import { asUser, type Tx } from '../db';
 import { fail, type AppEnv } from '../http';
 import { hostedAccess } from '../plan';
+import { takePlace } from './koreader';
 import { driverFor, StorageError, type Part } from '../storage';
 
 /** Plaintext bytes per encrypted chunk; one chunk is one multipart part. Above S3's 5 MiB minimum part size. */
@@ -114,6 +115,9 @@ const seriesFields = {
   seriesIndex: z.number().min(0).max(100_000).nullable().optional(),
 };
 
+/** KOReader's fingerprint of the file, made in the reader's browser: MD5 of a few small pieces. */
+const fileHash = z.string().regex(/^[0-9a-f]{32}$/);
+
 const startSchema = z.object({
   ...seriesFields,
   format: z.enum(BOOK_FORMATS),
@@ -122,6 +126,7 @@ const startSchema = z.object({
   language: z.string().trim().max(35).optional(),
   size: z.number().int().positive().max(MAX_BOOK_BYTES),
   sourceId: z.uuid(),
+  fileHash: fileHash.optional(),
 });
 
 bookRoutes.post('/', async (c) => {
@@ -157,6 +162,7 @@ bookRoutes.post('/', async (c) => {
       language: input.language || null,
       series: input.series ?? null,
       seriesIndex: input.series ? (input.seriesIndex ?? null) : null,
+      fileHash: input.fileHash ?? null,
       sizeBytes: input.size,
       chunkSize: CHUNK,
       dekWrapped: key.wrapped,
@@ -225,6 +231,7 @@ bookRoutes.post('/:id/complete', async (c) => {
       .update(books)
       .set({ status: 'ready', uploadId: null, parts: [], cover, coverType: cover ? input.coverType! : null })
       .where(eq(books.id, id));
+    await takePlace(tx, user.id, book); // Already begun on a KOReader.
     return book;
   });
   await audit(c.get('db'), c.env, c.req.raw, actor(c), 'book.upload', {
@@ -262,6 +269,7 @@ bookRoutes.get('/:id/key', async (c) => {
     readingStatus: book.readingStatus,
     language: book.language,
     hasCover: book.cover !== null,
+    hashed: book.fileHash !== null,
     source: source.name,
     createdAt: book.createdAt,
     locator: progress?.locator ?? null,
@@ -282,11 +290,11 @@ bookRoutes.get('/:id/file', async (c) => {
 
 bookRoutes.put('/:id/progress', async (c) => {
   const id = bookId(c);
-  const input = await json(c, z.object({ locator: z.string().min(1).max(2000), progress: z.number().min(0).max(1), device: z.string().trim().max(80).optional(), age: z.number().min(0).max(366 * 86400_000).optional() }));
+  const input = await json(c, z.object({ locator: z.string().min(1).max(2000), progress: z.number().min(0).max(1), xpointer: z.string().max(1000).optional(), device: z.string().trim().max(80).optional(), age: z.number().min(0).max(366 * 86400_000).optional() }));
   const user = me(c);
   await asUser(c.get('db'), user.id, async (tx) => {
     await loadBook(tx, id);
-    const values = { locator: input.locator, progress: input.progress, device: input.device || null, updatedAt: new Date(Date.now() - (input.age ?? 0)) };
+    const values = { locator: input.locator, progress: input.progress, xpointer: input.xpointer ?? null, device: input.device || null, updatedAt: new Date(Date.now() - (input.age ?? 0)) };
     await tx
       .insert(readingProgress)
       .values({ userId: user.id, bookId: id, ...values })
@@ -299,6 +307,19 @@ bookRoutes.put('/:id/progress', async (c) => {
         .set({ readingStatus: null })
         .where(and(eq(books.id, id), or(eq(books.readingStatus, 'to_read'), and(eq(books.readingStatus, 'reading'), sql`${input.progress} >= 0.995`))));
     }
+  });
+  return c.json({ ok: true });
+});
+
+/** For books added before fingerprints were kept: sent once, when the book is next opened. */
+bookRoutes.put('/:id/hash', async (c) => {
+  const id = bookId(c);
+  const input = await json(c, z.object({ fileHash }).strict());
+  const user = me(c);
+  await asUser(c.get('db'), user.id, async (tx) => {
+    const { book } = await loadBook(tx, id);
+    await tx.update(books).set({ fileHash: input.fileHash }).where(eq(books.id, id));
+    await takePlace(tx, user.id, { ...book, fileHash: input.fileHash });
   });
   return c.json({ ok: true });
 });
