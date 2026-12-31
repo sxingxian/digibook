@@ -86,7 +86,7 @@ Worker → **Settings → Variables and secrets** → add, each as type **Secret
 | `STRIPE_SECRET_KEY` | Optional, section 10. Until it is set, Plus can't be bought and the app says so. |
 | `STRIPE_WEBHOOK_SECRET` | Optional, section 10. Set it together with `STRIPE_SECRET_KEY`. |
 | `AZURE_SPEECH_KEY` | Optional, section 11. Needed only for cloud voices. |
-| `AZURE_TRANSLATOR_KEY` | Optional, section 11a. Needed only for translation. |
+| `AZURE_TRANSLATOR_KEY` | Optional, section 11b. Needed only for translation. |
 | `LOOKUP_CONTACT` | Optional (a plain variable is fine). A web page or email address Wikimedia can write to about dictionary lookups. It asks every app to give one, and may slow down apps that do not. |
 
 The daily job (section 12) needs no secret, no setup and no Cloudflare cron trigger.
@@ -222,7 +222,15 @@ Device voices are free and always on. Cloud voices are a Plus extra: the text be
 3. Admin → **Settings → Cloud voices** → **Microsoft Azure**, type the region exactly as Azure shows it without spaces (for example `southeastasia`), Save.
 4. Admin → **Plans** sets how many characters a month each Plus reader gets. Keep the total under the free 500,000 unless you move the resource to a paid tier.
 
-## 11a. Translation and AI help (optional)
+## 11a. New features, one by one
+
+Bigger additions arrive switched off. Admin → **Settings → New features** has one line for each, with who gets it: off, staff, Plus or everyone. Try each one with **Staff** first. Nothing to set up at Cloudflare or Neon.
+
+| Feature | What it does |
+| --- | --- |
+| Moving in from Kindle | Add books → **Kindle**. Explains which Kindle books can be moved (only those sold without DRM), and puts the highlights from `My Clippings.txt` or a Kindle notebook export in the matching books. The highlights file is read in the browser and never uploaded. |
+
+## 11b. Translation and AI help (optional)
 
 Both are off until you switch them on in Admin → **Settings → Translation and AI**, where you also choose who gets them: staff, Plus or everyone. Readers are asked before the first use in each book, because the words go to another service.
 

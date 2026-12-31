@@ -28,6 +28,7 @@ interface VoiceSettings {
   translateAccess: Hosted;
   translateRegion: string | null;
   aiAccess: Hosted;
+  features: Record<string, Hosted>;
   secrets: { stripe: boolean; stripeWebhook: boolean; azureSpeech: boolean; azureTranslator: boolean; ai: boolean };
 }
 
@@ -36,6 +37,11 @@ interface Invite {
   email: string;
   expiresAt: string;
 }
+
+/** Names of what an admin can open one by one. Those the API doesn't know yet are not shown. */
+const FEATURES: Record<string, { title: string; text: string }> = {
+  kindle: { title: 'Moving in from Kindle', text: 'A guide for DRM-free Kindle books, and Kindle highlights placed in the right book.' },
+};
 
 export function Settings({ me }: { me: Me }) {
   const [saved, setSaved] = useState<{ signupMode: Mode; allowedDomains: string[] } | null>(null);
@@ -123,6 +129,19 @@ export function Settings({ me }: { me: Me }) {
       await adminApi('/settings/help', { method: 'PUT', body: next });
       setVoice((v) => v && { ...v, ...next });
       setMsg('Translation and AI settings saved.');
+    } catch (err) {
+      setMsg((err as Error).message);
+    }
+  }
+
+  const [features, setFeatures] = useState<Record<string, Hosted>>({});
+  useEffect(() => setFeatures(voice?.features ?? {}), [voice?.features]);
+  async function saveFeatures(e: FormEvent) {
+    e.preventDefault();
+    try {
+      await adminApi('/settings/features', { method: 'PUT', body: features });
+      setVoice((v) => v && { ...v, features });
+      setMsg('New features saved.');
     } catch (err) {
       setMsg((err as Error).message);
     }
@@ -291,6 +310,34 @@ export function Settings({ me }: { me: Me }) {
               Save
             </button>
             <span className="sync">Readers are asked first, book by book.</span>
+          </div>
+        </form>
+
+        <form className="panel" onSubmit={saveFeatures}>
+          <div className="ph">
+            <h2>New features</h2>
+            <span className="pill">{voice ? `${Object.values(voice.features).filter((a) => a !== 'off').length} on` : '…'}</span>
+          </div>
+          {Object.keys(features)
+            .filter((f) => FEATURES[f])
+            .map((f) => (
+              <div className="field" key={f}>
+                <label htmlFor={`f-${f}`}>{FEATURES[f]!.title}</label>
+                <select id={`f-${f}`} className="input" value={features[f]} onChange={(e) => setFeatures({ ...features, [f]: e.target.value as Hosted })}>
+                  {HOSTED.map((h) => (
+                    <option key={h.mode} value={h.mode}>
+                      {h.title}
+                    </option>
+                  ))}
+                </select>
+                <p className="meta">{FEATURES[f]!.text}</p>
+              </div>
+            ))}
+          <div className="formacts">
+            <button className="btn pri" type="submit" disabled={!voice || Object.keys(features).every((f) => features[f] === voice.features[f])}>
+              Save
+            </button>
+            <span className="sync">Try each one with staff first.</span>
           </div>
         </form>
 

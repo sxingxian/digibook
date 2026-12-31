@@ -21,6 +21,7 @@ import { Library } from './views/Library';
 import { Read } from './views/Read';
 import { Reading } from './views/Reading';
 import { Settings } from './views/Settings';
+import { Kindle } from './views/Kindle';
 import { Upload } from './views/Upload';
 
 export interface Tools {
@@ -39,6 +40,8 @@ export interface Me {
   sends?: boolean;
   /** Translation and AI help: switched on by an admin, for this reader. */
   tools?: Tools;
+  /** New features an admin has opened for this reader (workers/api/src/features.ts). */
+  features?: string[];
 }
 
 /** The signed-in reader, kept so the library and offline books still open with no connection. */
@@ -193,8 +196,10 @@ export function App() {
         <Settings me={user} onTheme={changeTheme} onChanged={setMe} />
       ) : from ? (
         <Catalogue id={from} key={from} />
+      ) : path === '/upload/kindle' && user.features?.includes('kindle') ? (
+        <Kindle me={user} />
       ) : path.startsWith('/upload') ? (
-        <Upload />
+        <Upload me={user} />
       ) : path === '/library/highlights' ? (
         <Highlights />
       ) : path === '/habits' ? (

@@ -698,3 +698,24 @@ textarea.input{min-height:120px;resize:vertical;padding:14px 16px;line-height:1.
   .dialog.side .panel{width:100%;max-height:none;border-radius:0;padding:max(14px,env(safe-area-inset-top)) 22px calc(20px + env(safe-area-inset-bottom))}
   .side .head .cover{width:92px}
 }
+
+/* Moving in from a Kindle */
+.kin{max-width:680px}
+.kin .back{margin-bottom:22px}
+.kin h1{font:400 clamp(30px,3.6vw,44px)/1.15 var(--read);letter-spacing:-.012em;text-wrap:balance}
+.kinsteps{list-style:none;counter-reset:step;margin:28px 0 0;padding:0}
+.kinsteps>li{counter-increment:step;position:relative;padding:0 0 32px 56px}
+.kinsteps>li::before{content:counter(step);position:absolute;left:0;top:-6px;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font-weight:600;background:color-mix(in srgb,var(--i) 12%,var(--g))}
+.kinsteps .meta{margin:6px 0 14px;max-width:56ch}
+.kinsteps .meta.small{margin:10px 0 0;font-size:14px}
+.kinsteps .pick:focus-within{outline:3px solid var(--i);outline-offset:3px}
+.kinbooks{list-style:none;margin:24px 0;padding:0}
+.kinbooks li{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:18px;align-items:center;min-height:86px;padding:12px 0;border-top:1px solid var(--line)}
+.kinbooks .cover{padding:0}
+.kinbooks .cover b,.kinbooks .cover small{display:none}
+.kinbooks .nocover{width:44px;aspect-ratio:2/3;border-radius:4px;border:1.5px dashed var(--line)}
+.kinbooks b{display:block;font-weight:600;overflow-wrap:anywhere}
+.kinbooks select{max-width:150px}
+.kinbooks .pbar{margin-top:10px;color:var(--i)}
+.kinbooks svg{width:24px;height:24px}
+.kin .btn.big{width:100%}

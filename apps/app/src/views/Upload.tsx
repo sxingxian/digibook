@@ -1,5 +1,6 @@
 import { ApiError, formatBytes, Spin } from '@digibook/ui';
 import { useEffect, useRef, useState, type DragEvent } from 'react';
+import type { Me } from '../App';
 import { Progress, Ribbon } from '../components/Bits';
 import { Cover } from '../components/Cover';
 import { Lines } from '../components/Waiting';
@@ -12,7 +13,7 @@ import { ofBytes } from '../lib/wait';
 import { link } from '../router';
 
 type State = 'waiting' | 'checking' | 'uploading' | 'saving' | 'added' | 'refused';
-interface Item {
+export interface Item {
   key: string;
   file: File;
   state: State;
@@ -25,11 +26,11 @@ interface Item {
 
 let seq = 0;
 
-export function Upload() {
+/** Where books go, and the ones being added right now, one after another. */
+export function useUploads() {
   const [sources, setSources] = useState<Source[] | null>(null);
   const [sourceId, setSourceId] = useState('');
   const [items, setItems] = useState<Item[]>([]);
-  const [over, setOver] = useState(false);
   const busy = useRef(false);
   const queue = useRef<Item[]>([]);
 
@@ -46,8 +47,6 @@ export function Upload() {
     );
   };
   useEffect(load, []);
-  const [cats, setCats] = useState<Catalogue[]>([]);
-  useEffect(() => void listCatalogues().then(setCats, () => {}), []);
   useEffect(() => {
     if (sourceId) localStorage.setItem('db-source', sourceId);
   }, [sourceId]);
@@ -83,6 +82,15 @@ export function Upload() {
     queue.current.push(...next);
     void run(sourceId);
   }
+  return { sources, sourceId, setSourceId, items, unread, load, add };
+}
+
+export function Upload({ me }: { me: Me }) {
+  const { sources, sourceId, setSourceId, items, unread, load, add } = useUploads();
+  const [over, setOver] = useState(false);
+  const [cats, setCats] = useState<Catalogue[]>([]);
+  useEffect(() => void listCatalogues().then(setCats, () => {}), []);
+  const kindle = me.features?.includes('kindle');
 
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
@@ -163,9 +171,14 @@ export function Upload() {
             </select>
           </div>
         )}
-        {cats.length > 0 && (
+        {(cats.length > 0 || kindle) && (
           <p className="from">
             Or from{' '}
+            {kindle && (
+              <a className="btn line" href="/upload/kindle" onClick={link}>
+                Kindle
+              </a>
+            )}
             {cats.map((c) => (
               <a key={c.id} className="btn line" href={`/upload/from/${c.id}`} onClick={link}>
                 {c.name}
@@ -193,7 +206,7 @@ export function Upload() {
   );
 }
 
-function QueueItem({ item }: { item: Item }) {
+export function QueueItem({ item }: { item: Item }) {
   const detail =
     item.state === 'refused'
       ? item.message

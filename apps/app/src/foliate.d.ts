@@ -47,7 +47,7 @@ interface FoliateBook {
   resources?: { opf?: Document };
   loadText?(href: string): Promise<string | null>;
   loadBlob?(href: string): Promise<Blob | null>;
-  sections?: { id?: string; mediaOverlay?: { href: string } | null; createDocument?(): Promise<Document>; load?(): unknown; unload?(): void }[];
+  sections?: { id?: string; cfi?: string; mediaOverlay?: { href: string } | null; createDocument?(): Promise<Document>; load?(): unknown; unload?(): void }[];
   resolveHref?(href: string): { index: number; anchor(doc: Document): Element | Range | null } | null | Promise<{ index: number; anchor(doc: Document): Element | Range | null } | null>;
 }
 interface OpdsLink {
@@ -81,4 +81,7 @@ declare module 'foliate-js/overlayer.js' {
 declare module 'foliate-js/epubcfi.js' {
   export function collapse(cfi: string, toEnd?: boolean): string;
   export function compare(a: string, b: string): number;
+  export function fromRange(range: Range): string;
+  export function joinIndir(...cfis: string[]): string;
+  export const fake: { fromIndex(index: number): string };
 }

@@ -767,6 +767,29 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     expect((await call('app', '/api/lookup?kind=word&q=darkling', { cookie: reader })).status).toBe(429);
   });
 
+  it('brings highlights from a Kindle once, for readers it is switched on for', async () => {
+    const set = (features: object) => call('admin', '/admin/api/admin/settings/features', { method: 'PUT', body: JSON.stringify(features), cookie: admin, access: 'owner@example.com' });
+    const note = { id: crypto.randomUUID(), kind: 'highlight', locator: 'epubcfi(/6/2!/4/2,/1:0,/1:5)', quote: 'From a Kindle', note: 'Mine', color: 'blue', label: 'One', progress: 0.1, createdAt: '2019-03-01T10:00:00.000Z' };
+    const add = (cookie: string, notes: object[] = [note]) => call('app', '/api/notes/import', { ...json({ bookId, notes }), cookie });
+    const has = async (cookie: string) => ((await (await call('app', '/api/me', { cookie })).json()) as { user: { features: string[] } }).user.features;
+
+    expect(await has(owner)).toEqual([]);
+    expect((await add(owner)).status).toBe(403);
+    expect((await call('app', '/api/admin/settings/features', { method: 'PUT', body: '{}', cookie: owner })).status).toBe(403);
+    expect((await set({ kindle: 'nobody' })).status).toBe(400);
+    expect((await set({ other: 'everyone' })).status).toBe(400);
+    expect((await set({ kindle: 'everyone' })).status).toBe(200);
+    expect(await has(owner)).toEqual(['kindle']);
+
+    expect(await (await add(owner)).json()).toEqual({ added: 1 });
+    expect(await (await add(owner)).json()).toEqual({ added: 0 });
+    expect((await add(reader, [{ ...note, id: crypto.randomUUID() }])).status).toBe(404); // Someone else's book.
+    expect((await add(owner, [])).status).toBe(400);
+    const { notes } = (await (await call('app', `/api/notes?book=${bookId}`, { cookie: owner })).json()) as { notes: { id: string; createdAt: string; color: string }[] };
+    expect(notes.find((n) => n.id === note.id)).toMatchObject({ color: 'blue', createdAt: note.createdAt });
+    expect((await call('app', `/api/notes/${note.id}`, { method: 'DELETE', cookie: owner })).status).toBe(200);
+  });
+
   describe('translation and AI help', () => {
     const post = (path: string, body: object, cookie: string) => call('app', path, { ...json(body), cookie });
     const set = (body: object) => call('admin', '/admin/api/admin/settings/help', { method: 'PUT', body: JSON.stringify(body), cookie: admin, access: 'owner@example.com' });

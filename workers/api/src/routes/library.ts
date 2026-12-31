@@ -3,6 +3,7 @@ import { and, asc, desc, eq, ilike, or, sql } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { asUser } from '../db';
+import { needFeature } from '../features';
 import { fail, type AppEnv } from '../http';
 
 /** Bookmarks, highlights and notes (/notes), and tags (/collections, their name in the database). Every query runs under row-level security. */
@@ -111,6 +112,30 @@ noteRoutes.post('/', async (c) => {
     return mine ?? fail(409, 'taken', 'Not saved. Try again.');
   });
   return c.json({ note: row }, 201);
+});
+
+/**
+ * Highlights from somewhere else (a Kindle), already placed in the book by the app. The app makes each id from the
+ * highlight itself, so bringing the same file again adds nothing twice.
+ */
+noteRoutes.post('/import', async (c) => {
+  await needFeature(c, 'kindle');
+  const input = await json(c, z.object({ bookId: z.uuid(), notes: z.array(z.object({ id: z.uuid(), createdAt: z.iso.datetime(), ...noteFields })).min(1).max(200) }));
+  const user = me(c);
+  const added = await asUser(c.get('db'), user.id, async (tx) => {
+    const [book] = await tx.select({ id: books.id }).from(books).where(and(eq(books.id, input.bookId), eq(books.status, 'ready'))).limit(1);
+    if (!book) fail(404, 'not_found', 'That book is not in your library.');
+    const [count] = await tx.select({ n: sql<number>`count(*)::int` }).from(annotations).where(eq(annotations.bookId, input.bookId));
+    if ((count?.n ?? 0) + input.notes.length > MAX_NOTES_PER_BOOK) fail(409, 'too_many', 'This book has too many highlights and bookmarks.');
+    const now = Date.now();
+    const rows = await tx
+      .insert(annotations)
+      .values(input.notes.map((n) => ({ ...n, userId: user.id, bookId: input.bookId, kind: 'highlight' as const, color: n.color ?? 'yellow', progress: n.progress ?? null, createdAt: new Date(Math.min(now, Date.parse(n.createdAt))) })))
+      .onConflictDoNothing({ target: annotations.id })
+      .returning({ id: annotations.id });
+    return rows.length;
+  });
+  return c.json({ added }, 201);
 });
 
 noteRoutes.patch('/:id', async (c) => {

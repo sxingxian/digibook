@@ -94,6 +94,7 @@ export const appSettings = pgTable('app_settings', {
   ttsRegion: text('tts_region'),
   translateAccess: text('translate_access', { enum: ['off', 'staff', 'plus', 'everyone'] }).notNull().default('off'),
   translateRegion: text('translate_region'),
+  features: jsonb('features').$type<Record<string, 'off' | 'staff' | 'plus' | 'everyone'>>().notNull().default({}),
   aiAccess: text('ai_access', { enum: ['off', 'staff', 'plus', 'everyone'] }).notNull().default('off'),
   storageAlertAt: ts('storage_alert_at'),
   dailyJobAt: ts('daily_job_at'),
