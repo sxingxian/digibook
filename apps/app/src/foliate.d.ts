@@ -38,6 +38,8 @@ interface FoliateBook {
   toc?: FoliateTocItem[];
   getCover?(): Promise<Blob | null>;
   transformTarget?: EventTarget;
+  sections?: { createDocument?(): Promise<Document>; load?(): unknown; unload?(): void }[];
+  resolveHref?(href: string): { index: number; anchor(doc: Document): Element | Range | null } | null | Promise<{ index: number; anchor(doc: Document): Element | Range | null } | null>;
 }
 declare module 'foliate-js/overlayer.js' {
   export class Overlayer {

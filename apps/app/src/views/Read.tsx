@@ -6,7 +6,9 @@ import { Opening, type Failure, type Known } from '../components/Opening';
 import { cachedBooks, openBook, type OpenedBook } from '../lib/books';
 import { setRoom } from '../lib/room';
 import { go } from '../router';
-import { EpubReader, type ReadingPrefs } from './EpubReader';
+import type { ReadingPrefs } from '../components/TextPanel';
+import { useAwake } from '../lib/lockscreen';
+import { EpubReader } from './EpubReader';
 import { PdfReader } from './PdfReader';
 
 /** What the library already knows of this book, so its cover and title show at once. */
@@ -28,6 +30,8 @@ export function Read({ id, me, onMe, onTheme }: { id: string; me: Me; onMe: (m: 
   const [covered, setCovered] = useState(true);
   const [details, setDetails] = useState(false);
   const [listen] = useState(() => new URLSearchParams(location.search).has('listen'));
+
+  useAwake(Boolean(book) && me.readingPrefs.awake === true);
 
   useEffect(() => {
     if (info) void setRoom(info);

@@ -1,0 +1,46 @@
+import { CopyIcon, DictionaryIcon, PencilIcon, TrashIcon } from '../icons';
+import type { NoteColor } from '../lib/library';
+import { ColorDots } from './ReaderPanels';
+
+/** Over selected text, or over a highlight that was tapped: colours above, tools below. The same in both readers. */
+export function SelectionMenu({
+  at,
+  color,
+  onColor,
+  onCopy,
+  onLookup,
+  onNote,
+  onRemove,
+}: {
+  at: { x: number; y: number; below: boolean };
+  color: NoteColor | null;
+  onColor: (c: NoteColor) => void;
+  onCopy: () => void;
+  onLookup: () => void;
+  onNote: () => void;
+  onRemove?: () => void;
+}) {
+  return (
+    <div className={`hlpop${at.below ? ' below' : ''}`} role="dialog" aria-label={onRemove ? 'Highlight' : 'Selected text'} style={{ left: at.x, top: at.y }}>
+      <span>
+        <ColorDots value={color} onPick={onColor} />
+      </span>
+      <span>
+        <button type="button" className="icon" aria-label="Copy" title="Copy" onClick={onCopy}>
+          <CopyIcon />
+        </button>
+        <button type="button" className="icon" aria-label="Look up" title="Look up" onClick={onLookup}>
+          <DictionaryIcon />
+        </button>
+        <button type="button" className="icon" aria-label="Note" title="Note" onClick={onNote}>
+          <PencilIcon />
+        </button>
+        {onRemove && (
+          <button type="button" className="icon" aria-label="Remove highlight" title="Remove highlight" onClick={onRemove}>
+            <TrashIcon />
+          </button>
+        )}
+      </span>
+    </div>
+  );
+}

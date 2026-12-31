@@ -1,18 +1,26 @@
 import { api, type Theme as AppTheme } from '@digibook/ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import literata from '@fontsource-variable/literata/files/literata-latin-wght-normal.woff2?url';
+import garamond from '@fontsource-variable/eb-garamond/files/eb-garamond-latin-wght-normal.woff2?url';
+import source from '@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2?url';
+import atkinson from '@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-normal.woff2?url';
 import inter from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url';
 import { ThemeButton } from '../components/Bits';
 import { ChapterBar } from '../components/ChapterBar';
-import { ColorDots, NoteEditor, NotesList, SearchPanel, type SearchHit } from '../components/ReaderPanels';
+import { NoteEditor, NotesList, SearchPanel, type SearchHit } from '../components/ReaderPanels';
 import { Voicebar } from '../components/Voicebar';
-import { BackIcon, BookmarkIcon, CloseIcon, ContentsIcon, HeadphonesIcon, InfoIcon, SearchIcon, TypeIcon } from '../icons';
+import { FootnoteSheet, type Footnote } from '../components/FootnoteSheet';
+import { LookupSheet } from '../components/LookupSheet';
+import { SelectionMenu } from '../components/SelectionMenu';
+import { MAX_SIZE, MIN_SIZE, READING_DEFAULTS, TextPanel, THEMES, type ReadingPrefs } from '../components/TextPanel';
+import { BackIcon, BookmarkIcon, CloseIcon, ContentsIcon, HeadphonesIcon, InfoIcon, ReturnIcon, SearchIcon, TypeIcon } from '../icons';
 import type { OpenedBook } from '../lib/books';
 import { NOTE_COLORS, type Note, type NoteColor } from '../lib/library';
 import { addNote, deleteNote, listNotes, updateNote } from '../lib/notes';
 import { PanelView } from '../components/PanelView';
 import { panelAt, panelsOf, type Rect } from '../lib/panels';
 import { attachDrag, canSlide, flip, holding, stopFlip, touches, type Drag, type Side } from '../lib/flip';
+import { isNoteLink, noteAt, onlyPopup } from '../lib/footnote';
 import { attachPinch } from '../lib/pinch';
 import { passageAt, savePlace } from '../lib/place';
 import { useProgressSaver } from '../lib/progress';
@@ -22,52 +30,26 @@ import { sentences, type Sentence, type SpeechSource } from '../lib/voice';
 import { link } from '../router';
 import { minutes } from './Reading';
 
-type Theme = 'cover' | 'paper' | 'sepia' | 'night' | 'black';
-export interface ReadingPrefs {
-  theme: Theme;
-  size: number;
-  spacing: number;
-  font: 'book' | 'literata' | 'inter';
-  flow: 'paginated' | 'scrolled';
-}
-const MIN_SIZE = 14;
-const MAX_SIZE = 30;
-export const READING_DEFAULTS: ReadingPrefs = { theme: 'cover', size: 19, spacing: 1.6, font: 'book', flow: 'paginated' };
-export const FONTS = { book: "Book's own", literata: 'Literata', inter: 'Inter' } as const;
-const THEMES: [Theme, string, string, string][] = [
-  ['cover', 'Cover', 'var(--g)', 'var(--i)'],
-  ['paper', 'Paper', '#FAFAF7', '#1d1d22'],
-  ['sepia', 'Sepia', '#F3EAD8', '#3b2f22'],
-  ['night', 'Night', '#14161D', '#D9D8E0'],
-  ['black', 'Black', '#000000', '#C9C8D0'],
-];
-
-export function PageColours({ value, onPick }: { value: Theme; onPick: (t: Theme) => void }) {
-  return (
-    <div className="pages" role="group" aria-label="Page colour">
-      {THEMES.map(([id, label, bg, ink]) => (
-        <button key={id} type="button" aria-pressed={value === id} style={{ background: bg, color: ink }} onClick={() => onPick(id)}>
-          {label}
-        </button>
-      ))}
-    </div>
-  );
-}
+const FACES = { literata: ['Literata', literata, 'serif'], garamond: ['EB Garamond', garamond, 'serif'], source: ['Source Serif 4', source, 'serif'], inter: ['Inter', inter, 'sans-serif'], atkinson: ['Atkinson Hyperlegible Next', atkinson, 'sans-serif'] } as const;
 
 /** The book's own page is another document, so it gets a real ink: `room` is what useRoom gives. The page colour shows through from .reader. */
 function bookCss(p: ReadingPrefs, room: string): string {
   const [, text, mode] = room.split(' ');
   const ink = p.theme === 'cover' ? text : THEMES.find((t) => t[0] === p.theme)![3];
   const dark = p.theme === 'cover' ? mode === 'dark' : p.theme === 'night' || p.theme === 'black';
-  const family = p.font === 'literata' ? 'Literata, Georgia, serif' : p.font === 'inter' ? 'Inter, system-ui, sans-serif' : '';
+  const face = p.font === 'book' ? null : FACES[p.font];
+  const family = face ? `"${face[0]}", ${face[2]}` : '';
   return `
-    @font-face { font-family: Literata; src: url("${new URL(literata, location.href)}") format("woff2"); font-weight: 200 900; font-display: swap; }
-    @font-face { font-family: Inter; src: url("${new URL(inter, location.href)}") format("woff2"); font-weight: 100 900; font-display: swap; }
+    @namespace epub "http://www.idpf.org/2007/ops";
+    ${face ? `@font-face { font-family: "${face[0]}"; src: url("${new URL(face[1], location.href)}") format("woff2"); font-weight: 200 900; font-display: swap; }` : ''}
     html { touch-action: pan-x pan-y; color-scheme: ${dark ? 'dark' : 'light'}; background: transparent; color: ${ink}; font-size: ${p.size}px; }
     body { background: transparent !important; ${dark ? `color: ${ink} !important;` : ''} }
     ${dark ? `a:link { color: ${p.theme === 'cover' ? ink : '#9db0ff'} !important; } body * { background-color: transparent !important; color: inherit !important; }` : ''}
     p, li, blockquote, dd, div { line-height: ${p.spacing} !important; }
     ${family ? `body, p, li, blockquote, dd, div, span { font-family: ${family} !important; }` : ''}
+    ${p.justify ? 'p, li, blockquote, dd { text-align: justify !important; }' : ''}
+    ${p.hyphens ? 'p, li, blockquote, dd { -webkit-hyphens: auto !important; hyphens: auto !important; hyphenate-limit-chars: 6 3 3; }' : ''}
+    aside[epub|type~="footnote"] { display: none; }
     img, svg, video { max-width: 100%; height: auto; }
     ::selection { background: rgba(255, 85, 51, .28); }
   `;
@@ -194,6 +176,11 @@ export function EpubReader({
   const [pop, setPop] = useState<Pop | null>(null);
   const [editing, setEditing] = useState<{ quote: string; note: string; save: (text: string) => void } | null>(null);
   const [cfiLib, setCfiLib] = useState<typeof import('foliate-js/epubcfi.js') | null>(null);
+  const [lookup, setLookup] = useState<string | null>(null);
+  const [footnote, setFootnote] = useState<Footnote | null>(null);
+  const [said, setSaid] = useState<string | null>(null);
+  // Where the reader was before a link, a search result or the contents took them elsewhere.
+  const [back, setBack] = useState<{ cfi: string; at: number; turns: number } | null>(null);
   const notesRef = useRef<Note[]>([]);
   notesRef.current = notes;
   const save = useProgressSaver(book.id);
@@ -208,8 +195,34 @@ export function EpubReader({
     const f = frame.getBoundingClientRect();
     const x = Math.min(Math.max(f.left + r.left + r.width / 2 - box.left, 120), box.width - 120);
     const top = f.top + r.top - box.top;
-    return top < 90 ? { x, y: f.top + r.bottom - box.top + 10, below: true } : { x, y: top - 10, below: false };
+    return top < 130 ? { x, y: f.top + r.bottom - box.top + 10, below: true } : { x, y: top - 10, below: false };
   }, []);
+
+  /** Goes somewhere else in the book, and offers the way back. */
+  const jump = (go: (v: View) => Promise<unknown>) => {
+    const v = viewRef.current;
+    if (!v) return;
+    const from = v.lastLocation;
+    void go(v).then(() => from?.cfi && setBack({ cfi: from.cfi, at: from.fraction, turns: 0 }));
+  };
+
+  /** A note number opens its note over the page; any other link goes there. */
+  async function openLink(b: FoliateBook, a: Element, href: string) {
+    const follow = () => jump((v) => v.goTo(href));
+    if (!isNoteLink(a)) return follow();
+    try {
+      const to = await b.resolveHref!(href);
+      const doc = await b.sections![to!.index]!.createDocument!();
+      const el = noteAt(to!.anchor(doc));
+      if (!el) return follow();
+      setPop(null);
+      setPanel(null);
+      setLookup(null);
+      setFootnote({ label: a.textContent!.trim().replace(/^[[(]|[\])]$/g, ''), el, go: onlyPopup(el) ? undefined : follow });
+    } catch {
+      follow();
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -234,7 +247,7 @@ export function EpubReader({
       if (cancelled) return;
       // The next chapter is unpacked ahead (a held reference in foliate's loader), so turning into it is instant.
       // Moving on lets the previous hold go; the reader itself already lets go of chapters it has left.
-      const sections = (parsed as unknown as { sections?: { load?: () => unknown; unload?: () => void }[] }).sections ?? [];
+      const sections = parsed.sections ?? [];
       prefetch = (index?: number) => {
         const want = index === undefined ? -1 : index + 1;
         if (want === held || !sections[want]?.load) return;
@@ -252,7 +265,7 @@ export function EpubReader({
       await view.open(parsed);
       view.renderer.setAttribute('flow', prefs.flow);
       view.renderer.setAttribute('max-inline-size', '720px');
-      view.renderer.setAttribute('gap', '6%');
+      view.renderer.setAttribute('gap', `${prefs.margin}%`);
       // Pages turn like paper (turnTo). Where the browser can't do that, they slide.
       view.renderer.toggleAttribute('animated', canSlide());
       // Fixed-layout books (comics, picture books) have no styles to set: their pages show as designed.
@@ -261,6 +274,8 @@ export function EpubReader({
         const d = (e as CustomEvent<Relocate>).detail;
         setLoc(d);
         setPop(null);
+        // Reading on for a few pages means the reader is staying.
+        setBack((b) => (b && b.turns < 6 ? { ...b, turns: b.turns + 1 } : null));
         save(d.cfi, d.fraction);
         savePlace(book.id, { locator: d.cfi, progress: d.fraction, label: d.tocItem?.label?.trim() ?? '', left: d.time?.total, ...passageAt(d.range, book.language) });
         prefetch(view!.renderer.getContents()[0]?.index);
@@ -278,6 +293,17 @@ export function EpubReader({
         const note = notesRef.current.find((n) => n.locator === value);
         const at = note && range.startContainer.ownerDocument ? placeOver(range, range.startContainer.ownerDocument) : null;
         if (note && at) setPop({ kind: 'note', note, ...at });
+      });
+      // A web link in a book opens in its own tab, which can't reach back to this one.
+      view.addEventListener('external-link', (e) => {
+        e.preventDefault();
+        const { href } = (e as CustomEvent<{ href: string }>).detail;
+        if (/^(https?|mailto):/i.test(href)) window.open(href, '_blank', 'noopener,noreferrer');
+      });
+      view.addEventListener('link', (e) => {
+        const { a, href } = (e as CustomEvent<{ a: Element; href: string }>).detail;
+        e.preventDefault();
+        void openLink(parsed, a, href);
       });
       view.addEventListener('load', (e) => {
         const { doc, index } = (e as CustomEvent<{ doc: Document; index: number }>).detail;
@@ -354,6 +380,8 @@ export function EpubReader({
       if (e.key === 'Escape') {
         setPanel(null);
         setPop(null);
+        setLookup(null);
+        setFootnote(null);
         return;
       }
       if (!v || (e.target as HTMLElement)?.closest?.('input, select, textarea')) return;
@@ -381,6 +409,7 @@ export function EpubReader({
     const v = viewRef.current;
     if (v?.renderer) {
       v.renderer.setAttribute('flow', prefs.flow);
+      v.renderer.setAttribute('gap', `${prefs.margin}%`);
       v.renderer.setStyles?.(bookCss(prefs, room));
     }
   }, [prefs, room]);
@@ -509,9 +538,28 @@ export function EpubReader({
     }
   }, []);
 
+  function closePop() {
+    if (pop?.kind === 'select') pop.doc.getSelection()?.removeAllRanges();
+    setPop(null);
+  }
+  function copy(text: string) {
+    closePop();
+    navigator.clipboard.writeText(text).then(
+      () => setSaid('Copied'),
+      () => setSaid('Not copied. Your browser said no.'),
+    );
+  }
+  useEffect(() => {
+    if (!said) return;
+    const t = setTimeout(() => setSaid(null), 1600);
+    return () => clearTimeout(t);
+  }, [said]);
+
   const openPanel = (p: typeof panel) => {
     if (panel === 'search' && p !== 'search') viewRef.current?.clearSearch();
     setPop(null);
+    setLookup(null);
+    setFootnote(null);
     setPanel(panel === p ? null : p);
   };
   const set = (p: Partial<ReadingPrefs>) => setPrefs((x) => ({ ...x, ...p }));
@@ -552,7 +600,7 @@ export function EpubReader({
       <span className="edge" aria-hidden="true" style={{ width: Math.round((loc?.fraction ?? 0) * 20) * 4 }} />
       <span className="edge right" aria-hidden="true" style={{ width: Math.round((1 - (loc?.fraction ?? 0)) * 20) * 4 }} />
 
-      <div className="stage" ref={stage} onClick={() => panel && setPanel(null)}>
+      <div className="stage" ref={stage} onClick={() => (setPanel(null), setLookup(null), setFootnote(null))}>
         {error && <div className="status">{error}</div>}
         {panelView && (
           <PanelView
@@ -602,7 +650,7 @@ export function EpubReader({
                 items={toc}
                 current={loc?.tocItem?.href}
                 go={(href) => {
-                  void viewRef.current?.goTo(href);
+                  jump((v) => v.goTo(href));
                   setPanel(null);
                 }}
               />
@@ -613,7 +661,7 @@ export function EpubReader({
               bookId={book.id}
               canHighlight
               go={(n) => {
-                void viewRef.current?.goTo(n.locator);
+                jump((v) => v.goTo(n.locator));
                 setPanel(null);
               }}
               onDelete={(n) => void remove(n)}
@@ -630,85 +678,54 @@ export function EpubReader({
               <CloseIcon />
             </button>
           </div>
-          <SearchPanel run={runSearch} onClear={() => viewRef.current?.clearSearch()} go={(h) => void viewRef.current?.goTo(String(h.target))} />
+          <SearchPanel run={runSearch} onClear={() => viewRef.current?.clearSearch()} go={(h) => jump((v) => v.goTo(String(h.target)))} />
         </div>
       )}
-      {panel === 'type' && (
-        <div className="pop right" role="dialog" aria-labelledby="tp-h">
-          <h2 id="tp-h">Text and page</h2>
-          <div className="row">
-            <PageColours value={prefs.theme} onPick={(theme) => set({ theme })} />
-          </div>
-          <div className="row">
-            <h4>
-              <label htmlFor="fs">Text size</label>
-            </h4>
-            <input id="fs" type="range" min={MIN_SIZE} max={MAX_SIZE} step={1} value={prefs.size} onChange={(e) => set({ size: Number(e.target.value) })} />
-          </div>
-          <div className="row">
-            <h4>
-              <label htmlFor="lh">Line spacing</label>
-            </h4>
-            <input id="lh" type="range" min={1.2} max={2.2} step={0.1} value={prefs.spacing} onChange={(e) => set({ spacing: Number(e.target.value) })} />
-          </div>
-          <div className="row">
-            <h4>Font</h4>
-            <div className="seg" role="group" aria-label="Font">
-              {(['book', 'literata', 'inter'] as const).map((f) => (
-                <button key={f} type="button" aria-pressed={prefs.font === f} onClick={() => set({ font: f })}>
-                  {FONTS[f]}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="row">
-            <h4>Layout</h4>
-            <div className="seg" role="group" aria-label="Layout">
-              <button type="button" aria-pressed={prefs.flow === 'paginated'} onClick={() => set({ flow: 'paginated' })}>
-                Pages
-              </button>
-              <button type="button" aria-pressed={prefs.flow === 'scrolled'} onClick={() => set({ flow: 'scrolled' })}>
-                Scroll
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {panel === 'type' && <TextPanel prefs={prefs} set={set} onClose={() => setPanel(null)} />}
+      {lookup && <LookupSheet key={lookup} text={lookup} lang={lang} onClose={() => setLookup(null)} />}
+      {footnote && <FootnoteSheet note={footnote} onClose={() => setFootnote(null)} />}
 
       {pop && (
-        <div className={`hlpop${pop.below ? ' below' : ''}`} role="dialog" aria-label={pop.kind === 'select' ? 'Highlight' : 'Highlight options'} style={{ left: pop.x, top: pop.y }}>
-          {pop.kind === 'select' ? (
-            <>
-              <ColorDots onPick={(c) => void highlight(c)} />
-              <button
-                type="button"
-                className="link"
-                onClick={() => {
-                  const text = pop.text;
-                  setEditing({ quote: text, note: '', save: (t) => (setEditing(null), void highlight('yellow', t)) });
-                }}
-              >
-                Add note
-              </button>
-            </>
-          ) : (
-            <>
-              <ColorDots value={pop.note.color} onPick={(c) => void recolor(pop.note, c)} />
-              <button type="button" className="link" onClick={() => (setPop(null), editNote(pop.note))}>
-                {pop.note.note ? 'Edit note' : 'Add note'}
-              </button>
-              <button type="button" className="link" onClick={() => void remove(pop.note)}>
-                Remove
-              </button>
-            </>
-          )}
+        <SelectionMenu
+          at={pop}
+          color={pop.kind === 'note' ? pop.note.color : null}
+          onColor={(c) => void (pop.kind === 'select' ? highlight(c) : recolor(pop.note, c))}
+          onCopy={() => copy(pop.kind === 'select' ? pop.text : pop.note.quote)}
+          onLookup={() => {
+            setFootnote(null);
+            setPanel(null);
+            setLookup((pop.kind === 'select' ? pop.text : pop.note.quote).slice(0, 120));
+            closePop();
+          }}
+          onNote={() => {
+            if (pop.kind === 'note') return setPop(null), editNote(pop.note);
+            setEditing({ quote: pop.text, note: '', save: (t) => (setEditing(null), void highlight('yellow', t)) });
+          }}
+          onRemove={pop.kind === 'note' ? () => void remove(pop.note) : undefined}
+        />
+      )}
+      {said && (
+        <div className="zoomtag" role="status">
+          {said}
         </div>
       )}
       {editing && <NoteEditor note={editing} onSave={editing.save} onClose={() => setEditing(null)} />}
 
       {voice && loc && <Voicebar source={speech} lang={lang} chapters book={book} place={loc.tocItem?.label?.trim() ?? ''} auto />}
+      {back && !footnote && !lookup && (
+        <button
+          type="button"
+          className="btn pri goback"
+          onClick={() => {
+            void viewRef.current?.goTo(back.cfi).then(() => setBack(null));
+          }}
+        >
+          <ReturnIcon />
+          Back to {Math.round(back.at * 100)}%
+        </button>
+      )}
       <div className="rfoot">
-        <ChapterBar starts={starts} at={loc?.fraction ?? book.progress ?? 0} onSeek={(f) => void viewRef.current?.goToFraction(f)} />
+        <ChapterBar starts={starts} at={loc?.fraction ?? book.progress ?? 0} onSeek={(f) => jump((v) => v.goToFraction(f))} />
         <div className="facts">
           <span>{loc?.time ? `${minutes(loc.time.section)} left in chapter` : ''}</span>
           <button type="button" className="btn soft hidexs" aria-pressed={voice} onClick={() => setVoice(!voice)}>
