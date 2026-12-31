@@ -1,3 +1,5 @@
+import { followTouch } from './touch';
+
 /**
  * Pinch to zoom inside a reader, instead of the browser zooming the whole app. Two fingers on a touch screen, or a
  * trackpad pinch / Ctrl + scroll wheel on a computer. Works on an element or on a book page's own document (EPUB
@@ -24,6 +26,7 @@ export function attachPinch(target: HTMLElement | Document, h: PinchHandlers, to
 
   const onStart = (e: Event) => {
     const t = (e as TouchEvent).touches;
+    followTouch(e, onMove, onEnd);
     if (t.length !== 2) return;
     start = gap(t);
     scale = 1;

@@ -88,3 +88,5 @@ export const ReturnIcon = icon('M9 14 4 9l5-5M4 9h10a6 6 0 0 1 6 6v4');
 export const ScrollIcon = icon('M6 8h12v8H6zM6 4h12M6 20h12');
 export const CheckIcon = icon('m5 12.5 4.5 4.5L19 7.5');
 export const PageIcon = icon('M6 3h12v18H6z');
+export const TwoPagesIcon = icon('M4 4h16v16H4zM12 4v16');
+export const CropIcon = icon('M7 3v14h14M3 7h14v14');
