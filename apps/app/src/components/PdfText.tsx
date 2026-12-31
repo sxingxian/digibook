@@ -40,7 +40,7 @@ export function PdfText({ pdf, page, notes, onPick, onNote }: { pdf: PdfDoc; pag
     void (async () => {
       const [{ TextLayer }, p] = await Promise.all([import('pdfjs-dist'), pdf.getPage(n)]);
       const textContentSource = await p.getTextContent();
-      if (!live) return;
+      if (!live || !textContentSource.items.length) return;
       const t = new TextLayer({ textContentSource, container: el, viewport: p.getViewport({ scale: 1 }) });
       stop = () => t.cancel();
       await t.render();

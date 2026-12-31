@@ -1,13 +1,21 @@
 import { api, ApiError } from '@digibook/ui';
 import { chunkCount, importBookKey, openFile, sealChunk, toB64 } from './bookcrypto';
 import { flushProgress, getOffline, pendingProgress, queueProgress, saveOffline } from './offline';
+import { FORMATS, type Format } from './formats';
 import { listNotes } from './notes';
+
+export type Status = 'to_read' | 'reading' | 'finished';
+export const STATUSES: [Status, string][] = [['to_read', 'To read'], ['reading', 'Reading'], ['finished', 'Finished']];
 
 export interface Book {
   id: string;
-  format: 'epub' | 'pdf';
+  format: Format;
   title: string;
   authors: string;
+  series: string | null;
+  seriesIndex: number | null;
+  /** Set by the reader. null: it follows from the position (statusOf). */
+  readingStatus: Status | null;
   sizeBytes: number;
   hasCover: boolean;
   createdAt: string;
@@ -39,7 +47,19 @@ export const cachedBooks = (): Book[] | null => {
     return null;
   }
 };
-export const finished = (b: Pick<Book, 'progress'>) => (b.progress ?? 0) >= 0.995;
+export const statusOf = (b: Pick<Book, 'progress'> & { readingStatus?: Status | null }): Status => b.readingStatus ?? ((b.progress ?? 0) >= 0.995 ? 'finished' : b.progress ? 'reading' : 'to_read');
+export const finished = (b: Parameters<typeof statusOf>[0]) => statusOf(b) === 'finished';
+
+/** "Captain Nemo 2" */
+export const seriesLine = (b: Pick<Book, 'series' | 'seriesIndex'>) => [b.series, b.seriesIndex].filter((x) => x !== null && x !== undefined).join(' ');
+const sameSeries = (a: string | null | undefined, b: string | null | undefined) => Boolean(a && b && a.trim().toLowerCase() === b.trim().toLowerCase());
+/** The book that follows in its series: the lowest number above this one's. */
+export function nextInSeries(book: { id: string; series?: string | null; seriesIndex?: number | null }, all: Book[]): Book | null {
+  if (typeof book.seriesIndex !== 'number') return null;
+  const later = all.filter((b) => b.id !== book.id && sameSeries(b.series, book.series) && b.seriesIndex !== null && b.seriesIndex > book.seriesIndex!);
+  return later.sort((a, b) => a.seriesIndex! - b.seriesIndex!)[0] ?? null;
+}
+export const updateBook = (id: string, patch: Partial<Pick<Book, 'title' | 'authors' | 'series' | 'seriesIndex' | 'readingStatus'>>) => api(`/books/${id}`, { method: 'PATCH', body: patch });
 
 /** The library, and a copy kept for when the device is offline (titles only; files stay encrypted). */
 export const listBooks = () =>
@@ -96,13 +116,13 @@ async function putPart(id: string, n: number, body: ArrayBuffer, onSent: (bytes:
 /** Encrypts and uploads one checked book, part by part. `onProgress` gets 0 to 1; at 1 every part is stored and only the finishing is left. Cleans up if anything fails. */
 export async function uploadBook(
   file: File,
-  meta: { format: 'epub' | 'pdf'; title: string; authors: string; language?: string; cover?: Blob },
+  meta: { format: Format; title: string; authors: string; language?: string; series?: string; seriesIndex?: number; cover?: Blob },
   sourceId: string,
   onProgress: (fraction: number) => void,
 ): Promise<string> {
   const start = await api<{ id: string; key: string; nonce: string; chunkSize: number; parts: number }>('/books', {
     method: 'POST',
-    body: { format: meta.format, title: meta.title, authors: meta.authors, language: meta.language, size: file.size, sourceId },
+    body: { format: meta.format, title: meta.title, authors: meta.authors, language: meta.language, series: meta.series, seriesIndex: meta.seriesIndex, size: file.size, sourceId },
   });
   try {
     const key = await importBookKey(start.key, start.nonce, start.chunkSize, 'encrypt');
@@ -124,9 +144,13 @@ export async function uploadBook(
 export interface OpenedBook {
   id: string;
   file: File;
-  format: 'epub' | 'pdf';
+  format: Format;
   title: string;
   authors: string;
+  /** Missing in a copy kept offline before these were kept. */
+  series?: string | null;
+  seriesIndex?: number | null;
+  readingStatus?: Status | null;
   language: string | null;
   hasCover: boolean;
   source: string;
@@ -205,9 +229,8 @@ export async function openBook(id: string, userId: string, on: { onInfo?: (info:
   const key = copy ? copy.key : await importBookKey(meta!.key, meta!.nonce, meta!.chunkSize, 'decrypt');
   const cipher = copy ? copy.cipher : await downloadCipher(id, meta!.size + chunkCount(meta!.size, meta!.chunkSize) * 16, on.onProgress, on.signal);
   const blob = await openFile(key, id, info.size, cipher);
-  const type = info.format === 'epub' ? 'application/epub+zip' : 'application/pdf';
   const { key: _k, nonce: _n, chunkSize: _c, ...rest } = (meta ?? { ...copy!.meta, key: '', nonce: '', chunkSize: 0 }) as KeyMeta;
-  return { ...rest, ...(pending && !meta ? { locator: pending.locator, progress: pending.progress } : {}), id, file: new File([blob], `book.${info.format}`, { type }), offline: Boolean(copy) };
+  return { ...rest, ...(pending && !meta ? { locator: pending.locator, progress: pending.progress } : {}), id, file: new File([blob], `book.${info.format}`, { type: FORMATS[info.format] }), offline: Boolean(copy) };
 }
 
 /** Keeps the encrypted file and a non-extractable key on this device for 30 days. */

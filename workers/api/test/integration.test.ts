@@ -385,6 +385,26 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     expect(list.books.find((b) => b.id === bookId)?.progress).toBeCloseTo(0.25);
   });
 
+  it('keeps a series, a place in it and a status, which reading moves on', async () => {
+    const patch = (body: object, cookie = owner) => call('app', `/api/books/${bookId}`, { method: 'PATCH', body: JSON.stringify(body), cookie });
+    type Row = { id: string; series: string | null; seriesIndex: number | null; readingStatus: string | null };
+    const now = async () => ((await (await call('app', '/api/books', { cookie: owner })).json()) as { books: Row[] }).books.find((b) => b.id === bookId)!;
+    const read = (progress: number) => call('app', `/api/books/${bookId}/progress`, { method: 'PUT', body: JSON.stringify({ locator: 'x', progress }), cookie: owner });
+    expect((await patch({ series: ' Salt ', seriesIndex: 2.5, readingStatus: 'to_read' })).status).toBe(200);
+    expect(await now()).toMatchObject({ series: 'Salt', seriesIndex: 2.5, readingStatus: 'to_read' });
+    await read(0.1);
+    expect((await now()).readingStatus).toBeNull();
+    await patch({ readingStatus: 'finished' });
+    await read(0.9); // An index or notes left unread don't undo it.
+    expect((await now()).readingStatus).toBe('finished');
+    await patch({ series: '', readingStatus: null });
+    expect(await now()).toMatchObject({ series: null, seriesIndex: null, readingStatus: null });
+    expect((await patch({ readingStatus: 'burnt' })).status).toBe(400);
+    await read(0.25);
+    const hosted = await hostedId(owner);
+    expect((await call('app', '/api/books', { ...json({ format: 'exe', title: 'X', size: 100, sourceId: hosted.id }), cookie: owner })).status).toBe(400);
+  });
+
   it('keeps the newer reading position when an older one arrives late', async () => {
     const put = (body: object) => call('app', `/api/books/${bookId}/progress`, { method: 'PUT', body: JSON.stringify(body), cookie: owner });
     const now = async () => ((await (await call('app', '/api/books', { cookie: owner })).json()) as { books: { id: string; progress: number }[] }).books.find((b) => b.id === bookId)?.progress;

@@ -67,7 +67,7 @@ describe('EPUB checks', () => {
     const big = new Uint8Array(30 * 1024 * 1024); // all zeros: compresses about 1000 to 1
     expect(await checkEpubZip(epub({ 'OEBPS/huge.bin': big }))).toMatch(/unpacks/);
     expect(await checkEpubZip(epub({ '../evil.xhtml': strToU8('x') }))).toMatch(/damaged/);
-    expect(await checkEpubZip(new Blob([zipSync({ 'a.txt': strToU8('hi') })]))).toMatch(/not an EPUB/);
+    expect(await checkEpubZip(new Blob([zipSync({ 'a.txt': strToU8('hi') })]))).toMatch(/not a book file/);
   });
 });
 

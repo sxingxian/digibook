@@ -1,15 +1,16 @@
 import { useRef, useState } from 'react';
-import type { Book } from '../lib/books';
+import { statusOf, type Book, type Status } from '../lib/books';
+import { inPages } from '../lib/formats';
 import { hueOf } from '../lib/room';
 
 /** The book's own cover when it has one; otherwise a cloth binding with the title. Until the picture arrives, its title stands in on a pale block. The ribbon marks books in progress. */
-export function Cover({ book, ribbon = true }: { book: Pick<Book, 'id' | 'title' | 'authors' | 'format' | 'hasCover' | 'progress'>; ribbon?: boolean }) {
+export function Cover({ book, ribbon = true }: { book: Pick<Book, 'id' | 'title' | 'authors' | 'format' | 'hasCover' | 'progress'> & { readingStatus?: Status | null }; ribbon?: boolean }) {
   const [here, setHere] = useState(false);
   const born = useRef(performance.now());
   const [missing, setMissing] = useState(false); // Offline, the picture may not load: the cloth cover stands in.
   const picture = book.hasCover && !missing;
   return (
-    <div className={`cover${book.format === 'pdf' ? ' pdf' : ''}${picture && !here ? ' wait' : ''}`} data-cover={book.id} style={{ '--h': hueOf(book.id) } as React.CSSProperties} aria-hidden="true">
+    <div className={`cover${inPages(book.format) ? ' pdf' : ''}${picture && !here ? ' wait' : ''}`} data-cover={book.id} style={{ '--h': hueOf(book.id) } as React.CSSProperties} aria-hidden="true">
       {!(picture && here) && (
         <>
           <b>{book.title}</b>
@@ -30,7 +31,7 @@ export function Cover({ book, ribbon = true }: { book: Pick<Book, 'id' | 'title'
           }}
         />
       )}
-      {ribbon && book.progress !== null && book.progress > 0 && book.progress < 0.995 && <span className="rb" />}
+      {ribbon && Boolean(book.progress) && statusOf(book) === 'reading' && <span className="rb" />}
     </div>
   );
 }

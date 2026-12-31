@@ -8,6 +8,9 @@ declare module 'foliate-js/vendor/zip.js' {
     constructor(blob: Blob);
   }
   export class TextWriter {}
+  export class BlobWriter {
+    constructor(type?: string);
+  }
   export class ZipReader {
     constructor(reader: BlobReader);
     getEntries(): Promise<ZipEntry[]>;
@@ -19,7 +22,7 @@ declare module 'foliate-js/vendor/zip.js' {
     compressedSize: number;
     uncompressedSize: number;
     encrypted: boolean;
-    getData(writer: TextWriter): Promise<string>;
+    getData(writer: TextWriter | BlobWriter): Promise<string | Blob>;
   }
 }
 
@@ -38,6 +41,10 @@ interface FoliateBook {
   toc?: FoliateTocItem[];
   getCover?(): Promise<Blob | null>;
   transformTarget?: EventTarget;
+  /** MOBI and AZW3 write their pages through this. */
+  serializer?: { serializeToString(doc: Document): string };
+  /** EPUB: the package file. */
+  resources?: { opf?: Document };
   sections?: { createDocument?(): Promise<Document>; load?(): unknown; unload?(): void }[];
   resolveHref?(href: string): { index: number; anchor(doc: Document): Element | Range | null } | null | Promise<{ index: number; anchor(doc: Document): Element | Range | null } | null>;
 }

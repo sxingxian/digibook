@@ -14,9 +14,11 @@ import { PanelView } from '../components/PanelView';
 import { panelAt, panelsOf, type Rect } from '../lib/panels';
 import type { OpenedBook } from '../lib/books';
 import type { Note, NoteColor } from '../lib/library';
-import { cropped, Crops, pageOf, placeOfMark, stepSpread, WHOLE } from '../lib/pdfview';
+import { cropped, Crops, pageOf, placeOfMark, spreadOf, stepSpread, WHOLE } from '../lib/pdfview';
 import { addNote, deleteNote, listNotes, updateNote } from '../lib/notes';
+import { isComic, isRtl, openComic } from '../lib/comic';
 import { loadPdf, type PdfDoc } from '../lib/pdf';
+import { TheEnd } from '../components/TheEnd';
 import type { Paper } from '@digibook/ui/curl';
 import { attachDrag, canSlide, flip, holding, stopFlip, touches, type Drag } from '../lib/flip';
 import { attachPinch } from '../lib/pinch';
@@ -84,6 +86,9 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
   });
   const [trim, setTrim] = useState(() => savedTrim(book.id));
   const [area, setArea] = useState(false);
+  const [ended, setEnded] = useState(false);
+  const comic = isComic(pdf);
+  const rtl = isRtl(pdf); // Manga: the next page is on the left.
   const crops = useMemo(() => (pdf && trim.on ? new Crops(pdf, trim.area) : null), [pdf, trim]);
   /** The page whose text lies over the canvas: none while a page turns. */
   const [shown, setShown] = useState<Shown | null>(null);
@@ -113,9 +118,7 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
     let doc: PdfDoc | null = null;
     let cancelled = false;
     void listNotes(book.id).then((n) => !cancelled && setNotes(n), () => {});
-    book.file
-      .arrayBuffer()
-      .then(loadPdf)
+    (book.format === 'cbz' ? openComic(book.file) : book.file.arrayBuffer().then(loadPdf))
       .then((d) => {
         doc = d;
         if (cancelled) return void d.loadingTask.destroy();
@@ -124,7 +127,7 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
       })
       .catch(() => {
         if (cancelled) return;
-        setError("This PDF couldn't be opened. The file may be damaged.");
+        setError("This book couldn't be opened. The file may be damaged.");
         onReady();
       });
     return () => {
@@ -226,7 +229,7 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
       if (dir) {
         // The page that turns: the old one going on, the one before going back.
         const back = dir > 0 ? cache.current.get(page - 1)?.canvas : off;
-        await flip(sheet.current!, { on: dir > 0, hinge: 'left', paper: () => paperOf(sheet.current!, c, back), drag: held, undo: () => putBack(page - dir) }, paint);
+        await flip(sheet.current!, { on: dir > 0, hinge: rtl ? 'right' : 'left', paper: () => paperOf(sheet.current!, c, back), drag: held, undo: () => putBack(page - dir) }, paint);
       } else {
         paint();
         painted.current?.();
@@ -236,8 +239,8 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
       setShown(text);
       if (jumped) setLate(null);
       onReady();
-      if (ghost && dir) slide(c, ghost, dir);
-      setPanels({ page, rects: panelsOf(c) });
+      if (ghost && dir) slide(c, ghost, rtl ? (-dir as 1 | -1) : dir);
+      setPanels({ page, rects: panelsOf(c, rtl) });
 
       // Keep only this page and its neighbours; draw the neighbours ahead, the next one first.
       const keep = new Set([page - 1, page, page + 1]);
@@ -373,14 +376,18 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
     if (view === 'page' && next !== pageRef.current && !panelView) (turn.current = next > pageRef.current ? 1 : -1), (drag.current = by);
     setPage(next);
   };
-  const step = (dir: 1 | -1, by: Drag | null = null) => go(view === 'two' ? stepSpread(pageRef.current, dir, total) : pageRef.current + dir, by);
+  const step = (dir: 1 | -1, by: Drag | null = null) => {
+    if (dir > 0 && total && (view === 'two' ? spreadOf(pageRef.current, total).at(-1)! : pageRef.current) >= total) return setEnded(true);
+    go(view === 'two' ? stepSpread(pageRef.current, dir, total) : pageRef.current + dir, by);
+  };
+  const ahead = rtl ? -1 : 1; // Which way a step to the right goes.
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') return setPanel(null), setPop(null), setLookup(null);
       if ((e.target as HTMLElement)?.closest?.('input, select, textarea')) return;
-      if (e.key === 'ArrowLeft' || e.key === 'PageUp') step(-1);
-      if (e.key === 'ArrowRight' || e.key === 'PageDown') step(1);
+      if (e.key === 'ArrowLeft' || e.key === 'PageUp') step(e.key === 'PageUp' ? -1 : (-ahead as 1 | -1));
+      if (e.key === 'ArrowRight' || e.key === 'PageDown') step(e.key === 'PageDown' ? 1 : ahead);
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
@@ -464,12 +471,12 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
   useEffect(() => {
     const el = sheet.current;
     if (!el || !pdf || view === 'scroll') return;
-    const undrag = attachDrag(window, { ready: (e) => touches(el, e) && (getSelection()?.isCollapsed ?? true) && el.scrollWidth <= el.clientWidth + 1, turn: (side, by) => stepRef.current(side === 'right' ? 1 : -1, by) });
+    const undrag = attachDrag(window, { ready: (e) => touches(el, e) && (getSelection()?.isCollapsed ?? true) && el.scrollWidth <= el.clientWidth + 1, turn: (side, by) => stepRef.current((side === 'right') !== rtl ? 1 : -1, by) });
     return () => {
       undrag();
       stopFlip();
     };
-  }, [pdf, view]);
+  }, [pdf, view, rtl]);
 
   /** The zoom buttons keep the middle of the view in place. */
   const zoomTo = (z: number) => {
@@ -586,6 +593,7 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
     const t = setTimeout(() => setSaid(null), 1600);
     return () => clearTimeout(t);
   }, [said]);
+  const stay = useCallback(() => setEnded(false), []);
   const closeArea = useCallback(() => setArea(false), []);
   const onFit = useCallback((size: { w: number; h: number }) => void (fitSize.current = size), []);
   const pickView = (v: PdfView) => {
@@ -611,12 +619,14 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
         <div className="mid">
           <b>{book.title}</b>
         </div>
-        <button className="icon" type="button" aria-label="Outline, pages and bookmarks" aria-expanded={panel === 'outline' || panel === 'pages' || panel === 'notes'} onClick={() => toggle(panel === 'pages' || panel === 'notes' ? panel : 'outline')}>
+        <button className="icon" type="button" aria-label="Outline, pages and bookmarks" aria-expanded={panel === 'outline' || panel === 'pages' || panel === 'notes'} onClick={() => toggle(panel === 'pages' || panel === 'notes' ? panel : comic ? 'pages' : 'outline')}>
           <ContentsIcon />
         </button>
-        <button className="icon" type="button" aria-label="Search in book" aria-expanded={panel === 'search'} onClick={() => toggle('search')}>
-          <SearchIcon />
-        </button>
+        {!comic && (
+          <button className="icon" type="button" aria-label="Search in book" aria-expanded={panel === 'search'} onClick={() => toggle('search')}>
+            <SearchIcon />
+          </button>
+        )}
         <button className="icon" type="button" aria-label={bookmark ? 'Remove bookmark' : 'Bookmark this page'} aria-pressed={Boolean(bookmark)} onClick={() => void toggleBookmark()}>
           <BookmarkIcon filled={Boolean(bookmark)} />
         </button>
@@ -628,9 +638,11 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
         <button className="icon" type="button" aria-label="View" aria-expanded={panel === 'view'} onClick={() => toggle('view')}>
           <TypeIcon />
         </button>
-        <button className="icon" type="button" aria-label="Read aloud" aria-pressed={voice} onClick={() => setVoice(!voice)}>
-          <HeadphonesIcon />
-        </button>
+        {!comic && (
+          <button className="icon" type="button" aria-label="Read aloud" aria-pressed={voice} onClick={() => setVoice(!voice)}>
+            <HeadphonesIcon />
+          </button>
+        )}
         <button className="icon" type="button" aria-label="Book details" onClick={onInfo}>
           <InfoIcon />
         </button>
@@ -654,9 +666,11 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
             ) : (
               <>
                 <div className="seg tabs" role="group" aria-label="Show">
-                  <button type="button" aria-pressed={panel === 'outline'} onClick={() => setPanel('outline')}>
-                    Outline
-                  </button>
+                  {!comic && (
+                    <button type="button" aria-pressed={panel === 'outline'} onClick={() => setPanel('outline')}>
+                      Outline
+                    </button>
+                  )}
                   <button type="button" aria-pressed={panel === 'pages'} onClick={() => setPanel('pages')}>
                     Pages
                   </button>
@@ -736,17 +750,24 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
           onPastEnd={(dir) => {
             if (reopen.current) return; // Still getting the next page ready: more taps must not skip pages.
             const next = pageRef.current + dir;
+            if (next > total) setEnded(true);
             if (next < 1 || next > total) return closePanels();
             reopen.current = dir;
             go(next);
           }}
         />
       )}
+      {view === 'scroll' && total > 0 && page === total && !panel && (
+        <button type="button" className="btn pri goback" onClick={() => setEnded(true)}>
+          Finish
+        </button>
+      )}
+      {ended && <TheEnd book={book} notes={notes} onBack={stay} />}
       <div className="pfoot">
-        {voice && pdf && <Voicebar source={speech} lang={book.language} chapters={false} book={book} place={`Page ${page}`} auto />}
+        {voice && pdf && !comic && <Voicebar source={speech} lang={book.language} chapters={false} book={book} place={`Page ${page}`} auto />}
         <div className="pager">
           <i className="beam" aria-hidden="true" />
-          <button className="icon" type="button" aria-label="Previous page" disabled={page <= 1} onClick={() => step(-1)}>
+          <button className="icon" type="button" aria-label={rtl ? 'Next page' : 'Previous page'} disabled={!rtl && page <= 1} onClick={() => step(-ahead as 1 | -1)}>
             <BackIcon />
           </button>
           <form
@@ -765,7 +786,7 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
               {late ? `Loading page ${page}` : ''}
             </span>
           </form>
-          <button className="icon" type="button" aria-label="Next page" disabled={page >= total} onClick={() => step(1)}>
+          <button className="icon" type="button" aria-label={rtl ? 'Previous page' : 'Next page'} disabled={!total || (rtl && page <= 1)} onClick={() => step(ahead)}>
             <ForwardIcon />
           </button>
           <div className="zoom hide">

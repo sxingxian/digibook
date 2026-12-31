@@ -156,15 +156,20 @@ export const storageSources = pgTable('storage_sources', {
   createdAt: ts('created_at').notNull().defaultNow(),
 });
 
+export const BOOK_FORMATS = ['epub', 'pdf', 'cbz', 'mobi', 'azw3', 'fb2'] as const;
+
 export const books = pgTable('books', {
   id: uuid('id').primaryKey().defaultRandom(),
   ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   sourceId: uuid('source_id').notNull().references(() => storageSources.id),
   objectKey: text('object_key').notNull(),
-  format: text('format', { enum: ['epub', 'pdf'] }).notNull(),
+  format: text('format', { enum: BOOK_FORMATS }).notNull(),
   title: text('title').notNull(),
   authors: text('authors').notNull().default(''),
   language: text('language'),
+  series: text('series'),
+  seriesIndex: real('series_index'),
+  readingStatus: text('reading_status', { enum: ['to_read', 'reading', 'finished'] }),
   sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
   chunkSize: integer('chunk_size').notNull(),
   dekWrapped: bytea('dek_wrapped').notNull(),

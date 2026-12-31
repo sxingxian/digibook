@@ -5,6 +5,7 @@ import { Cover } from '../components/Cover';
 import { Lines } from '../components/Waiting';
 import { LockIcon } from '../icons';
 import { listSources, uploadBook, type Source } from '../lib/books';
+import { ACCEPT, type Format } from '../lib/formats';
 import { inspectBook, MAX_BOOK_BYTES } from '../lib/inspect';
 import { ofBytes } from '../lib/wait';
 import { link } from '../router';
@@ -18,7 +19,7 @@ interface Item {
   message?: string;
   title?: string;
   bookId?: string;
-  format?: 'epub' | 'pdf';
+  format?: Format;
 }
 
 let seq = 0;
@@ -63,7 +64,7 @@ export function Upload() {
       }
       patch(item.key, { state: 'uploading', title: result.title, format: result.format });
       try {
-        const id = await uploadBook(item.file, result, target, (f) => patch(item.key, f < 1 ? { progress: f } : { progress: 1, state: 'saving' }));
+        const id = await uploadBook(result.file ?? item.file, result, target, (f) => patch(item.key, f < 1 ? { progress: f } : { progress: 1, state: 'saving' }));
         patch(item.key, { state: 'added', bookId: id, progress: 1 });
       } catch (err) {
         patch(item.key, { state: 'refused', message: err instanceof ApiError ? err.message : 'The upload failed. Check your connection and try again.' });
@@ -111,14 +112,14 @@ export function Upload() {
         </h1>
         <span className="do">
           <span className="btn pri big">Choose files</span>
-          <span className="sub">EPUB and PDF without DRM, up to {formatBytes(MAX_BOOK_BYTES)} each</span>
+          <span className="sub">EPUB, PDF, CBZ, MOBI, AZW3 and FB2 without DRM, up to {formatBytes(MAX_BOOK_BYTES)} each</span>
         </span>
         <input
           className="sr"
           type="file"
           multiple
-          aria-label="Choose EPUB and PDF files"
-          accept=".epub,.pdf,application/epub+zip,application/pdf"
+          aria-label="Choose book files"
+          accept={ACCEPT}
           disabled={!sourceId}
           onChange={(e) => {
             if (e.target.files?.length) add(e.target.files);

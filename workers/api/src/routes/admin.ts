@@ -195,7 +195,7 @@ adminRoutes.post('/invites', async (c) => {
   const url = `${c.env.APP_URL}/sign-in?email=${encodeURIComponent(email)}`;
   const mail = linkEmail({
     heading: "You're invited to digibook",
-    body: 'digibook is a private library for your EPUB and PDF books. Sign in with this email address to create your account. The invite lasts 14 days.',
+    body: 'digibook is a private library for your own books. Sign in with this email address to create your account. The invite lasts 14 days.',
     button: 'Create your library',
     url,
     footer: "If you weren't expecting this, you can ignore it.",

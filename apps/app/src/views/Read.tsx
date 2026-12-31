@@ -4,6 +4,7 @@ import type { Me } from '../App';
 import { BookDialog } from '../components/BookDialog';
 import { Opening, type Failure, type Known } from '../components/Opening';
 import { cachedBooks, openBook, type OpenedBook } from '../lib/books';
+import { inPages } from '../lib/formats';
 import { setRoom } from '../lib/room';
 import { go } from '../router';
 import type { ReadingPrefs } from '../components/TextPanel';
@@ -68,7 +69,7 @@ export function Read({ id, me, onMe, onTheme }: { id: string; me: Me; onMe: (m: 
     <>
       {book && (
         <div className="under" inert={!ready}>
-          {book.format === 'epub' ? (
+          {!inPages(book.format) ? (
             <EpubReader book={book} listen={listen} onReady={onReady} onTheme={onTheme} onInfo={() => setDetails(true)} prefs={me.readingPrefs as Partial<ReadingPrefs>} onPrefs={(p) => onMe({ ...me, readingPrefs: { ...me.readingPrefs, ...p } })} />
           ) : (
             <PdfReader book={book} listen={listen} onReady={onReady} onInfo={() => setDetails(true)} />
