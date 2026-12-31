@@ -983,6 +983,94 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     await setting({ family: 'off' });
   });
 
+  it('runs a book club that hides what is ahead', async () => {
+    const setting = (body: object) => call('admin', '/admin/api/admin/settings/features', { method: 'PUT', body: JSON.stringify(body), cookie: admin, access: 'owner@example.com' });
+    const go = (path: string, cookie: string, body?: object, method = body ? 'POST' : 'GET') => call('app', `/api/clubs${path}`, { method, body: body && JSON.stringify(body), cookie });
+    type Club = { notes: { id: string; quote: string; note: string; by: string; progress: number }[]; ahead: number; next: number | null; members: { id: string; name: string; progress: number; you: boolean }[]; organiser: boolean; bookId: string | null };
+    const see = async (id: string, cookie: string) => (await (await go(`/${id}`, cookie)).json()) as Club;
+    const read = (progress: number, cookie = owner) => call('app', `/api/books/${bookId}/progress`, { method: 'PUT', body: JSON.stringify({ locator: 'x', progress }), cookie });
+    expect((await go('', owner, { bookId })).status).toBe(403); // Off.
+    await setting({ clubs: 'plus' });
+    await read(0.5);
+
+    const started = await go('', owner, { bookId, name: 'Olive' });
+    expect(started.status, await started.clone().text()).toBe(201);
+    const { id, code } = (await started.json()) as { id: string; code: string };
+    expect(code).toMatch(/^[\w-]{22}$/);
+    expect(JSON.stringify(await sql.begin(async (tx) => (await tx`select set_config('app.system', 'on', true)`, tx`select * from clubs`)))).not.toContain(code);
+
+    // Nobody sees it without the link.
+    expect((await go(`/${id}`, reader)).status).toBe(404);
+    expect((await go(`/${id}/notes`, reader, { id: crypto.randomUUID(), note: 'hi' })).status).toBe(404);
+    expect((await go('/look', reader, { code: 'A'.repeat(22) })).status).toBe(404);
+    const look = await (await go('/look', reader, { code })).text();
+    expect(look).not.toContain('@');
+    expect(JSON.parse(look)).toMatchObject({ id, joined: false });
+    expect((await go('/join', reader, { code, bookId })).status).toBe(404); // Not a book of theirs.
+    expect((await go('/join', reader, { code, bookId: null, name: 'Rae' })).status).toBe(201);
+    expect((await go('/join', reader, { code, bookId: null })).status).toBe(201); // Twice is once.
+    expect((await see(id, reader)).members).toHaveLength(2);
+    expect(JSON.stringify(await see(id, reader))).not.toContain('@example.com');
+
+    // Notes ahead are counted, never sent.
+    const note = async (cookie: string, n: object) => {
+      const nid = crypto.randomUUID();
+      const r = await go(`/${id}/notes`, cookie, { id: nid, ...n });
+      return { id: nid, status: r.status };
+    };
+    const early = await note(owner, { note: 'An early thought', progress: 0 });
+    const late = await note(owner, { quote: 'The butler did it', note: 'I knew', progress: 0.4 });
+    expect([early.status, late.status]).toEqual([201, 201]);
+    const before = await see(id, reader);
+    expect(before.notes.map((n) => n.id)).toEqual([early.id]);
+    expect(before).toMatchObject({ ahead: 1 });
+    expect(before.next).toBeCloseTo(0.4);
+    expect(JSON.stringify(before)).not.toContain('butler');
+    expect((await note(reader, { note: 'What?', parentId: late.id })).status).toBe(404);
+    expect((await note(reader, { note: 'Agreed', parentId: early.id })).status).toBe(201);
+    expect((await see(id, owner)).notes.map((n) => n.note)).toContain('Agreed');
+    // As they read on, it opens. Going back hides nothing.
+    const far = (p: number) => sql.begin(async (tx) => (await tx`select set_config('app.system', 'on', true)`, tx`update club_members set progress = ${p} where club_id = ${id} and progress = 0`));
+    await far(0.41);
+    expect((await see(id, reader)).notes.map((n) => n.id)).toContain(late.id);
+    await read(0.1);
+    expect((await see(id, owner)).members.find((m) => m.you)!.progress).toBeCloseTo(0.5);
+
+    // How much of the book can go in, together.
+    const long = await Promise.all(Array.from({ length: 15 }, () => note(reader, { quote: 'q'.repeat(400), progress: 0.2 })));
+    expect(long.filter((n) => n.status === 201)).toHaveLength(12);
+    expect((await note(reader, { quote: 'q'.repeat(401), progress: 0.2 })).status).toBe(400);
+    expect((await note(reader, { note: 'Without a quote', progress: 0.2 })).status).toBe(201);
+
+    // Reported: gone for the reader, seen by staff, taken down for all.
+    expect((await go(`/${id}/notes/${late.id}/report`, reader, {})).status).toBe(200);
+    expect((await see(id, reader)).notes.map((n) => n.id)).not.toContain(late.id);
+    expect((await see(id, owner)).notes.map((n) => n.id)).toContain(late.id);
+    const staff = (path: string, init: object = {}) => call('admin', `/admin/api/admin${path}`, { cookie: admin, access: 'owner@example.com', ...init });
+    expect(((await (await staff('/reports')).json()) as { reports: { id: string; reports: number }[] }).reports).toMatchObject([{ id: late.id, reports: 1 }]);
+    expect((await staff(`/reports/${late.id}`, { method: 'POST', body: JSON.stringify({ remove: true }) })).status).toBe(200);
+    expect((await see(id, owner)).notes.map((n) => n.id)).not.toContain(late.id);
+
+    // Only one's own note, and only the starter can end it, invite or take someone out.
+    expect((await go(`/${id}/notes/${early.id}`, reader, undefined, 'DELETE')).status).toBe(404);
+    expect((await go(`/${id}`, reader, undefined, 'DELETE')).status).toBe(404);
+    expect((await go(`/${id}/link`, reader, {})).status).toBe(404);
+    const { members } = await see(id, owner);
+    const [olive, rae] = [members.find((m) => m.you)!.id, members.find((m) => !m.you)!.id];
+    expect((await go(`/${id}/members/${olive}`, reader, undefined, 'DELETE')).status).toBe(409);
+    expect((await go(`/${id}/members/${rae}`, owner, undefined, 'DELETE')).status).toBe(200);
+    expect((await go(`/${id}`, reader)).status).toBe(404);
+    expect((await see(id, owner)).notes.every((n) => n.by === olive)).toBe(true);
+    expect((await go('/join', reader, { code, bookId: null })).status).toBe(404); // The old link is closed.
+    const fresh = ((await (await go(`/${id}/link`, owner, {})).json()) as { code: string }).code;
+    expect((await go('/join', reader, { code: fresh, bookId: null })).status).toBe(201);
+    await sql.begin(async (tx) => (await tx`select set_config('app.system', 'on', true)`, tx`update clubs set code_expires_at = now() - interval '1 minute'`));
+    expect((await go('/look', reader, { code: fresh })).status).toBe(404);
+    expect((await go(`/${id}/members/${rae}`, reader, undefined, 'DELETE')).status).toBe(200); // Leaves by themselves.
+    expect((await go(`/${id}`, owner, undefined, 'DELETE')).status).toBe(200);
+    await setting({ clubs: 'off' });
+  });
+
   describe('translation and AI help', () => {
     const post = (path: string, body: object, cookie: string) => call('app', path, { ...json(body), cookie });
     const set = (body: object) => call('admin', '/admin/api/admin/settings/help', { method: 'PUT', body: JSON.stringify(body), cookie: admin, access: 'owner@example.com' });

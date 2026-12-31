@@ -1,4 +1,4 @@
-import { appSettings, auditEvents, books, invites, plans, sessions, storageSources, subscriptions, users } from '@digibook/db';
+import { clubNotes, clubReports, clubs, appSettings, auditEvents, books, invites, plans, sessions, storageSources, subscriptions, users } from '@digibook/db';
 import { and, asc, desc, eq, gte, ilike, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
@@ -498,6 +498,38 @@ adminRoutes.delete('/files/:id', async (c) => {
     return row.book;
   });
   await audit(db, c.env, c.req.raw, actor(c), 'file.delete', { targetType: 'book', targetId: id, metadata: { owner: gone.ownerId, bytes: gone.sizeBytes, reason } });
+  return c.json({ ok: true });
+});
+
+// ===== Reported club notes =====
+
+/** Notes members reported, the newest report first, with enough to judge them by. */
+adminRoutes.get('/reports', async (c) => {
+  const rows = await asSystem(c.get('db'), (tx) =>
+    tx
+      .select({ id: clubNotes.id, quote: clubNotes.quote, note: clubNotes.note, club: clubs.title, author: users.email, reports: sql<number>`count(*)::int`, at: sql<string>`max(${clubReports.createdAt})` })
+      .from(clubReports)
+      .innerJoin(clubNotes, eq(clubNotes.id, clubReports.noteId))
+      .innerJoin(clubs, eq(clubs.id, clubNotes.clubId))
+      .innerJoin(users, eq(users.id, clubNotes.userId))
+      .groupBy(clubNotes.id, clubs.title, users.email)
+      .orderBy(desc(sql`max(${clubReports.createdAt})`))
+      .limit(100),
+  );
+  return c.json({ reports: rows });
+});
+
+/** Takes the note down, or keeps it and clears the reports. */
+adminRoutes.post('/reports/:id', async (c) => {
+  const id = uuid.safeParse(c.req.param('id')).data ?? fail(404, 'not_found', 'That note is gone already.');
+  const { remove } = await body(c, z.object({ remove: z.boolean() }));
+  const gone = await asSystem(c.get('db'), (tx) =>
+    remove
+      ? tx.delete(clubNotes).where(eq(clubNotes.id, id)).returning({ by: clubNotes.userId })
+      : tx.delete(clubReports).where(eq(clubReports.noteId, id)).returning({ by: clubReports.userId }),
+  );
+  if (!gone.length) fail(404, 'not_found', 'That note is gone already.');
+  await audit(c.get('db'), c.env, c.req.raw, actor(c), remove ? 'club.note.remove' : 'club.note.keep', { targetType: 'club_note', targetId: id, metadata: remove ? { author: gone[0]!.by } : {} });
   return c.json({ ok: true });
 });
 

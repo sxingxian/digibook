@@ -82,9 +82,9 @@ function ReadText({ id, me, onMe, onTheme, onAudio }: { id: string; me: Me; onMe
       {book && (
         <div className="under" inert={!ready}>
           {!inPages(book.format) ? (
-            <EpubReader book={book} tools={me.tools} words={me.features?.includes('words')} at={at} listen={listen} onReady={onReady} onTheme={onTheme} onInfo={() => setDetails(true)} prefs={me.readingPrefs as Partial<ReadingPrefs>} onPrefs={(p) => onMe({ ...me, readingPrefs: { ...me.readingPrefs, ...p } })} />
+            <EpubReader book={book} tools={me.tools} words={me.features?.includes('words')} clubs={me.clubs} at={at} listen={listen} onReady={onReady} onTheme={onTheme} onInfo={() => setDetails(true)} prefs={me.readingPrefs as Partial<ReadingPrefs>} onPrefs={(p) => onMe({ ...me, readingPrefs: { ...me.readingPrefs, ...p } })} />
           ) : (
-            <PdfReader book={book} tools={me.tools} words={me.features?.includes('words')} at={at} listen={listen} onReady={onReady} onInfo={() => setDetails(true)} />
+            <PdfReader book={book} tools={me.tools} words={me.features?.includes('words')} clubs={me.clubs} at={at} listen={listen} onReady={onReady} onInfo={() => setDetails(true)} />
           )}
         </div>
       )}

@@ -130,7 +130,7 @@ export function SearchPanel({
 }
 
 /** A small dialog to write or edit the note on a highlight. */
-export function NoteEditor({ note, onSave, onClose }: { note: Pick<Note, 'quote' | 'note'>; onSave: (text: string) => void; onClose: () => void }) {
+export function NoteEditor({ note, onSave, onClose }: { note: Pick<Note, 'quote' | 'note'> & { club?: boolean }; onSave: (text: string) => void; onClose: () => void }) {
   const [text, setText] = useState(note.note);
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -151,17 +151,17 @@ export function NoteEditor({ note, onSave, onClose }: { note: Pick<Note, 'quote'
           onSave(text.trim());
         }}
       >
-        <h2 id="ne-h">Note</h2>
+        <h2 id="ne-h">{note.club ? 'Share with the club' : 'Note'}</h2>
         {note.quote && <blockquote className="quote">{note.quote}</blockquote>}
         <div className="field">
           <label htmlFor="ne-t" className="sr">
             Your note
           </label>
-          <textarea id="ne-t" ref={ref} className="input" rows={5} maxLength={4000} value={text} onChange={(e) => setText(e.target.value)} />
+          <textarea id="ne-t" ref={ref} className="input" rows={5} maxLength={note.club ? 1000 : 4000} placeholder={note.club ? 'Say something about it, or just share it' : undefined} value={text} onChange={(e) => setText(e.target.value)} />
         </div>
         <div className="book-actions">
           <button className="btn pri" type="submit">
-            Save note
+            {note.club ? 'Share' : 'Save note'}
           </button>
           <button className="btn line" type="button" onClick={onClose}>
             Cancel

@@ -8,6 +8,7 @@ import { asUser, type Tx } from '../db';
 import type { Env } from '../env';
 import { fail, type AppEnv } from '../http';
 import { limit } from '../limit';
+import { moveInClubs } from './clubs';
 
 /**
  * KOReader's progress sync (/koreader), as its built-in plugin speaks it. A reader sets it up in Settings and gets a name
@@ -57,6 +58,7 @@ export async function takePlace(tx: Tx, userId: string, book: { id: string; form
     .onConflictDoUpdate({ target: [readingProgress.userId, readingProgress.bookId], set: values, setWhere: sql`${readingProgress.updatedAt} < ${ko.updatedAt.toISOString()}::timestamptz` })
     .returning({ id: readingProgress.bookId });
   if (!moved.length) return;
+  await moveInClubs(tx, userId, book.id, ko.percentage);
   if (ko.percentage >= 0.995) await tx.update(books).set({ finishedAt: sql`coalesce(${books.finishedAt}, now())` }).where(eq(books.id, book.id));
   await tx.update(books).set({ readingStatus: null }).where(and(eq(books.id, book.id), eq(books.readingStatus, 'to_read')));
 }

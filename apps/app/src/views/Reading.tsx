@@ -6,7 +6,7 @@ import { Cover } from '../components/Cover';
 import { Shapes } from '../components/Waiting';
 import { ForwardIcon, HeadphonesIcon, KeyIcon } from '../icons';
 import { cachedBooks, finished, listBooks, statusOf, type Book } from '../lib/books';
-import { inPages } from '../lib/formats';
+import { inPages, isAudio } from '../lib/formats';
 import { dayOf, getTime, runs, type Days } from '../lib/clock';
 import { placeOf } from '../lib/place';
 import { setRoom } from '../lib/room';
@@ -136,12 +136,14 @@ function Open({ book }: { book: Book }) {
       )}
       <div className="do">
         <a className="btn pri big" href={`/read/${book.id}`} onClick={link}>
-          {reading ? 'Continue reading' : 'Start reading'}
+          {`${reading ? 'Continue' : 'Start'} ${isAudio(book.format) ? 'listening' : 'reading'}`}
         </a>
-        <a className="btn big line" href={`/read/${book.id}?listen`} onClick={link} aria-label="Listen">
-          <HeadphonesIcon />
-          <span className="lbl">Listen</span>
-        </a>
+        {!isAudio(book.format) && (
+          <a className="btn big line" href={`/read/${book.id}?listen`} onClick={link} aria-label="Listen">
+            <HeadphonesIcon />
+            <span className="lbl">Listen</span>
+          </a>
+        )}
         {place?.left ? <span className="sub">{minutes(place.left)} left in book</span> : null}
       </div>
     </section>

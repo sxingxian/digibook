@@ -255,6 +255,40 @@ export const familyShares = pgTable('family_shares', {
   ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
 }, (t) => [primaryKey({ columns: [t.memberId, t.bookId] })]);
 
+/** Book clubs: who reads along, with which copy, and what they share. */
+export const clubs = pgTable('clubs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  title: text('title').notNull(),
+  authors: text('authors').notNull().default(''),
+  codeHash: bytea('code_hash').unique(),
+  codeExpiresAt: ts('code_expires_at'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+export const clubMembers = pgTable('club_members', {
+  clubId: uuid('club_id').notNull().references(() => clubs.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  bookId: uuid('book_id').references(() => books.id, { onDelete: 'set null' }),
+  progress: real('progress').notNull().default(0),
+  joinedAt: ts('joined_at').notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.clubId, t.userId] })]);
+export const clubNotes = pgTable('club_notes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  clubId: uuid('club_id').notNull(),
+  userId: uuid('user_id').notNull(),
+  parentId: uuid('parent_id'),
+  quote: text('quote').notNull().default(''),
+  note: text('note').notNull().default(''),
+  label: text('label').notNull().default(''),
+  progress: real('progress').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+export const clubReports = pgTable('club_reports', {
+  noteId: uuid('note_id').notNull().references(() => clubNotes.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  createdAt: ts('created_at').notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.noteId, t.userId] })]);
+
 /** Saved words. `card` is ts-fsrs's state: only the API reads and writes it. */
 export const savedWords = pgTable('saved_words', {
   id: uuid('id').primaryKey().defaultRandom(),

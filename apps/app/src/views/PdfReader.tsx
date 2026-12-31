@@ -20,6 +20,7 @@ import type { Note, NoteColor } from '../lib/library';
 import { cropped, Crops, pageOf, placeOfMark, spreadOf, stepSpread, WHOLE } from '../lib/pdfview';
 import { addNote, deleteNote, listNotes, updateNote } from '../lib/notes';
 import { isComic, isRtl, openComic } from '../lib/comic';
+import { cutQuote, shareNote, useClub } from '../lib/clubs';
 import { loadPdf, type PdfDoc } from '../lib/pdf';
 import { TheEnd } from '../components/TheEnd';
 import type { Paper } from '@digibook/ui/curl';
@@ -62,7 +63,7 @@ function savedTrim(id: string): Trim {
 }
 
 /** One page at a time, drawn to a canvas (PdfPages draws the other views). Zoom is relative to fit width (1); night mode inverts the page. */
-export function PdfReader({ book, onInfo, onReady, listen, at, tools, words }: { book: OpenedBook; tools: Tools | undefined; words?: boolean; at: string | null; onInfo: () => void; onReady: () => void; listen: boolean }) {
+export function PdfReader({ book, onInfo, onReady, listen, at, tools, words, clubs }: { book: OpenedBook; tools: Tools | undefined; words?: boolean; clubs?: boolean; at: string | null; onInfo: () => void; onReady: () => void; listen: boolean }) {
   const [pdf, setPdf] = useState<PdfDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(() => Math.max(1, Number(book.locator) || 1));
@@ -110,7 +111,9 @@ export function PdfReader({ book, onInfo, onReady, listen, at, tools, words }: {
   const [soFar, setSoFar] = useState(false);
   const closeSheets = useCallback(() => (setLookup(null), setTranslating(null), setSoFar(false)), []);
   const [said, setSaid] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{ quote: string; note: string; save: (text: string) => void } | null>(null);
+  // shortcut: what others marked shows on the club's page only, not on the pages of a PDF.
+  const { club, reload: reloadClub } = useClub(book.id, clubs, undefined);
+  const [editing, setEditing] = useState<{ quote: string; note: string; club?: boolean; save: (text: string) => void } | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const [outline, setOutline] = useState<OutlineItem[] | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
@@ -613,6 +616,17 @@ export function PdfReader({ book, onInfo, onReady, listen, at, tools, words }: {
     setNotes((x) => x.filter((y) => y.id !== n.id));
     void deleteNote(n).catch(() => setNotes((x) => [...x, n]));
   };
+  /** A passage goes to the club with a few words, or without. */
+  const toClub = (quote: string, note: string, label: string, progress: number) =>
+    setEditing({
+      quote: cutQuote(quote),
+      note: note.slice(0, 1000),
+      club: true,
+      save: (text) => {
+        setEditing(null);
+        shareNote(club!.id, { quote: cutQuote(quote), note: text, label, progress }).then(() => (setSaid('Shared with the club'), reloadClub()), (e: Error) => setSaid(e.message));
+      },
+    });
   const editNote = (n: Note) => setEditing({ quote: n.quote, note: n.note, save: (text) => (setEditing(null), change(n, { note: text })) });
   const copy = (text: string) => {
     closePop();
@@ -783,6 +797,15 @@ export function PdfReader({ book, onInfo, onReady, listen, at, tools, words }: {
             closePop();
             setEditing({ quote: picked.text, note: '', save: (t) => (setEditing(null), void highlight(picked, 'yellow', t)) });
           }}
+          onShare={
+            club
+              ? () => {
+                  if (pop.kind === 'note') toClub(pop.note.quote, pop.note.note, pop.note.label, pop.note.progress ?? 0);
+                  else toClub(pop.picked.text, '', `Page ${pop.picked.n}`, total > 1 ? (pop.picked.n - 1) / (total - 1) : 1);
+                  closePop();
+                }
+              : undefined
+          }
           onRemove={pop.kind === 'note' ? () => removeNote(pop.note) : undefined}
         />
       )}

@@ -44,6 +44,7 @@ const FEATURES: Record<string, { title: string; text: string }> = {
   words: { title: 'Learning words', text: 'Saving words from a book with their sentence, and a daily review of up to 20.' },
   audio: { title: 'Audiobooks', text: 'M4B files and MP3 parts, played from the reader\'s own storage. Not kept in hosted storage.' },
   family: { title: 'Family library', text: 'Readers with Plus share books with up to 5 people they invite by email. While sign-up is by invitation, these invitations let new people in too.' },
+  clubs: { title: 'Book clubs', text: 'Readers with Plus start a club and share a link. Anyone with an account can join, with their own copy of the book. Reported notes are under Reported notes.' },
 };
 
 export function Settings({ me }: { me: Me }) {
