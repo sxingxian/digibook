@@ -1,9 +1,9 @@
-import { annotations, books, catalogues, collectionBooks, collections, connections, readingDays, readingProgress, savedWords, sessions, storageSources, subscriptions, users } from '@digibook/db';
-import { and, desc, eq } from 'drizzle-orm';
+import { annotations, books, catalogues, collectionBooks, collections, connections, familyMembers, readingDays, readingProgress, savedWords, sessions, storageSources, subscriptions, users } from '@digibook/db';
+import { and, desc, eq, gt, isNull, or } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { audit } from '../audit';
-import { asUser } from '../db';
+import { asSystem, asUser } from '../db';
 import { fail, type AppEnv } from '../http';
 import { planFor, subscriptionActive } from '../plan';
 import { featuresFor } from '../features';
@@ -28,7 +28,14 @@ meRoutes.get('/', async (c) => {
   const sends = c.get('surface') === 'app' && (await asUser(db, user.id, (tx) => tx.select({ kind: connections.kind }).from(connections).limit(1))).length > 0;
   const { translate, ai } = plan ? await toolsFor(c, user.role, plan) : { translate: false, ai: false };
   const features = plan ? await featuresFor(c, user.role, plan) : [];
-  return c.json({ user: { ...user, sends, tools: { translate, ai }, features }, plan });
+  // In a family, or invited to one: the app shows the family page whoever organises it.
+  const family = plan
+    ? await asSystem(db, (tx) =>
+        tx.select({ ownerId: familyMembers.ownerId, userId: familyMembers.userId }).from(familyMembers).where(or(eq(familyMembers.ownerId, user.id), eq(familyMembers.userId, user.id), and(eq(familyMembers.email, user.email), isNull(familyMembers.userId), gt(familyMembers.expiresAt, new Date())))),
+      )
+    : [];
+  const invited = family.length > 0 && family.every((f) => !f.userId && f.ownerId !== user.id);
+  return c.json({ user: { ...user, sends, tools: { translate, ai }, features, family: family.length > 0, invited }, plan });
 });
 
 /** Reading defaults for the EPUB reader. Only known keys with sane values are kept. */

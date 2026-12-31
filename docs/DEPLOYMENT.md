@@ -231,6 +231,7 @@ Bigger additions arrive switched off. Admin → **Settings → New features** ha
 | Moving in from Kindle | Add books → **Kindle**. Explains which Kindle books can be moved (only those sold without DRM), and puts the highlights from `My Clippings.txt` or a Kindle notebook export in the matching books. The highlights file is read in the browser and never uploaded. |
 | Learning words | **Save word** when looking up or translating. Library → **Words** lists them, with a review of up to 20 a day and a download for Anki. Saved words and their sentences are stored in Neon, like highlights. |
 | Audiobooks | Readers add M4B or MP3 audiobooks without DRM, up to 2 GB, **on their own storage only**. MP3s picked together become one audiobook. It plays while it loads, decrypted on the device, and goes with the ebook of the same title. A reader's storage must answer range requests (R2, MinIO and AWS S3 do). |
+| Family library | A reader with Plus invites up to 5 people by email and picks the books each one may read (Settings → **Family**, then the family icon in a book's details). An invitation only works for the address it was sent to, for 7 days. While sign-up is **invite only**, it also lets that person create an account; when sign-up is closed, it does not. When Plus ends, sharing pauses until it is back. |
 
 ## 11b. Translation and AI help (optional)
 

@@ -93,6 +93,7 @@ export const SpeakerIcon = icon('M5 10v4h3l5 4V6L8 10zM16 9.5a4 4 0 0 1 0 5M18.5
 export const RewindIcon = icon('M4 5v4.5h4.5M4.6 9.2A8.5 8.5 0 1 1 3.5 13');
 export const AheadIcon = icon('M20 5v4.5h-4.5M19.4 9.2A8.5 8.5 0 1 0 20.5 13');
 export const SleepIcon = icon('M12 4a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17M12 8v5l3 2');
+export const FamilyIcon = icon('M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.6a3.5 3.5 0 0 1 0 5.8M17.5 14.4c2.4.7 4 2.7 4 5.6');
 export const CheckIcon = icon('m5 12.5 4.5 4.5L19 7.5');
 export const PageIcon = icon('M6 3h12v18H6z');
 export const TwoPagesIcon = icon('M4 4h16v16H4zM12 4v16');

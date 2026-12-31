@@ -2,6 +2,7 @@ import { api, ApiError, authClient, formatDateTime, ThemeSwitch, Working, type T
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type { Me } from '../App';
 import { ConnectionsPanel } from '../components/ConnectionsPanel';
+import { FamilyPanel } from '../components/FamilyPanel';
 import { StoragePanel } from '../components/StoragePanel';
 import { Lines } from '../components/Waiting';
 import { BackIcon } from '../icons';
@@ -19,12 +20,13 @@ interface Passkey {
   createdAt: string | Date;
 }
 
-type Section = 'plan' | 'appearance' | 'reading' | 'account' | 'security' | 'storage' | 'connections' | 'data';
+type Section = 'plan' | 'appearance' | 'reading' | 'account' | 'family' | 'security' | 'storage' | 'connections' | 'data';
 const SECTIONS: [Section, string][] = [
   ['plan', 'Plan'],
   ['appearance', 'Appearance'],
   ['reading', 'Reading'],
   ['account', 'Account'],
+  ['family', 'Family'],
   ['security', 'Sign-in and security'],
   ['storage', 'Storage'],
   ['connections', 'Connections'],
@@ -48,7 +50,8 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
   const [deleting, setDeleting] = useState(false);
   // The address picks the section, so emails and Stripe can link to one. A phone without one shows the list.
   const hash = useHash();
-  const open = hash === 'superior-niko' ? 'data' : SECTIONS.find(([id]) => id === hash)?.[0];
+  const sections = SECTIONS.filter(([id]) => id !== 'family' || me.family || me.features?.includes('family'));
+  const open = hash === 'superior-niko' ? 'data' : sections.find(([id]) => id === hash)?.[0];
   const section = open ?? 'plan';
 
   const say = (msg: string) => {
@@ -101,6 +104,7 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
     appearance: me.readingPrefs.coverColor === false ? 'Plain light or dark' : 'Colour from cover',
     reading: `${FONTS[prefs.font]} font, ${prefs.size} px`,
     account: me.name || me.email,
+    family: me.invited ? 'You have an invitation' : 'Share books with people at home',
     security: sessions.length ? `${sessions.length} ${sessions.length === 1 ? 'device' : 'devices'} signed in` : 'Passkeys and devices',
     storage: 'Where your books are kept',
     connections: 'Readwise, Notion, catalogues, KOReader',
@@ -111,7 +115,7 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
     <main className="scroll set" data-list={!open}>
       <nav aria-label="Settings sections">
         <h1>Settings</h1>
-        {SECTIONS.map(([id, label]) => (
+        {sections.map(([id, label]) => (
           <a key={id} href={`#${id}`} aria-current={id === section ? 'true' : undefined}>
             <b>{label}</b>
             <span>{now[id]}</span>
@@ -157,6 +161,7 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
             </form>
           </section>
         )}
+        {section === 'family' && <FamilyPanel me={me} say={say} onChanged={onChanged} />}
         {section === 'security' && (
           <section aria-labelledby="s-sec">
             <h2 id="s-sec">Sign-in and security</h2>

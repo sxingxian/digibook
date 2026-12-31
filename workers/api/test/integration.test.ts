@@ -893,6 +893,96 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     }
   });
 
+  it('shares books in a family, for reading only', async () => {
+    const setting = (body: object) => call('admin', '/admin/api/admin/settings/features', { method: 'PUT', body: JSON.stringify(body), cookie: admin, access: 'owner@example.com' });
+    const invite = (email: string, cookie = owner) => call('app', '/api/family/members', { ...json({ email }), cookie });
+    const family = async (cookie: string) => (await (await call('app', '/api/family', { cookie })).json()) as { members: { id: string; joined: boolean; books: number }[]; member: { id: string; open: boolean } | null; invitations: { id: string; organiser: string }[] };
+    const shelf = async (cookie: string) => ((await (await call('app', '/api/books', { cookie })).json()) as { books: { id: string; sharedBy?: string; source: string; ownerId?: string }[] }).books;
+    const status = async (path: string, init: Parameters<typeof call>[2]) => (await call('app', path, init)).status;
+    const readerEmail = ((await (await call('app', '/api/me', { cookie: reader })).json()) as { user: { email: string } }).user.email;
+    expect((await invite(readerEmail)).status).toBe(403); // Off.
+    await setting({ family: 'everyone' });
+
+    mail = [];
+    const first = await invite(readerEmail.toUpperCase());
+    expect(first.status, await first.clone().text()).toBe(201);
+    const { id: member } = (await first.json()) as { id: string };
+    expect(mail[0]).toMatchObject({ to: readerEmail });
+    expect((await invite(readerEmail)).status).toBe(409);
+    expect((await invite('owner@example.com')).status).toBe(400);
+    // Someone else's invitation can't be taken, not even by its id.
+    expect((await invite('someone-else@example.com')).status).toBe(201);
+    const other = (await family(owner)).members.find((m) => m.id !== member)!.id;
+    expect(await status(`/api/family/members/${other}/accept`, { ...json({}), cookie: reader })).toBe(404);
+    expect(await status(`/api/family/members/${other}`, { method: 'DELETE', cookie: reader })).toBe(404);
+    // Where sign-up needs an invitation, this is one, and it goes when it is taken back.
+    const open = async () => (await sql`select 1 from invites where email = 'someone-else@example.com' and used_at is null`).length;
+    const before = await open();
+    expect(await status(`/api/family/members/${other}`, { method: 'DELETE', cookie: owner })).toBe(200);
+    expect(await open()).toBe(0);
+    expect(before).toBeLessThanOrEqual(1);
+
+    // Shared before they join: closed until they do.
+    const share = (on: boolean, cookie = owner, m = member) => status(`/api/family/books/${bookId}/${m}`, { method: 'PUT', body: JSON.stringify({ on }), cookie });
+    expect(await share(true)).toBe(200);
+    expect(await share(true, reader)).toBe(404); // A member can't share the organiser's book.
+    expect((await shelf(reader)).some((b) => b.id === bookId)).toBe(false);
+    expect(await status(`/api/books/${bookId}/key`, { cookie: reader })).toBe(404);
+    expect((await family(reader)).invitations.map((i) => i.id)).toEqual([member]);
+    expect(await status(`/api/family/members/${member}/accept`, { ...json({}), cookie: reader })).toBe(200);
+    expect(await status(`/api/family/members/${member}/accept`, { ...json({}), cookie: reader })).toBe(409);
+    expect(await family(reader)).toMatchObject({ member: { id: member, open: true }, invitations: [] });
+
+    // Read it: the same key, the file, and a place and notes of one's own.
+    const shared = (await shelf(reader)).find((b) => b.id === bookId)!;
+    expect(shared).toMatchObject({ source: 'Family' });
+    expect(shared.sharedBy).toBeTruthy();
+    expect(shared.ownerId).toBeUndefined();
+    const key = async (cookie: string) => (await (await call('app', `/api/books/${bookId}/key`, { cookie })).json()) as { key: string; locator: string | null; readingStatus: string | null };
+    expect((await key(reader)).key).toBe((await key(owner)).key);
+    expect(await status(`/api/books/${bookId}/file?chunk=0`, { cookie: reader })).toBe(200);
+    const place = (await key(owner)).locator;
+    expect(await status(`/api/books/${bookId}/progress`, { method: 'PUT', body: JSON.stringify({ locator: 'theirs', progress: 1 }), cookie: reader })).toBe(200);
+    expect((await key(reader)).locator).toBe('theirs');
+    expect((await key(owner)).locator).toBe(place);
+    const note = await call('app', '/api/notes', { ...json({ bookId, kind: 'highlight', locator: 'x', quote: 'Read in the family' }), cookie: reader });
+    expect(note.status).toBe(201);
+    expect(await (await call('app', `/api/notes?book=${bookId}`, { cookie: owner })).text()).not.toContain('Read in the family');
+    expect(await (await call('app', '/api/notes/all', { cookie: reader })).text()).toContain('Read in the family');
+
+    // Nothing about it can be changed or removed by them.
+    const [was] = await sql.begin(async (tx) => (await tx`select set_config('app.system', 'on', true)`, tx`select title, finished_at, updated_at from books where id = ${bookId}`));
+    expect(await status(`/api/books/${bookId}`, { method: 'PATCH', body: JSON.stringify({ title: 'Mine now' }), cookie: reader })).toBe(404);
+    expect(await status(`/api/books/${bookId}`, { method: 'DELETE', cookie: reader })).toBe(404);
+    expect(await status(`/api/books/${bookId}/hash`, { method: 'PUT', body: JSON.stringify({ fileHash: 'a'.repeat(32) }), cookie: reader })).toBe(404);
+    const [is] = await sql.begin(async (tx) => (await tx`select set_config('app.system', 'on', true)`, tx`select title, finished_at, updated_at from books where id = ${bookId}`));
+    expect(is).toEqual(was);
+
+    // Switched off (or Plus over): closed. Back on: open again.
+    await setting({ family: 'off' });
+    expect(await status(`/api/books/${bookId}/key`, { cookie: reader })).toBe(403);
+    expect(await status(`/api/books/${bookId}/file`, { cookie: reader })).toBe(403);
+    expect((await shelf(reader)).some((b) => b.id === bookId)).toBe(false);
+    await setting({ family: 'everyone' });
+    expect(await status(`/api/books/${bookId}/key`, { cookie: reader })).toBe(200);
+
+    // Not shared any more, shared again, then out of the family.
+    expect(await share(false)).toBe(200);
+    expect(await status(`/api/books/${bookId}/key`, { cookie: reader })).toBe(404);
+    expect(await share(true)).toBe(200);
+    expect((await family(owner)).members[0]).toMatchObject({ joined: true, books: 1 });
+    expect(await status(`/api/family/members/${member}`, { method: 'DELETE', cookie: reader })).toBe(200);
+    expect(await status(`/api/books/${bookId}/key`, { cookie: reader })).toBe(404);
+    expect(await status(`/api/books/${bookId}/file`, { cookie: reader })).toBe(404);
+
+    // Six places, however fast they are asked for.
+    const many = await Promise.all(Array.from({ length: 7 }, (_, i) => invite(`m${i}@example.com`)));
+    expect(many.filter((r) => r.status === 201)).toHaveLength(5);
+    expect((await family(owner)).members).toHaveLength(5);
+    for (const m of (await family(owner)).members) await status(`/api/family/members/${m.id}`, { method: 'DELETE', cookie: owner });
+    await setting({ family: 'off' });
+  });
+
   describe('translation and AI help', () => {
     const post = (path: string, body: object, cookie: string) => call('app', path, { ...json(body), cookie });
     const set = (body: object) => call('admin', '/admin/api/admin/settings/help', { method: 'PUT', body: JSON.stringify(body), cookie: admin, access: 'owner@example.com' });

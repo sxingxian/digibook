@@ -5,7 +5,7 @@ import { planFor, type PlanState } from './plan';
 import { isStaff } from './policy';
 
 /** Features an admin opens one by one (Admin, Settings, New features). All start off. */
-export const FEATURES = ['kindle', 'words', 'audio'] as const;
+export const FEATURES = ['kindle', 'words', 'audio', 'family'] as const;
 export type Feature = (typeof FEATURES)[number];
 export type Access = 'off' | 'staff' | 'plus' | 'everyone';
 
@@ -20,6 +20,11 @@ export async function featureSettings(c: Context<AppEnv>): Promise<Partial<Recor
 export async function featuresFor(c: Context<AppEnv>, role: string, plan: PlanState): Promise<Feature[]> {
   const set = await featureSettings(c);
   return FEATURES.filter((f) => opens(set[f], role, plan));
+}
+/** Whether this organiser's family is open: Plus, and the feature on for them. When Plus ends, sharing waits. */
+export async function familyOpen(c: Context<AppEnv>, owner: { id: string; role: string }): Promise<boolean> {
+  const plan = await planFor(c.get('db'), owner);
+  return plan.plus && (await featuresFor(c, owner.role, plan)).includes('family');
 }
 /** Stops the request unless this reader has the feature. */
 export async function needFeature(c: Context<AppEnv>, feature: Feature) {

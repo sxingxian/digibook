@@ -23,7 +23,7 @@ const KINDS: [string, Format[]][] = [
   ['FB2', ['fb2']],
   ['Audiobooks', ['m4b', 'mp3']],
 ];
-type Filter = 'all' | Status | (typeof KINDS)[number][0];
+type Filter = 'all' | 'family' | Status | (typeof KINDS)[number][0];
 const state = (b: Book) => ({ finished: 'Finished', reading: b.progress ? `${Math.round(b.progress * 100)}% ${isAudio(b.format) ? 'heard' : 'read'}` : 'Reading', to_read: 'To read' })[statusOf(b)];
 
 export function Library({ me }: { me: Me }) {
@@ -64,13 +64,13 @@ export function Library({ me }: { me: Me }) {
       (b) =>
         (!inCol || inCol.has(b.id)) &&
         (!needle || [b.title, b.authors, b.series ?? ''].some((s) => s.toLowerCase().includes(needle)) || tagged?.has(b.id)) &&
-        (filter === 'all' || statusOf(b) === filter || Boolean(KINDS.find(([k]) => k === filter)?.[1].includes(b.format))),
+        (filter === 'all' || (filter === 'family' && Boolean(b.sharedBy)) || statusOf(b) === filter || Boolean(KINDS.find(([k]) => k === filter)?.[1].includes(b.format))),
     );
     return sortBooks(some, sort);
   }, [books, q, filter, col, collections, sort]);
 
   const kinds = KINDS.filter(([, f]) => books?.some((b) => f.includes(b.format)));
-  const filters: [Filter, string][] = [['all', 'All'], ...STATUSES, ...(kinds.length > 1 ? kinds.map(([k]): [Filter, string] => [k, k]) : [])];
+  const filters: [Filter, string][] = [['all', 'All'], ...(books?.some((b) => b.sharedBy) ? [['family', 'Family'] as [Filter, string]] : []), ...STATUSES, ...(kinds.length > 1 ? kinds.map(([k]): [Filter, string] => [k, k]) : [])];
 
   const closeDetails = useCallback(() => {
     setDetails(null);
@@ -200,7 +200,7 @@ export function Library({ me }: { me: Me }) {
           onClose={() => setEditCols(false)}
         />
       )}
-      {details && <BookDialog book={{ ...details, size: details.sizeBytes, audio: isAudio(details.format) ? { duration: details.duration ?? 0, ebookId: details.ebookId ?? null } : null }} userId={me.id} onClose={closeDetails} onSaved={() => {}} onDeleted={closeDetails} />}
+      {details && <BookDialog book={{ ...details, size: details.sizeBytes, audio: isAudio(details.format) ? { duration: details.duration ?? 0, ebookId: details.ebookId ?? null } : null }} userId={me.id} family={me.family || me.features?.includes('family')} onClose={closeDetails} onSaved={() => {}} onDeleted={closeDetails} />}
     </main>
   );
 }
