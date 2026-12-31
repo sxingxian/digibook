@@ -1,6 +1,6 @@
 import { api, ApiError } from '@digibook/ui';
 import { chunkCount, importBookKey, openFile, sealChunk, toB64 } from './bookcrypto';
-import { flushProgress, getOffline, pendingProgress, queueProgress, saveOffline } from './offline';
+import { flushProgress, getOffline, keepOnly, pendingProgress, queueProgress, saveOffline } from './offline';
 import { fileHash } from './filehash';
 import { FORMATS, isAudio, type Format } from './formats';
 import type { AudioInfo } from './audio';
@@ -29,6 +29,8 @@ export interface Book {
   /** Audiobooks: seconds, and the ebook of the same work. */
   duration?: number | null;
   ebookId?: string | null;
+  /** Set when someone in the family shares it: their name. */
+  sharedBy?: string;
 }
 
 export interface Source {
@@ -71,6 +73,7 @@ export const listBooks = () =>
   api<{ books: Book[] }>('/books').then(
     (r) => {
       localStorage.setItem('db-books-cache', JSON.stringify(r.books));
+      void keepOnly(new Set(r.books.map((b) => b.id))).catch(() => {}); // Deleted elsewhere, or no longer shared.
       return r.books;
     },
     (err) => {
@@ -163,6 +166,7 @@ export interface OpenedBook {
   size: number;
   /** Its fingerprint for KOReader is known. */
   hashed?: boolean;
+  sharedBy?: string | null;
   locator: string | null;
   progress: number | null;
   /** Opened from the copy kept on this device. */

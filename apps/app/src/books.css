@@ -794,3 +794,11 @@ textarea.input{min-height:120px;resize:vertical;padding:14px 16px;line-height:1.
 .toc .tm{flex:none;opacity:.75;font-variant-numeric:tabular-nums;font-size:15px}
 @media (prefers-reduced-motion:reduce){.keys .big[data-wait]{animation:none;opacity:.6}}
 @media (min-width:900px) and (max-height:760px){.player .art .cover{width:min(180px,24dvh)}}
+
+/* Family */
+.face{flex:none;width:42px;height:42px;border-radius:50%;display:grid;place-items:center;font-weight:700;color:#14151B;background:hsl(var(--h) 72% 76%)}
+.li:has(>.face):not(:has(.acts)){flex-wrap:nowrap}
+.li>.face+.tx{flex:1;min-width:0;overflow-wrap:anywhere}
+.invite{display:flex;gap:10px;margin:18px 0 10px}
+.invite .input{flex:1;min-width:0}
+.toast.update a{display:grid;place-items:center;border-radius:22px;padding:0 18px;min-height:44px;background:var(--g);color:var(--i);font-weight:600;text-decoration:none}

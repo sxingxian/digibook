@@ -3,7 +3,7 @@ import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { createEmptyCard, fsrs, Rating, type Card } from 'ts-fsrs';
 import { z } from 'zod';
-import { asUser } from '../db';
+import { asReader } from '../db';
 import { needFeature } from '../features';
 import { fail, type AppEnv } from '../http';
 
@@ -22,7 +22,7 @@ const columns = { id: savedWords.id, word: savedWords.word, meaning: savedWords.
 
 wordRoutes.get('/', async (c) => {
   c.header('Cache-Control', 'no-store');
-  const rows = await asUser(c.get('db'), c.get('me')!.user.id, (tx) => tx.select(columns).from(savedWords).leftJoin(books, eq(books.id, savedWords.bookId)).orderBy(asc(savedWords.due), desc(savedWords.createdAt)).limit(MAX_WORDS));
+  const rows = await asReader(c.get('db'), c.get('me')!.user.id, (tx) => tx.select(columns).from(savedWords).leftJoin(books, eq(books.id, savedWords.bookId)).orderBy(asc(savedWords.due), desc(savedWords.createdAt)).limit(MAX_WORDS));
   return c.json({ words: rows });
 });
 
@@ -34,7 +34,7 @@ wordRoutes.post('/', async (c) => {
     .safeParse(await c.req.json().catch(() => null));
   if (!input.success) fail(400, 'invalid', 'Pick a single word or a short phrase to save.');
   const userId = c.get('me')!.user.id;
-  await asUser(c.get('db'), userId, async (tx) => {
+  await asReader(c.get('db'), userId, async (tx) => {
     const [book] = await tx.select({ id: books.id }).from(books).where(and(eq(books.id, input.data.bookId), eq(books.status, 'ready'))).limit(1);
     if (!book) fail(404, 'not_found', 'That book is not in your library.');
     const [count] = await tx.select({ n: sql<number>`count(*)::int` }).from(savedWords);
@@ -51,7 +51,7 @@ wordRoutes.post('/:id/review', async (c) => {
   const input = z.object({ knew: z.boolean() }).safeParse(await c.req.json().catch(() => null));
   if (!input.success) fail(400, 'invalid', 'Check the fields and try again.');
   const now = new Date();
-  const due = await asUser(c.get('db'), c.get('me')!.user.id, async (tx) => {
+  const due = await asReader(c.get('db'), c.get('me')!.user.id, async (tx) => {
     const [row] = await tx.select({ due: savedWords.due, card: savedWords.card }).from(savedWords).where(eq(savedWords.id, id)).for('update').limit(1);
     if (!row) fail(404, 'not_found', 'This word is no longer saved.');
     // Answered on another device already. A word due later today counts as due, wherever the reader's midnight is.
@@ -65,6 +65,6 @@ wordRoutes.post('/:id/review', async (c) => {
 
 wordRoutes.delete('/:id', async (c) => {
   const id = idOf(c.req.param('id'));
-  await asUser(c.get('db'), c.get('me')!.user.id, (tx) => tx.delete(savedWords).where(eq(savedWords.id, id)));
+  await asReader(c.get('db'), c.get('me')!.user.id, (tx) => tx.delete(savedWords).where(eq(savedWords.id, id)));
   return c.json({ ok: true });
 });

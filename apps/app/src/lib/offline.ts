@@ -27,6 +27,8 @@ export interface OfflineMeta {
   size: number;
   locator: string | null;
   progress: number | null;
+  /** Someone in the family shares it. */
+  sharedBy?: string | null;
 }
 export interface OfflineRecord {
   id: string;
@@ -121,6 +123,12 @@ export async function listOffline(userId: string): Promise<Map<string, number>> 
   return out;
 }
 
+/** Removes the copies of books that are no longer in the library. */
+export async function keepOnly(ids: Set<string>): Promise<void> {
+  if (!offlineSupported()) return;
+  const all = [...(await run('readonly', (s) => s.getAllKeys())), ...(await transact('audio', 'readonly', (s) => s.getAllKeys()))] as string[];
+  for (const id of all) if (!ids.has(id)) await removeOffline(id);
+}
 export async function removeOffline(id: string): Promise<void> {
   await run('readwrite', (s) => s.delete(id));
   await transact('audio', 'readwrite', (s) => s.delete(id));

@@ -1,6 +1,6 @@
 import { api, ApiError, formatBytes, formatDateTime, Working } from '@digibook/ui';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { CloseIcon } from '../icons';
+import { CloseIcon, FamilyIcon } from '../icons';
 import { minutes } from '../views/Reading';
 import { inPages, isAudio } from '../lib/formats';
 import { keepAudio, wholeAudio } from '../lib/listen';
@@ -10,11 +10,12 @@ import { removeNotes } from '../lib/notes';
 import { listOffline, OFFLINE_DAYS, removeOffline } from '../lib/offline';
 import { removePlace } from '../lib/place';
 import { ofBytes } from '../lib/wait';
+import { ShareSheet } from './FamilyPanel';
 import { Progress } from './Bits';
 import { Cover } from './Cover';
 
 /** The file is there when the book is open; from the library it is fetched only if asked for. */
-type Details = Pick<OpenedBook, 'id' | 'format' | 'title' | 'authors' | 'hasCover' | 'source' | 'createdAt' | 'progress' | 'size' | 'series' | 'seriesIndex' | 'readingStatus'> & { file?: File; audio?: { duration: number; ebookId: string | null } | null };
+type Details = Pick<OpenedBook, 'id' | 'format' | 'title' | 'authors' | 'hasCover' | 'source' | 'createdAt' | 'progress' | 'size' | 'series' | 'seriesIndex' | 'readingStatus'> & { file?: File; audio?: { duration: number; ebookId: string | null } | null; sharedBy?: string | null };
 
 /** Book details: title, authors, series, tags, reading status, offline copy, download, delete. */
 export function BookDialog({
@@ -24,6 +25,7 @@ export function BookDialog({
   onSaved,
   onDeleted,
   onLink,
+  family,
 }: {
   book: Details;
   userId: string;
@@ -31,7 +33,11 @@ export function BookDialog({
   onSaved: (p: { title: string; authors: string; series: string | null; seriesIndex: number | null; readingStatus: Status | null }) => void;
   onDeleted: () => void;
   onLink?: (ebookId: string | null) => void;
+  /** The reader can share books with their family. */
+  family?: boolean;
 }) {
+  const [sharing, setSharing] = useState(false);
+  const mine = !book.sharedBy;
   const [title, setTitle] = useState(book.title);
   const [authors, setAuthors] = useState(book.authors);
   const [series, setSeries] = useState(book.series ?? '');
@@ -53,10 +59,12 @@ export function BookDialog({
     first.current?.focus();
     void listCollections().then(setCollections, () => setCollections([]));
     void listOffline(userId).then((all) => setOfflineUntil(all.get(book.id) ?? null), () => {});
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+  }, [book.id, userId]);
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && !sharing && onClose();
     addEventListener('keydown', esc);
     return () => removeEventListener('keydown', esc);
-  }, [onClose, book.id, userId]);
+  }, [onClose, sharing]);
 
   const fail = (err: unknown, fallback: string) => setError(err instanceof ApiError ? err.message : fallback);
 
@@ -151,69 +159,80 @@ export function BookDialog({
   }
 
   return (
-    <div className="dialog side" role="presentation" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <form className="panel" role="dialog" aria-modal="true" aria-labelledby="bd-h" onSubmit={save}>
-        <div className="sheethead">
-          <h2 id="bd-h">Book details</h2>
-          <button className="icon" type="button" aria-label="Close" onClick={onClose}>
-            <CloseIcon />
-          </button>
-        </div>
-        <div className="head">
-          <Cover book={book} ribbon={false} />
-          <p className="meta">
-            {book.format.toUpperCase()}, {formatBytes(book.size)}
-            {book.audio && `, ${minutes(book.audio.duration / 60)}`}
-            <br />
-            {book.source}, encrypted
-            <br />
-            Added {formatDateTime(book.createdAt)}
-          </p>
-        </div>
-        <div className="field">
-          <label htmlFor="bd-t">Title</label>
-          <input id="bd-t" ref={first} className="input" required maxLength={500} value={title} onChange={(e) => setTitle(e.target.value)} />
-        </div>
-        <div className="field">
-          <label htmlFor="bd-a">Authors</label>
-          <input id="bd-a" className="input" maxLength={500} value={authors} onChange={(e) => setAuthors(e.target.value)} />
-        </div>
-
-        <div className="fields">
-          <div className="field">
-            <label htmlFor="bd-s">Series</label>
-            <input id="bd-s" className="input" maxLength={200} value={series} onChange={(e) => setSeries(e.target.value)} />
-          </div>
-          <div className="field num">
-            <label htmlFor="bd-n">Number</label>
-            <input id="bd-n" className="input" inputMode="decimal" maxLength={8} disabled={!series.trim()} value={number} onChange={(e) => setNumber(e.target.value.replace(/[^\d.,]/g, ''))} />
-          </div>
-        </div>
-
-        {book.audio && ebooks.length > 0 && (
-          <div className="field">
-            <label htmlFor="bd-e">Ebook of the same book</label>
-            <select id="bd-e" className="input" value={ebook} onChange={(e) => setEbook(e.target.value)}>
-              <option value="">None</option>
-              {ebooks.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.title}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        <fieldset className="cols">
-          <legend>Status</legend>
-          <div className="seg">
-            {STATUSES.map(([s, label]) => (
-              <button key={s} type="button" aria-pressed={status === s} onClick={() => setStatus(s)}>
-                {label}
+    <>
+      <div className="dialog side" role="presentation" onClick={(e) => e.target === e.currentTarget && onClose()}>
+        <form className="panel" role="dialog" aria-modal="true" aria-labelledby="bd-h" onSubmit={save}>
+          <div className="sheethead">
+            <h2 id="bd-h">{mine ? 'Book details' : book.title}</h2>
+            {mine && family && (
+              <button className="icon" type="button" aria-label="Share with family" aria-haspopup="dialog" onClick={() => setSharing(true)}>
+                <FamilyIcon />
               </button>
-            ))}
+            )}
+            <button className="icon" type="button" aria-label="Close" onClick={onClose}>
+              <CloseIcon />
+            </button>
           </div>
-        </fieldset>
+          <div className="head">
+            <Cover book={book} ribbon={false} />
+            <p className="meta">
+              {book.format.toUpperCase()}, {formatBytes(book.size)}
+              {book.audio && `, ${minutes(book.audio.duration / 60)}`}
+              <br />
+              {mine ? `${book.source}, encrypted` : `Shared by ${book.sharedBy}`}
+              <br />
+              Added {formatDateTime(book.createdAt)}
+            </p>
+          </div>
+          {mine && (
+            <>
+              <div className="field">
+                <label htmlFor="bd-t">Title</label>
+                <input id="bd-t" ref={first} className="input" required maxLength={500} value={title} onChange={(e) => setTitle(e.target.value)} />
+              </div>
+              <div className="field">
+                <label htmlFor="bd-a">Authors</label>
+                <input id="bd-a" className="input" maxLength={500} value={authors} onChange={(e) => setAuthors(e.target.value)} />
+              </div>
+
+              <div className="fields">
+                <div className="field">
+                  <label htmlFor="bd-s">Series</label>
+                  <input id="bd-s" className="input" maxLength={200} value={series} onChange={(e) => setSeries(e.target.value)} />
+                </div>
+                <div className="field num">
+                  <label htmlFor="bd-n">Number</label>
+                  <input id="bd-n" className="input" inputMode="decimal" maxLength={8} disabled={!series.trim()} value={number} onChange={(e) => setNumber(e.target.value.replace(/[^\d.,]/g, ''))} />
+                </div>
+              </div>
+
+              {book.audio && ebooks.length > 0 && (
+                <div className="field">
+                  <label htmlFor="bd-e">Ebook of the same book</label>
+                  <select id="bd-e" className="input" value={ebook} onChange={(e) => setEbook(e.target.value)}>
+                    <option value="">None</option>
+                    {ebooks.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.title}
+                      </option>
+                    ))}
+                  </select>
+            </div>
+          )}
+
+          <fieldset className="cols">
+            <legend>Status</legend>
+            <div className="seg">
+              {STATUSES.map(([s, label]) => (
+                <button key={s} type="button" aria-pressed={status === s} onClick={() => setStatus(s)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+      
+    </>
+        )}
 
         <fieldset className="cols">
           <legend>Tags</legend>
@@ -255,47 +274,53 @@ export function BookDialog({
           </div>
           <button className="sw2" type="button" role="switch" aria-checked={Boolean(offlineUntil) || saving !== null} aria-label="Keep on this device" disabled={saving !== null} onClick={() => void toggleOffline()} />
         </div>
-        <div className="li">
-          <div className="tx">
-            <p>Original file</p>
-            <span>{fetching === null ? 'Decrypted on this device.' : `Downloading, ${ofBytes(fetching, book.size)}`}</span>
-            {fetching !== null && <Progress value={fetching} label="Downloading" />}
+        {mine && (
+          <div className="li">
+            <div className="tx">
+              <p>Original file</p>
+              <span>{fetching === null ? 'Decrypted on this device.' : `Downloading, ${ofBytes(fetching, book.size)}`}</span>
+              {fetching !== null && <Progress value={fetching} label="Downloading" />}
+            </div>
+            <button className="btn line" type="button" disabled={fetching !== null} onClick={() => void saveFile()}>
+              <Working on={fetching !== null} label="Downloading">
+                Download
+              </Working>
+            </button>
           </div>
-          <button className="btn line" type="button" disabled={fetching !== null} onClick={() => void saveFile()}>
-            <Working on={fetching !== null} label="Downloading">
-              Download
-            </Working>
-          </button>
-        </div>
+        )}
 
         {error && <p className="error">{error}</p>}
         {confirming && <p className="meta">This removes the book, its file, your highlights and your reading position. It can't be undone.</p>}
-        <div className="book-actions">
-          {confirming ? (
-            <>
-              <button className="btn danger" type="button" disabled={busy} onClick={remove}>
-                <Working on={busy} label="Deleting">
-                  Delete for good
-                </Working>
-              </button>
-              <button className="btn line" type="button" onClick={() => setConfirming(false)}>
-                Keep it
-              </button>
-            </>
-          ) : (
-            <>
-              <button className="btn pri" type="submit" disabled={busy || !title.trim()}>
-                <Working on={busy} label="Saving">
-                  Save changes
-                </Working>
-              </button>
-              <button className="btn line" type="button" onClick={() => setConfirming(true)}>
-                Delete book
-              </button>
-            </>
-          )}
-        </div>
+        {mine && (
+          <div className="book-actions">
+            {confirming ? (
+              <>
+                <button className="btn danger" type="button" disabled={busy} onClick={remove}>
+                  <Working on={busy} label="Deleting">
+                    Delete for good
+                  </Working>
+                </button>
+                <button className="btn line" type="button" onClick={() => setConfirming(false)}>
+                  Keep it
+                </button>
+              </>
+            ) : (
+              <>
+                <button className="btn pri" type="submit" disabled={busy || !title.trim()}>
+                  <Working on={busy} label="Saving">
+                    Save changes
+                  </Working>
+                </button>
+                <button className="btn line" type="button" onClick={() => setConfirming(true)}>
+                  Delete book
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </form>
     </div>
+    {sharing && <ShareSheet bookId={book.id} onClose={() => setSharing(false)} />}
+    </>
   );
 }

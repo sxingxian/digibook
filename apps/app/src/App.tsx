@@ -43,6 +43,9 @@ export interface Me {
   tools?: Tools;
   /** New features an admin has opened for this reader (workers/api/src/features.ts). */
   features?: string[];
+  /** In a family library, or invited to one that is still waiting for an answer. */
+  family?: boolean;
+  invited?: boolean;
 }
 
 /** The signed-in reader, kept so the library and offline books still open with no connection. */
@@ -222,7 +225,15 @@ export function App() {
           </button>
         </div>
       )}
-      {path === '/' && !updated && <InstallBar />}
+      {user.invited && !updated && !reading && !path.startsWith('/settings') && (
+        <div className="toast update" role="status">
+          You are invited to a family library.
+          <a href="/settings#family" onClick={link}>
+            See it
+          </a>
+        </div>
+      )}
+      {path === '/' && !updated && !user.invited && <InstallBar />}
       {!reading && (
         <nav className="tabbar" aria-label="Main">
           {NAV.map((n) => (

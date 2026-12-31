@@ -321,7 +321,7 @@ export function Listen({ id, me, known }: { id: string; me: Me; known: Pick<Book
           </div>
         </nav>
       )}
-      {details && meta && <BookDialog book={{ ...meta, id, title: book.title, authors: book.authors, progress: duration ? at / duration : 0 }} userId={me.id} onClose={() => setDetails(false)} onSaved={(p) => setNames(p)} onDeleted={() => go('/library', true)} onLink={(ebookId) => setOpen({ ...open!, meta: { ...meta, audio: { ...meta.audio, ebookId } } })} />}
+      {details && meta && <BookDialog book={{ ...meta, id, title: book.title, authors: book.authors, progress: duration ? at / duration : 0 }} userId={me.id} family={me.features?.includes('family')} onClose={() => setDetails(false)} onSaved={(p) => setNames(p)} onDeleted={() => go('/library', true)} onLink={(ebookId) => setOpen({ ...open!, meta: { ...meta, audio: { ...meta.audio, ebookId } } })} />}
     </div>
   );
 }

@@ -89,7 +89,7 @@ function ReadText({ id, me, onMe, onTheme, onAudio }: { id: string; me: Me; onMe
         </div>
       )}
       {covered && <Opening id={id} book={info} fraction={fraction} here={here} failed={failed} open={ready} onRetry={() => setAttempt((n) => n + 1)} onGone={() => setCovered(false)} />}
-      {details && book && <BookDialog book={book} userId={me.id} onClose={() => setDetails(false)} onSaved={(p) => setBook({ ...book, ...p })} onDeleted={() => go('/library', true)} />}
+      {details && book && <BookDialog book={book} userId={me.id} family={me.features?.includes('family')} onClose={() => setDetails(false)} onSaved={(p) => setBook({ ...book, ...p })} onDeleted={() => go('/library', true)} />}
     </>
   );
 }

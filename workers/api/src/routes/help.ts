@@ -2,7 +2,7 @@ import { appSettings, books } from '@digibook/db';
 import { and, eq } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import { asUser } from '../db';
+import { asReader } from '../db';
 import type { Env } from '../env';
 import { fail, type AppEnv } from '../http';
 import { limit } from '../limit';
@@ -131,7 +131,7 @@ aiRoutes.post('/', async (c) => {
   const { user } = await allowed(c, 'ai');
   const db = c.get('db');
   const { bookId, kind, text, question } = input.data;
-  const [book] = await asUser(db, user.id, (tx) => tx.select({ title: books.title }).from(books).where(and(eq(books.id, bookId), eq(books.status, 'ready'))).limit(1));
+  const [book] = await asReader(db, user.id, (tx) => tx.select({ title: books.title }).from(books).where(and(eq(books.id, bookId), eq(books.status, 'ready'))).limit(1));
   if (!book) fail(404, 'not_found', 'That book is not in your library.');
   await limit(db, `ai:${user.id}`, PER_READER, DAY, `You can ask ${PER_READER} times a day. Try again tomorrow.`);
   await limit(db, `ai-all:${new Date().toISOString().slice(0, 10)}`, DAILY_NEURONS, 2 * DAY, SPENT, neurons(text)); // The day turns at midnight UTC, as Cloudflare's does.

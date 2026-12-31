@@ -2,7 +2,7 @@ import { books, readingDays } from '@digibook/db';
 import { and, eq, gte, inArray, lt, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { asUser } from '../db';
+import { asReader, asUser } from '../db';
 import { fail, type AppEnv } from '../http';
 
 /** Time spent reading (/reading-time). The app counts it and sends a few seconds at a time; only days and totals are kept. */
@@ -26,7 +26,7 @@ timeRoutes.post('/', async (c) => {
   const input = z.object({ entries: z.array(entry).min(1).max(100) }).safeParse(await c.req.json().catch(() => null));
   if (!input.success) fail(400, 'invalid', 'Check the fields and try again.');
   const userId = c.get('me')!.user.id;
-  await asUser(c.get('db'), userId, async (tx) => {
+  await asReader(c.get('db'), userId, async (tx) => {
     const ids = [...new Set(input.data.entries.map((e) => e.bookId))];
     const mine = new Set((await tx.select({ id: books.id }).from(books).where(inArray(books.id, ids))).map((b) => b.id));
     for (const e of input.data.entries) {

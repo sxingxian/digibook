@@ -239,6 +239,22 @@ export const audiobooks = pgTable('audiobooks', {
   ebookId: uuid('ebook_id').references(() => books.id, { onDelete: 'set null' }),
 });
 
+/** Who an organiser has invited to read with them, and which books each may read. */
+export const familyMembers = pgTable('family_members', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  email: citext('email').notNull(),
+  userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
+  expiresAt: ts('expires_at').notNull(),
+  joinedAt: ts('joined_at'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+export const familyShares = pgTable('family_shares', {
+  bookId: uuid('book_id').notNull().references(() => books.id, { onDelete: 'cascade' }),
+  memberId: uuid('member_id').notNull().references(() => familyMembers.id, { onDelete: 'cascade' }),
+  ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+}, (t) => [primaryKey({ columns: [t.memberId, t.bookId] })]);
+
 /** Saved words. `card` is ts-fsrs's state: only the API reads and writes it. */
 export const savedWords = pgTable('saved_words', {
   id: uuid('id').primaryKey().defaultRandom(),

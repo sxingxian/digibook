@@ -1,11 +1,11 @@
-import { audiobooks, BOOK_FORMATS, books, readingProgress, storageSources } from '@digibook/db';
-import { and, desc, eq, lt, or, sql } from 'drizzle-orm';
+import { audiobooks, BOOK_FORMATS, books, readingProgress, storageSources, users } from '@digibook/db';
+import { and, desc, eq, inArray, lt, or, sql } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { audit } from '../audit';
 import { b64, newBookKey, openBookKey, unb64 } from '../crypto';
-import { asUser, type Tx } from '../db';
-import { needFeature } from '../features';
+import { asReader, asUser, type Tx } from '../db';
+import { familyOpen, needFeature } from '../features';
 import { fail, type AppEnv } from '../http';
 import { hostedAccess } from '../plan';
 import { takePlace } from './koreader';
@@ -55,14 +55,33 @@ async function loadBook(tx: Tx, id: string) {
   return row;
 }
 
+/**
+ * A book to read: the reader's own, or one shared in the family while the family is open. The file and its key are the
+ * owner's, so they are looked up as the owner, after the check.
+ */
+async function readable(c: C, id: string) {
+  const user = me(c);
+  const db = c.get('db');
+  const [book] = await asReader(db, user.id, (tx) => tx.select({ ownerId: books.ownerId }).from(books).where(eq(books.id, id)).limit(1));
+  if (!book) fail(404, 'not_found', 'That book is not in your library.');
+  let sharedBy: string | null = null;
+  if (book.ownerId !== user.id) {
+    const [owner] = await db.select({ id: users.id, role: users.role, name: users.name, email: users.email }).from(users).where(eq(users.id, book.ownerId)).limit(1);
+    if (!owner || !(await familyOpen(c, owner))) fail(403, 'family_paused', 'Family sharing is paused. Ask the person who shares this book with you.');
+    sharedBy = owner.name || owner.email;
+  }
+  return { ...(await asUser(db, book.ownerId, (tx) => loadBook(tx, id))), sharedBy };
+}
+
 // ===== Library =====
 
 bookRoutes.get('/', async (c) => {
   const user = me(c);
-  const rows = await asUser(c.get('db'), user.id, (tx) =>
+  const rows = await asReader(c.get('db'), user.id, (tx) =>
     tx
       .select({
         id: books.id,
+        ownerId: books.ownerId,
         format: books.format,
         title: books.title,
         authors: books.authors,
@@ -81,14 +100,24 @@ bookRoutes.get('/', async (c) => {
         ebookId: audiobooks.ebookId,
       })
       .from(books)
-      .innerJoin(storageSources, eq(storageSources.id, books.sourceId))
+      .leftJoin(storageSources, eq(storageSources.id, books.sourceId)) // A family's own storage is not shown.
       .leftJoin(readingProgress, and(eq(readingProgress.bookId, books.id), eq(readingProgress.userId, user.id)))
       .leftJoin(audiobooks, eq(audiobooks.bookId, books.id))
       .where(eq(books.status, 'ready'))
       .orderBy(desc(books.createdAt)),
   );
   c.executionCtx.waitUntil(cleanStaleUploads(c, user.id).catch(() => {}));
-  return c.json({ books: rows });
+  // Shared books, by who shares them, while that family is open. Status and storage are the owner's own business.
+  const owners = [...new Set(rows.map((b) => b.ownerId).filter((id) => id !== user.id))];
+  const family = new Map<string, string>();
+  if (owners.length) {
+    for (const o of await c.get('db').select({ id: users.id, role: users.role, name: users.name, email: users.email }).from(users).where(inArray(users.id, owners))) {
+      if (await familyOpen(c, o)) family.set(o.id, o.name || o.email);
+    }
+  }
+  return c.json({
+    books: rows.flatMap(({ ownerId, ...b }) => (ownerId === user.id ? [b] : family.has(ownerId) ? [{ ...b, readingStatus: null, source: 'Family', sharedBy: family.get(ownerId)! }] : [])),
+  });
 });
 
 /** Uploads abandoned for a day (closed tab, lost connection) are aborted so storage doesn't keep orphaned parts. */
@@ -109,8 +138,8 @@ async function cleanStaleUploads(c: C, userId: string) {
 
 bookRoutes.get('/:id/cover', async (c) => {
   const id = bookId(c);
-  const { book } = await asUser(c.get('db'), me(c).id, (tx) => loadBook(tx, id));
-  if (!book.cover || !book.coverType) fail(404, 'not_found', 'No cover.');
+  const [book] = await asReader(c.get('db'), me(c).id, (tx) => tx.select({ cover: books.cover, coverType: books.coverType }).from(books).where(eq(books.id, id)).limit(1));
+  if (!book?.cover || !book.coverType) fail(404, 'not_found', 'No cover.');
   return new Response(book.cover, { headers: { 'Content-Type': book.coverType, 'Cache-Control': 'private, max-age=86400' } });
 });
 
@@ -273,14 +302,16 @@ bookRoutes.post('/:id/complete', async (c) => {
 bookRoutes.get('/:id/key', async (c) => {
   const id = bookId(c);
   const user = me(c);
-  const { book, source, progress, audio } = await asUser(c.get('db'), user.id, async (tx) => {
-    const row = await loadBook(tx, id);
+  const { book, source, sharedBy } = await readable(c, id);
+  const { progress, audio } = await asReader(c.get('db'), user.id, async (tx) => {
     const [progress] = await tx.select().from(readingProgress).where(and(eq(readingProgress.bookId, id), eq(readingProgress.userId, user.id))).limit(1);
-    const [audio] = isAudio(row.book.format) ? await tx.select({ duration: audiobooks.duration, chapters: audiobooks.chapters, ebookId: audiobooks.ebookId }).from(audiobooks).where(eq(audiobooks.bookId, id)).limit(1) : [];
-    return { ...row, progress, audio };
+    const [audio] = isAudio(book.format) ? await tx.select({ duration: audiobooks.duration, chapters: audiobooks.chapters, ebookId: audiobooks.ebookId }).from(audiobooks).where(eq(audiobooks.bookId, id)).limit(1) : [];
+    // The ebook of a shared audiobook, only when that is shared too.
+    if (sharedBy && audio?.ebookId && !(await tx.select({ id: books.id }).from(books).where(eq(books.id, audio.ebookId)).limit(1)).length) audio.ebookId = null;
+    return { progress, audio };
   });
   if (book.status !== 'ready') fail(409, 'not_ready', 'This book is still uploading.');
-  const key = await openBookKey(c.env, user.id, book.dekWrapped);
+  const key = await openBookKey(c.env, book.ownerId, book.dekWrapped);
   c.header('Cache-Control', 'no-store');
   return c.json({
     key: b64(key),
@@ -292,21 +323,22 @@ bookRoutes.get('/:id/key', async (c) => {
     authors: book.authors,
     series: book.series,
     seriesIndex: book.seriesIndex,
-    readingStatus: book.readingStatus,
+    readingStatus: sharedBy ? null : book.readingStatus,
     language: book.language,
     hasCover: book.cover !== null,
-    hashed: book.fileHash !== null,
-    source: source.name,
+    hashed: sharedBy !== null || book.fileHash !== null,
+    source: sharedBy ? 'Family' : source.name,
     createdAt: book.createdAt,
     locator: progress?.locator ?? null,
     progress: progress?.progress ?? null,
     audio: audio ?? null,
+    sharedBy,
   });
 });
 
 bookRoutes.get('/:id/file', async (c) => {
   const id = bookId(c);
-  const { book, source } = await asUser(c.get('db'), me(c).id, (tx) => loadBook(tx, id));
+  const { book, source } = await readable(c, id);
   if (book.status !== 'ready') fail(409, 'not_ready', 'This book is still uploading.');
   // ?chunk=3: one encrypted piece, for an audiobook that plays while it loads.
   let range: { offset: number; length: number } | undefined;
@@ -328,13 +360,15 @@ bookRoutes.put('/:id/progress', async (c) => {
   const id = bookId(c);
   const input = await json(c, z.object({ locator: z.string().min(1).max(2000), progress: z.number().min(0).max(1), xpointer: z.string().max(1000).optional(), device: z.string().trim().max(80).optional(), age: z.number().min(0).max(366 * 86400_000).optional() }));
   const user = me(c);
-  await asUser(c.get('db'), user.id, async (tx) => {
-    await loadBook(tx, id);
+  await asReader(c.get('db'), user.id, async (tx) => {
+    const [book] = await tx.select({ id: books.id }).from(books).where(eq(books.id, id)).limit(1);
+    if (!book) fail(404, 'not_found', 'That book is not in your library.');
     const values = { locator: input.locator, progress: input.progress, xpointer: input.xpointer ?? null, device: input.device || null, updatedAt: new Date(Date.now() - (input.age ?? 0)) };
     await tx
       .insert(readingProgress)
       .values({ userId: user.id, bookId: id, ...values })
       .onConflictDoUpdate({ target: [readingProgress.userId, readingProgress.bookId], set: values, setWhere: input.age === undefined ? undefined : lt(readingProgress.updatedAt, values.updatedAt) });
+    // On the owner's row, which a family member can't change: theirs follows from the position alone.
     // Reading a book kept for later starts it, and reaching the end finishes it: the status follows from the position again.
     if (input.progress >= 0.995) await tx.update(books).set({ finishedAt: sql`coalesce(${books.finishedAt}, now())` }).where(eq(books.id, id));
     if (input.progress > 0) {

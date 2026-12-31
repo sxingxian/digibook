@@ -2,7 +2,7 @@ import { annotations, books, connectionItems, connections } from '@digibook/db';
 import { and, asc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import type { Db } from '@digibook/db';
 import { openSecret } from './crypto';
-import { asUser } from './db';
+import { asReader, asUser } from './db';
 import type { Env } from './env';
 
 /** Sends highlights and notes to Readwise or Notion. New and changed ones only; what was deleted here stays there. */
@@ -189,9 +189,9 @@ export async function send(db: Db, env: Env, userId: string, kind: Kind, auto: b
         .onConflictDoUpdate({ target: [connectionItems.userId, connectionItems.kind, connectionItems.itemId], set: { version: sql`excluded.version`, remoteId: sql`excluded.remote_id` } }),
     );
   };
-  const count = () => asUser(db, userId, (tx) => tx.select({ n: sql<number>`count(*)::int` }).from(annotations).leftJoin(connectionItems, itemsOf(kind)).where(waiting)).then((r) => r[0]!.n);
+  const count = () => asReader(db, userId, (tx) => tx.select({ n: sql<number>`count(*)::int` }).from(annotations).innerJoin(books, eq(books.id, annotations.bookId)).leftJoin(connectionItems, itemsOf(kind)).where(waiting)).then((r) => r[0]!.n);
   try {
-    const { marks, pages } = await asUser(db, userId, async (tx) => {
+    const { marks, pages } = await asReader(db, userId, async (tx) => {
       const marks: Mark[] = await tx
         .select({
           id: annotations.id,
