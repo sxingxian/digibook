@@ -12,6 +12,9 @@ import { useAppUpdated } from './lib/pwa';
 import { clearRoom, setCoverColor, setTheme } from './lib/room';
 import { nikoAsked } from './lib/superior-niko';
 import { go, link, usePath } from './router';
+import { Habits } from './views/Habits';
+import { Highlights } from './views/Highlights';
+import { clearTime, sendTime } from './lib/clock';
 import { Library } from './views/Library';
 import { Read } from './views/Read';
 import { Reading } from './views/Reading';
@@ -91,6 +94,7 @@ export function App() {
         // Someone else signed in on this device: nothing of the last reader's books may show.
         if (cachedMe() && cachedMe()!.id !== user.id) {
           clearPlaces();
+          clearTime();
           clearRoom();
           localStorage.removeItem('db-books-cache');
         }
@@ -107,6 +111,7 @@ export function App() {
     if (!online || !session || me?.id !== session.user.id) return;
     void flushProgress();
     void flushNotes().catch(() => {});
+    void sendTime();
   }, [online, session?.session.id, me?.id]);
 
   useEffect(() => {
@@ -175,6 +180,10 @@ export function App() {
         <Settings me={user} onTheme={changeTheme} onChanged={setMe} />
       ) : path.startsWith('/upload') ? (
         <Upload />
+      ) : path === '/library/highlights' ? (
+        <Highlights />
+      ) : path === '/habits' ? (
+        <Habits me={user} onChanged={setMe} />
       ) : path.startsWith('/library') ? (
         <Library me={user} />
       ) : (

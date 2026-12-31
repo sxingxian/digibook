@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { BackIcon } from '../icons';
 import { cachedBooks, finished, nextInSeries, updateBook, type Book, type OpenedBook } from '../lib/books';
 import type { Note } from '../lib/library';
+import { bookTime } from '../lib/clock';
+import { minutes } from '../views/Reading';
 import { link } from '../router';
 import { Cover } from './Cover';
 
@@ -14,7 +16,15 @@ export function TheEnd({ book, notes, onBack }: { book: OpenedBook; notes: Note[
     addEventListener('keydown', esc, true);
     return () => removeEventListener('keydown', esc, true);
   }, [book, onBack]);
+  const [time, setTime] = useState<{ seconds: number; days: number } | null>(null);
+  useEffect(() => void bookTime(book.id).then(setTime, () => {}), [book.id]);
   const marks = notes.filter((n) => n.kind === 'highlight').length;
+  const facts = [
+    time && time.seconds >= 60 ? `${minutes(time.seconds / 60)}${time.days > 1 ? ` over ${time.days} days` : ''}` : '',
+    marks ? (marks === 1 ? '1 highlight' : `${marks} highlights`) : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
   return (
     <section className="theend" aria-labelledby="te-h">
       <button className="icon" type="button" aria-label="Back to the last page" autoFocus onClick={onBack}>
@@ -22,7 +32,7 @@ export function TheEnd({ book, notes, onBack }: { book: OpenedBook; notes: Note[
       </button>
       <p className="sub">You finished</p>
       <h1 id="te-h">{book.title}</h1>
-      {marks > 0 && <p className="sub">{marks === 1 ? '1 highlight' : `${marks} highlights`}</p>}
+      {facts && <p className="sub">{facts}</p>}
       {next ? (
         <div className="nextup">
           <p className="sub">Next in {next.series}</p>

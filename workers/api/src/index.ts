@@ -9,6 +9,7 @@ import { adminRoutes } from './routes/admin';
 import { billingRoutes } from './routes/billing';
 import { collectionRoutes, noteRoutes } from './routes/library';
 import { lookupRoutes } from './routes/lookup';
+import { timeRoutes } from './routes/time';
 import { ttsRoutes } from './routes/tts';
 import { bookRoutes } from './routes/books';
 import { storageRoutes } from './routes/storage';
@@ -54,7 +55,7 @@ api.on(['GET', 'POST'], '/auth/*', (c) => {
 api.use('/me/*', loadSession);
 api.use('/me', loadSession);
 api.use('/admin/*', loadSession);
-for (const p of ['/books', '/books/*', '/storage', '/storage/*', '/notes', '/notes/*', '/collections', '/collections/*', '/tts', '/tts/*', '/lookup']) api.use(p, loadSession);
+for (const p of ['/books', '/books/*', '/storage', '/storage/*', '/notes', '/notes/*', '/collections', '/collections/*', '/tts', '/tts/*', '/lookup', '/reading-time']) api.use(p, loadSession);
 // Billing needs a session, except Stripe's webhook, which proves itself with its signature instead.
 for (const p of ['/billing', '/billing/checkout', '/billing/portal']) api.use(p, loadSession);
 
@@ -79,6 +80,7 @@ api.route('/collections', collectionRoutes);
 api.route('/billing', billingRoutes);
 api.route('/tts', ttsRoutes);
 api.route('/lookup', lookupRoutes);
+api.route('/reading-time', timeRoutes);
 
 app.route('/api', api);
 app.route('/admin/api', api);

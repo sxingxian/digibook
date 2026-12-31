@@ -116,6 +116,7 @@ export const removeOffline = (id: string) => run('readwrite', (s) => s.delete(id
 export async function clearOffline(): Promise<void> {
   localStorage.removeItem('db-books-cache');
   localStorage.removeItem('db-pending-progress');
+  localStorage.removeItem('db-reading-time');
   clearPlaces();
   clearRoom();
   if (!offlineSupported()) return;

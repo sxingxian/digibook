@@ -1,6 +1,6 @@
 // Drizzle table definitions matching migrations/*.sql. The SQL files are the source of truth; keep these in step.
 // JS keys use Better Auth's field names (camelCase); the SQL columns are snake_case.
-import { bigint, bigserial, boolean, customType, integer, jsonb, pgTable, primaryKey, real, smallint, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { date, bigint, bigserial, boolean, customType, integer, jsonb, pgTable, primaryKey, real, smallint, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
 const citext = customType<{ data: string }>({ dataType: () => 'citext' });
 const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
@@ -170,6 +170,7 @@ export const books = pgTable('books', {
   series: text('series'),
   seriesIndex: real('series_index'),
   readingStatus: text('reading_status', { enum: ['to_read', 'reading', 'finished'] }),
+  finishedAt: ts('finished_at'),
   sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
   chunkSize: integer('chunk_size').notNull(),
   dekWrapped: bytea('dek_wrapped').notNull(),
@@ -210,6 +211,18 @@ export const annotations = pgTable('annotations', {
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
 });
+
+/** book_id has no foreign key: time read stays when the book is deleted. */
+export const readingDays = pgTable(
+  'reading_days',
+  {
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    day: date('day').notNull(),
+    bookId: uuid('book_id').notNull(),
+    seconds: integer('seconds').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.day, t.bookId] })],
+);
 
 export const collections = pgTable('collections', {
   id: uuid('id').primaryKey().defaultRandom(),

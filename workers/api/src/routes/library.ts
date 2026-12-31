@@ -1,5 +1,5 @@
 import { annotations, books, collectionBooks, collections } from '@digibook/db';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, or, sql } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { asUser } from '../db';
@@ -56,6 +56,40 @@ noteRoutes.get('/', async (c) => {
     tx.select(noteColumns).from(annotations).where(eq(annotations.bookId, book)).orderBy(asc(annotations.progress), asc(annotations.createdAt)),
   );
   return c.json({ notes: rows });
+});
+
+const PAGE = 50;
+/** Highlights of every book, newest first, a page at a time. `q` looks in the text, the note and the book's title. */
+noteRoutes.get('/all', async (c) => {
+  const q = (c.req.query('q') ?? '').trim().slice(0, 200);
+  const book = z.uuid().safeParse(c.req.query('book')).data;
+  const [at, id] = (c.req.query('after') ?? '').split('|');
+  const after = z.iso.datetime().safeParse(at).data && z.uuid().safeParse(id).data ? { at: at!, id: id! } : null;
+  const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+  // The exact time as text: a JavaScript date would lose the microseconds and skip rows.
+  const stamp = sql<string>`to_char(${annotations.createdAt} at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+  const result = await asUser(c.get('db'), me(c).id, async (tx) => {
+    const rows = await tx
+      .select({ ...noteColumns, title: books.title, stamp })
+      .from(annotations)
+      .innerJoin(books, eq(books.id, annotations.bookId))
+      .where(
+        and(
+          eq(annotations.kind, 'highlight'),
+          book ? eq(annotations.bookId, book) : undefined,
+          q ? or(ilike(annotations.quote, like), ilike(annotations.note, like), ilike(books.title, like)) : undefined,
+          after ? sql`(${annotations.createdAt}, ${annotations.id}) < (${after.at}::timestamptz, ${after.id}::uuid)` : undefined,
+        ),
+      )
+      .orderBy(desc(annotations.createdAt), desc(annotations.id))
+      .limit(PAGE + 1);
+    // How many each book has, for the list beside them. Only with the first page.
+    const counts = after ? undefined : await tx.select({ bookId: annotations.bookId, n: sql<number>`count(*)::int` }).from(annotations).where(eq(annotations.kind, 'highlight')).groupBy(annotations.bookId);
+    return { rows, counts };
+  });
+  const page = result.rows.slice(0, PAGE);
+  const last = page.at(-1);
+  return c.json({ notes: page.map(({ stamp: _, ...n }) => n), next: result.rows.length > PAGE && last ? `${last.stamp}|${last.id}` : null, counts: result.counts });
 });
 
 noteRoutes.post('/', async (c) => {

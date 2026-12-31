@@ -9,7 +9,7 @@ import { PdfText, type Picked, type Shown } from '../components/PdfText';
 import { CropDialog, PdfViewSheet, type PdfView, type Trim } from '../components/PdfViewSheet';
 import { SelectionMenu } from '../components/SelectionMenu';
 import { Voicebar } from '../components/Voicebar';
-import { BackIcon, BookmarkIcon, ContentsIcon, FitIcon, ForwardIcon, HeadphonesIcon, InfoIcon, MinusIcon, PanelsIcon, PlusIcon, SearchIcon, TypeIcon } from '../icons';
+import { BackIcon, BookmarkIcon, ContentsIcon, FitIcon, ForwardIcon, HeadphonesIcon, InfoIcon, MinusIcon, PanelsIcon, PlusIcon, ReturnIcon, SearchIcon, TypeIcon } from '../icons';
 import { PanelView } from '../components/PanelView';
 import { panelAt, panelsOf, type Rect } from '../lib/panels';
 import type { OpenedBook } from '../lib/books';
@@ -52,7 +52,7 @@ function savedTrim(id: string): Trim {
 }
 
 /** One page at a time, drawn to a canvas (PdfPages draws the other views). Zoom is relative to fit width (1); night mode inverts the page. */
-export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook; onInfo: () => void; onReady: () => void; listen: boolean }) {
+export function PdfReader({ book, onInfo, onReady, listen, at }: { book: OpenedBook; at: string | null; onInfo: () => void; onReady: () => void; listen: boolean }) {
   const [pdf, setPdf] = useState<PdfDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(() => Math.max(1, Number(book.locator) || 1));
@@ -87,6 +87,8 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
   const [trim, setTrim] = useState(() => savedTrim(book.id));
   const [area, setArea] = useState(false);
   const [ended, setEnded] = useState(false);
+  // Where the reader was before a note, a search result or the outline took them elsewhere.
+  const [back, setBack] = useState<{ page: number; turns: number } | null>(null);
   const comic = isComic(pdf);
   const rtl = isRtl(pdf); // Manga: the next page is on the left.
   const crops = useMemo(() => (pdf && trim.on ? new Crops(pdf, trim.area) : null), [pdf, trim]);
@@ -124,6 +126,10 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
         if (cancelled) return void d.loadingTask.destroy();
         setPdf(d);
         setPage((p) => Math.min(p, d.numPages));
+        if (at && /^\d+(#|$)/.test(at)) {
+          const to = Math.min(pageOf(at), d.numPages);
+          setPage((p) => (p !== to && setBack({ page: p, turns: 0 }), to));
+        }
       })
       .catch(() => {
         if (cancelled) return;
@@ -342,6 +348,8 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
     if (!pdf) return;
     const progress = pdf.numPages > 1 ? (page - 1) / (pdf.numPages - 1) : 1;
     save(String(page), progress);
+    dispatchEvent(new Event('digibook:page')); // Someone is reading (lib/clock).
+    setBack((b) => (b && b.turns < 6 ? { ...b, turns: b.turns + 1 } : null));
     savePlace(book.id, { locator: String(page), progress, label: `Page ${page} of ${pdf.numPages}` });
   }, [page, pdf, save]);
 
@@ -375,6 +383,11 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
     // Under the panel view the page changes without turning: a curl would show on top of the panels.
     if (view === 'page' && next !== pageRef.current && !panelView) (turn.current = next > pageRef.current ? 1 : -1), (drag.current = by);
     setPage(next);
+  };
+  const jump = (n: number) => {
+    const from = pageRef.current;
+    if (n !== from) setBack({ page: from, turns: 0 });
+    go(n);
   };
   const step = (dir: 1 | -1, by: Drag | null = null) => {
     if (dir > 0 && total && (view === 'two' ? spreadOf(pageRef.current, total).at(-1)! : pageRef.current) >= total) return setEnded(true);
@@ -659,7 +672,7 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
               <SearchPanel
                 run={runSearch}
                 go={(h) => {
-                  go(Number(h.target));
+                  jump(Number(h.target));
                   if (matchMedia('(max-width: 720px)').matches) setPanel(null);
                 }}
               />
@@ -678,9 +691,9 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
                     Notes
                   </button>
                 </div>
-                {panel === 'outline' && (outline === null ? <Lines n={7} label="Loading the outline" /> : outline.length ? <Outline items={outline} go={go} current={page} /> : <p className="meta pad">This PDF has no outline. Use Pages instead.</p>)}
+                {panel === 'outline' && (outline === null ? <Lines n={7} label="Loading the outline" /> : outline.length ? <Outline items={outline} go={jump} current={page} /> : <p className="meta pad">This PDF has no outline. Use Pages instead.</p>)}
                 {panel === 'pages' && pdf && <Thumbs pdf={pdf} current={page} go={go} />}
-                {panel === 'notes' && <NotesList notes={sortedNotes} bookId={book.id} canHighlight go={(n) => go(pageOf(n.locator))} onEdit={editNote} onDelete={removeNote} />}
+                {panel === 'notes' && <NotesList notes={sortedNotes} bookId={book.id} canHighlight go={(n) => jump(pageOf(n.locator))} onEdit={editNote} onDelete={removeNote} />}
               </>
             )}
           </aside>
@@ -760,6 +773,12 @@ export function PdfReader({ book, onInfo, onReady, listen }: { book: OpenedBook;
       {view === 'scroll' && total > 0 && page === total && !panel && (
         <button type="button" className="btn pri goback" onClick={() => setEnded(true)}>
           Finish
+        </button>
+      )}
+      {back && !ended && !panelView && view !== 'scroll' && (
+        <button type="button" className="btn pri goback" onClick={() => (go(back.page), setBack(null))}>
+          <ReturnIcon />
+          Back to page {back.page}
         </button>
       )}
       {ended && <TheEnd book={book} notes={notes} onBack={stay} />}

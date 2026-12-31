@@ -4,6 +4,7 @@ import type { Me } from '../App';
 import { Progress } from '../components/Bits';
 import { BookDialog } from '../components/BookDialog';
 import { Cover } from '../components/Cover';
+import { LibrarySwitch } from '../components/LibrarySwitch';
 import { CollectionsDialog } from '../components/CollectionsDialog';
 import { Shapes } from '../components/Waiting';
 import { CheckIcon, CloseIcon, MoreIcon, OfflineIcon, SearchIcon, SortIcon } from '../icons';
@@ -92,6 +93,7 @@ export function Library({ me }: { me: Me }) {
           </button>
         )}
       </div>
+      <LibrarySwitch on="books" />
       {books === null &&
         (error ? (
           <div className="again">

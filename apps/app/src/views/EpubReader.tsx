@@ -137,7 +137,10 @@ export function EpubReader({
   onTheme,
   onReady,
   listen,
+  at,
 }: {
+  /** Where to open, other than the reader's own place. */
+  at: string | null;
   /** The first page is on screen, or there is an error to show in its place. */
   onReady: () => void;
   book: OpenedBook;
@@ -214,12 +217,12 @@ export function EpubReader({
     const v = viewRef.current;
     if (!v) return;
     const from = v.lastLocation;
-    void go(v).then(() => from?.cfi && setBack({ cfi: from.cfi, at: from.fraction, turns: 0 }));
+    return go(v).then(() => void (from?.cfi && setBack({ cfi: from.cfi, at: from.fraction, turns: 0 })));
   };
 
   /** A note number opens its note over the page; any other link goes there. */
   async function openLink(b: FoliateBook, a: Element, href: string) {
-    const follow = () => jump((v) => v.goTo(href));
+    const follow = () => void jump((v) => v.goTo(href));
     if (!isNoteLink(a)) return follow();
     try {
       const to = await b.resolveHref!(href);
@@ -291,6 +294,7 @@ export function EpubReader({
         setBack((b) => (b && b.turns < 6 ? { ...b, turns: b.turns + 1 } : null));
         setLast(!inPages() && atEnd(view!));
         save(d.cfi, d.fraction);
+        dispatchEvent(new Event('digibook:page')); // Someone is reading (lib/clock). The book's own frame keeps its touches to itself.
         savePlace(book.id, { locator: d.cfi, progress: d.fraction, label: d.tocItem?.label?.trim() ?? '', left: d.time?.total, ...passageAt(d.range, book.language) });
         prefetch(view!.renderer.getContents()[0]?.index);
       });
@@ -350,6 +354,7 @@ export function EpubReader({
       setToc(parsed.toc ?? []);
       setStarts(view.getSectionFractions());
       await view.init({ lastLocation: book.locator, showTextStart: !book.locator });
+      if (at?.startsWith('epubcfi(') && !cancelled) await jump((v) => v.goTo(at));
       if (!cancelled) onReady();
     })().catch(() => {
       if (cancelled) return;
@@ -666,7 +671,7 @@ export function EpubReader({
                 items={toc}
                 current={loc?.tocItem?.href}
                 go={(href) => {
-                  jump((v) => v.goTo(href));
+                  void jump((v) => v.goTo(href));
                   setPanel(null);
                 }}
               />
@@ -677,7 +682,7 @@ export function EpubReader({
               bookId={book.id}
               canHighlight
               go={(n) => {
-                jump((v) => v.goTo(n.locator));
+                void jump((v) => v.goTo(n.locator));
                 setPanel(null);
               }}
               onDelete={(n) => void remove(n)}
@@ -694,7 +699,7 @@ export function EpubReader({
               <CloseIcon />
             </button>
           </div>
-          <SearchPanel run={runSearch} onClear={() => viewRef.current?.clearSearch()} go={(h) => jump((v) => v.goTo(String(h.target)))} />
+          <SearchPanel run={runSearch} onClear={() => viewRef.current?.clearSearch()} go={(h) => void jump((v) => v.goTo(String(h.target)))} />
         </div>
       )}
       {panel === 'type' && <TextPanel prefs={prefs} set={set} onClose={() => setPanel(null)} />}
@@ -747,7 +752,7 @@ export function EpubReader({
         </button>
       )}
       <div className="rfoot">
-        <ChapterBar starts={starts} at={loc?.fraction ?? book.progress ?? 0} onSeek={(f) => jump((v) => v.goToFraction(f))} />
+        <ChapterBar starts={starts} at={loc?.fraction ?? book.progress ?? 0} onSeek={(f) => void jump((v) => v.goToFraction(f))} />
         <div className="facts">
           <span>{loc?.time ? `${minutes(loc.time.section)} left in chapter` : ''}</span>
           <button type="button" className="btn soft hidexs" aria-pressed={voice} onClick={() => setVoice(!voice)}>
