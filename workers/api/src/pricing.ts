@@ -32,7 +32,7 @@ export const DEFAULT_PRICING_COPY: PricingCopy = {
   free: {
     title: 'Free',
     priceNote: 'forever',
-    features: ['Your own NAS or S3-compatible bucket', 'EPUB and PDF without DRM', 'Read aloud with your device’s voices', 'Your place, highlights and notes on every device'],
+    features: ['Your own NAS or S3-compatible bucket', 'EPUB, PDF, comics and Kindle books without DRM', 'Read aloud with your device’s voices', 'Your place, highlights and notes on every device'],
     cta: 'Start free',
   },
   plus: {

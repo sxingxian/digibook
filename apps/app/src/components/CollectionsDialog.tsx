@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { TrashIcon } from '../icons';
 import { createCollection, deleteCollection, renameCollection, type Collection } from '../lib/library';
 
-/** Create, rename and delete collections. Deleting a collection never deletes its books. */
+/** Create, rename and delete tags (collections in the database). Deleting a tag never deletes its books. */
 export function CollectionsDialog({ collections, onChange, onClose }: { collections: Collection[]; onChange: (c: Collection[]) => void; onClose: () => void }) {
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -52,13 +52,13 @@ export function CollectionsDialog({ collections, onChange, onClose }: { collecti
   return (
     <div className="dialog" role="presentation" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="panel" role="dialog" aria-modal="true" aria-labelledby="cd-h">
-        <h2 id="cd-h">Collections</h2>
-        <p className="meta">Group books into shelves. A book can be in several. Add books from each book's details.</p>
+        <h2 id="cd-h">Tags</h2>
+        <p className="meta">A book can have several. Give them out in each book's details.</p>
         <form className="newcol" onSubmit={add}>
           <label className="sr" htmlFor="cd-new">
-            New collection
+            New tag
           </label>
-          <input id="cd-new" ref={first} className="input" placeholder="New collection" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
+          <input id="cd-new" ref={first} className="input" placeholder="New tag" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
           <button className="btn pri" type="submit" disabled={!name.trim()}>
             Create
           </button>

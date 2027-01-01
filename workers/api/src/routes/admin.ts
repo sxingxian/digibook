@@ -1,10 +1,12 @@
-import { appSettings, auditEvents, books, invites, plans, sessions, storageSources, subscriptions, users } from '@digibook/db';
+import { takeDown } from './editions';
+import { clubNotes, clubReports, clubs, editions, appSettings, auditEvents, books, invites, plans, sessions, storageSources, subscriptions, users } from '@digibook/db';
 import { and, asc, desc, eq, gte, ilike, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { audit } from '../audit';
 import { asSystem } from '../db';
 import { linkEmail, sendEmail } from '../email';
+import { FEATURES } from '../features';
 import { fail, type AppEnv } from '../http';
 import { isFresh, isStaff, parseDomains } from '../policy';
 import { pricingCopySchema, resolvePricingCopy } from '../pricing';
@@ -89,6 +91,7 @@ adminRoutes.get('/users', async (c) => {
   const where = and(
     q ? or(ilike(users.email, `%${q.replace(/[%_\\]/g, '\\$&')}%`), ilike(users.name, `%${q.replace(/[%_\\]/g, '\\$&')}%`)) : undefined,
     filter === 'admins' ? sql`${users.role} in ('admin','owner')` : undefined,
+    filter === 'authors' ? eq(users.author, true) : undefined,
     filter === 'suspended' ? eq(users.banned, true) : undefined,
   );
   const db = c.get('db');
@@ -100,6 +103,7 @@ adminRoutes.get('/users', async (c) => {
       role: users.role,
       banned: users.banned,
       banReason: users.banReason,
+      author: users.author,
       createdAt: users.createdAt,
       lastActive: sql<string | null>`(select max(s.updated_at) from sessions s where s.user_id = "users"."id")`,
       passkeys: sql<number>`(select count(*)::int from passkeys p where p.user_id = "users"."id")`,
@@ -168,6 +172,54 @@ adminRoutes.post('/users/:id/role', async (c) => {
   return c.json({ ok: true });
 });
 
+/** Lets someone publish books, or stops it. What they published stays; take a book down under Published. */
+adminRoutes.post('/users/:id/author', async (c) => {
+  requireFresh(c);
+  const { on } = await body(c, z.object({ on: z.boolean() }));
+  const u = await target(c, c.req.param('id'));
+  const db = c.get('db');
+  await db.update(users).set({ author: on }).where(eq(users.id, u.id));
+  await audit(db, c.env, c.req.raw, actor(c), on ? 'user.author' : 'user.author_end', { targetType: 'user', targetId: u.id });
+  return c.json({ ok: true });
+});
+
+// ===== Published books: their titles are shown, since an author offers them to others =====
+
+adminRoutes.get('/published', async (c) => {
+  const rows = await asSystem(c.get('db'), (tx) =>
+    tx
+      .select({
+        id: editions.id,
+        title: editions.title,
+        authors: editions.authors,
+        by: users.email,
+        format: editions.format,
+        sizeBytes: editions.sizeBytes,
+        open: editions.open,
+        takenDownAt: editions.takenDownAt,
+        createdAt: editions.createdAt,
+        readers: sql<number>`(select count(*)::int from books b where b.edition_id = "editions"."id" and b.owner_id is distinct from "editions"."author_id")`,
+      })
+      .from(editions)
+      .leftJoin(users, eq(users.id, editions.authorId))
+      .orderBy(desc(editions.createdAt))
+      .limit(200),
+  );
+  return c.json({ books: rows });
+});
+
+adminRoutes.post('/published/:id/take-down', async (c) => {
+  requireFresh(c);
+  const id = uuid.safeParse(c.req.param('id')).data ?? fail(404, 'not_found', 'No such book.');
+  const { reason } = await body(c, z.object({ reason: z.string().trim().min(3).max(300) }));
+  const gone = await asSystem(c.get('db'), (tx) => takeDown(c.env, tx, id)).catch((err) => {
+    if (err instanceof StorageError) fail(503, 'storage_unavailable', `The file could not be removed from its storage: ${err.message}`);
+    throw err;
+  });
+  await audit(c.get('db'), c.env, c.req.raw, actor(c), 'edition.take_down', { targetType: 'edition', targetId: id, metadata: { author: gone.authorId, reason } });
+  return c.json({ ok: true });
+});
+
 // ===== Invites =====
 
 adminRoutes.get('/invites', async (c) => {
@@ -195,7 +247,7 @@ adminRoutes.post('/invites', async (c) => {
   const url = `${c.env.APP_URL}/sign-in?email=${encodeURIComponent(email)}`;
   const mail = linkEmail({
     heading: "You're invited to digibook",
-    body: 'digibook is a private library for your EPUB and PDF books. Sign in with this email address to create your account. The invite lasts 14 days.',
+    body: 'digibook is a private library for your own books. Sign in with this email address to create your account. The invite lasts 14 days.',
     button: 'Create your library',
     url,
     footer: "If you weren't expecting this, you can ignore it.",
@@ -231,7 +283,11 @@ adminRoutes.get('/settings', async (c) => {
     hostedCapBytes: s?.hostedCapBytes ?? null,
     ttsProvider: s?.ttsProvider ?? 'off',
     ttsRegion: s?.ttsRegion ?? null,
-    secrets: { stripe: Boolean(c.env.STRIPE_SECRET_KEY), stripeWebhook: Boolean(c.env.STRIPE_WEBHOOK_SECRET), azureSpeech: Boolean(c.env.AZURE_SPEECH_KEY) },
+    translateAccess: s?.translateAccess ?? 'off',
+    translateRegion: s?.translateRegion ?? null,
+    aiAccess: s?.aiAccess ?? 'off',
+    features: Object.fromEntries(FEATURES.map((f) => [f, s?.features[f] ?? 'off'])),
+    secrets: { stripe: Boolean(c.env.STRIPE_SECRET_KEY), stripeWebhook: Boolean(c.env.STRIPE_WEBHOOK_SECRET), azureSpeech: Boolean(c.env.AZURE_SPEECH_KEY), azureTranslator: Boolean(c.env.AZURE_TRANSLATOR_KEY), ai: Boolean(c.env.AI) },
     updatedAt: s?.updatedAt,
   });
 });
@@ -311,6 +367,27 @@ adminRoutes.put('/settings/voices', async (c) => {
   const db = c.get('db');
   await db.update(appSettings).set({ ttsProvider: input.provider, ttsRegion: input.region, updatedBy: c.get('me')!.user.id }).where(eq(appSettings.id, 1));
   await audit(db, c.env, c.req.raw, actor(c), 'settings.voices', { targetType: 'settings', metadata: input });
+  return c.json({ ok: true });
+});
+
+const access = z.enum(['off', 'staff', 'plus', 'everyone']);
+adminRoutes.put('/settings/help', async (c) => {
+  requireFresh(c);
+  const input = await body(c, z.object({ translateAccess: access, translateRegion: z.string().trim().toLowerCase().regex(/^[a-z0-9]{2,30}$/).nullable(), aiAccess: access }));
+  if (input.translateAccess !== 'off' && !input.translateRegion) fail(400, 'invalid', 'Enter the Azure region, for example southeastasia.');
+  if (input.translateAccess !== 'off' && !c.env.AZURE_TRANSLATOR_KEY) fail(400, 'no_key', 'Add the AZURE_TRANSLATOR_KEY secret to the API Worker first.');
+  const db = c.get('db');
+  await db.update(appSettings).set({ ...input, updatedBy: c.get('me')!.user.id }).where(eq(appSettings.id, 1));
+  await audit(db, c.env, c.req.raw, actor(c), 'settings.help', { targetType: 'settings', metadata: input });
+  return c.json({ ok: true });
+});
+
+adminRoutes.put('/settings/features', async (c) => {
+  requireFresh(c);
+  const features = await body(c, z.partialRecord(z.enum(FEATURES), access));
+  const db = c.get('db');
+  await db.update(appSettings).set({ features, updatedBy: c.get('me')!.user.id }).where(eq(appSettings.id, 1));
+  await audit(db, c.env, c.req.raw, actor(c), 'settings.features', { targetType: 'settings', metadata: features });
   return c.json({ ok: true });
 });
 
@@ -419,6 +496,7 @@ adminRoutes.get('/files', async (c) => {
     const cond = and(
       q ? ilike(users.email, `%${q.replace(/[%_\\]/g, '\\$&')}%`) : undefined,
       where === 'hosted' ? isNull(storageSources.ownerId) : where === 'own' ? isNotNull(storageSources.ownerId) : undefined,
+      isNull(books.editionId), // Copies of an author's book: the file is listed once, under Published.
       c.req.query('status') === 'uploading' ? eq(books.status, 'uploading') : undefined,
     );
     const rows = await tx
@@ -459,7 +537,7 @@ adminRoutes.delete('/files/:id', async (c) => {
   const db = c.get('db');
   const gone = await asSystem(db, async (tx) => {
     const [row] = await tx.select({ book: books, source: storageSources }).from(books).innerJoin(storageSources, eq(storageSources.id, books.sourceId)).where(eq(books.id, id)).limit(1);
-    if (!row) fail(404, 'not_found', 'No such file.');
+    if (!row || row.book.editionId) fail(404, 'not_found', 'No such file.');
     try {
       const driver = await driverFor(c.env, row.source);
       if (row.book.uploadId) await driver.abort(row.book.objectKey, row.book.uploadId);
@@ -472,6 +550,38 @@ adminRoutes.delete('/files/:id', async (c) => {
     return row.book;
   });
   await audit(db, c.env, c.req.raw, actor(c), 'file.delete', { targetType: 'book', targetId: id, metadata: { owner: gone.ownerId, bytes: gone.sizeBytes, reason } });
+  return c.json({ ok: true });
+});
+
+// ===== Reported club notes =====
+
+/** Notes members reported, the newest report first, with enough to judge them by. */
+adminRoutes.get('/reports', async (c) => {
+  const rows = await asSystem(c.get('db'), (tx) =>
+    tx
+      .select({ id: clubNotes.id, quote: clubNotes.quote, note: clubNotes.note, club: clubs.title, author: users.email, reports: sql<number>`count(*)::int`, at: sql<string>`max(${clubReports.createdAt})` })
+      .from(clubReports)
+      .innerJoin(clubNotes, eq(clubNotes.id, clubReports.noteId))
+      .innerJoin(clubs, eq(clubs.id, clubNotes.clubId))
+      .innerJoin(users, eq(users.id, clubNotes.userId))
+      .groupBy(clubNotes.id, clubs.title, users.email)
+      .orderBy(desc(sql`max(${clubReports.createdAt})`))
+      .limit(100),
+  );
+  return c.json({ reports: rows });
+});
+
+/** Takes the note down, or keeps it and clears the reports. */
+adminRoutes.post('/reports/:id', async (c) => {
+  const id = uuid.safeParse(c.req.param('id')).data ?? fail(404, 'not_found', 'That note is gone already.');
+  const { remove } = await body(c, z.object({ remove: z.boolean() }));
+  const gone = await asSystem(c.get('db'), (tx) =>
+    remove
+      ? tx.delete(clubNotes).where(eq(clubNotes.id, id)).returning({ by: clubNotes.userId })
+      : tx.delete(clubReports).where(eq(clubReports.noteId, id)).returning({ by: clubReports.userId }),
+  );
+  if (!gone.length) fail(404, 'not_found', 'That note is gone already.');
+  await audit(c.get('db'), c.env, c.req.raw, actor(c), remove ? 'club.note.remove' : 'club.note.keep', { targetType: 'club_note', targetId: id, metadata: remove ? { author: gone[0]!.by } : {} });
   return c.json({ ok: true });
 });
 

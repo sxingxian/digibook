@@ -8,6 +8,16 @@ import { maybeDaily } from './jobs';
 import { adminRoutes } from './routes/admin';
 import { billingRoutes } from './routes/billing';
 import { collectionRoutes, noteRoutes } from './routes/library';
+import { lookupRoutes } from './routes/lookup';
+import { catalogueRoutes } from './routes/catalogues';
+import { connectionRoutes } from './routes/connections';
+import { koreaderRoutes } from './routes/koreader';
+import { aiRoutes, translateRoutes } from './routes/help';
+import { timeRoutes } from './routes/time';
+import { claimRoutes, editionRoutes } from './routes/editions';
+import { clubRoutes } from './routes/clubs';
+import { familyRoutes } from './routes/family';
+import { wordRoutes } from './routes/words';
 import { ttsRoutes } from './routes/tts';
 import { bookRoutes } from './routes/books';
 import { storageRoutes } from './routes/storage';
@@ -53,7 +63,7 @@ api.on(['GET', 'POST'], '/auth/*', (c) => {
 api.use('/me/*', loadSession);
 api.use('/me', loadSession);
 api.use('/admin/*', loadSession);
-for (const p of ['/books', '/books/*', '/storage', '/storage/*', '/notes', '/notes/*', '/collections', '/collections/*', '/tts', '/tts/*']) api.use(p, loadSession);
+for (const p of ['/books', '/books/*', '/storage', '/storage/*', '/notes', '/notes/*', '/collections', '/collections/*', '/tts', '/tts/*', '/lookup', '/reading-time', '/connections', '/connections/*', '/catalogues', '/catalogues/*', '/translate', '/ai', '/words', '/words/*', '/family', '/family/*', '/clubs', '/clubs/*', '/published', '/published/*', '/claims', '/claims/*']) api.use(p, loadSession);
 // Billing needs a session, except Stripe's webhook, which proves itself with its signature instead.
 for (const p of ['/billing', '/billing/checkout', '/billing/portal']) api.use(p, loadSession);
 
@@ -77,6 +87,18 @@ api.route('/notes', noteRoutes);
 api.route('/collections', collectionRoutes);
 api.route('/billing', billingRoutes);
 api.route('/tts', ttsRoutes);
+api.route('/lookup', lookupRoutes);
+api.route('/reading-time', timeRoutes);
+api.route('/words', wordRoutes);
+api.route('/family', familyRoutes);
+api.route('/clubs', clubRoutes);
+api.route('/published', editionRoutes);
+api.route('/claims', claimRoutes);
+api.route('/translate', translateRoutes);
+api.route('/ai', aiRoutes);
+api.route('/connections', connectionRoutes);
+api.route('/catalogues', catalogueRoutes);
+api.route('/koreader', koreaderRoutes); // Its own name and password, not a session.
 
 app.route('/api', api);
 app.route('/admin/api', api);

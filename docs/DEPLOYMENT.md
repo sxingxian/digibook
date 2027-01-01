@@ -86,6 +86,8 @@ Worker → **Settings → Variables and secrets** → add, each as type **Secret
 | `STRIPE_SECRET_KEY` | Optional, section 10. Until it is set, Plus can't be bought and the app says so. |
 | `STRIPE_WEBHOOK_SECRET` | Optional, section 10. Set it together with `STRIPE_SECRET_KEY`. |
 | `AZURE_SPEECH_KEY` | Optional, section 11. Needed only for cloud voices. |
+| `AZURE_TRANSLATOR_KEY` | Optional, section 11b. Needed only for translation. |
+| `LOOKUP_CONTACT` | Optional (a plain variable is fine). A web page or email address Wikimedia can write to about dictionary lookups. It asks every app to give one, and may slow down apps that do not. |
 
 The daily job (section 12) needs no secret, no setup and no Cloudflare cron trigger.
 
@@ -190,7 +192,7 @@ To add another admin: invite them (Settings → Invites), have them sign in to t
 - [ ] Invite a second email; check it arrives and that address can create an account while sign-up is Invite only.
 - [ ] Suspend that test account, and check it is signed out and can't sign back in. Restore it.
 - [ ] Open `/admin` in a private window: you should see the Cloudflare Access screen, not the portal.
-- [ ] Add books: upload one EPUB and one PDF. A store-bought EPUB with DRM, or a text file, is refused with a plain reason.
+- [ ] Add books: upload one EPUB and one PDF. A store-bought EPUB with DRM is refused with a plain reason.
 - [ ] Open each book. Try the themes and text size in the EPUB, zoom and night mode in the PDF, and Read aloud in both. Close the tab, reopen the book on another browser, and check it opens where you stopped.
 - [ ] Admin → Settings → Hosted storage: it starts as **Staff only**. Overview shows how much of the bucket is used.
 - [ ] In a book: select text and pick a colour, add a note, bookmark a page, search for a word. Open the same book on another browser: the highlights and bookmarks are there.
@@ -220,15 +222,40 @@ Device voices are free and always on. Cloud voices are a Plus extra: the text be
 3. Admin → **Settings → Cloud voices** → **Microsoft Azure**, type the region exactly as Azure shows it without spaces (for example `southeastasia`), Save.
 4. Admin → **Plans** sets how many characters a month each Plus reader gets. Keep the total under the free 500,000 unless you move the resource to a paid tier.
 
+## 11a. New features, one by one
+
+Bigger additions arrive switched off. Admin → **Settings → New features** has one line for each, with who gets it: off, staff, Plus or everyone. Try each one with **Staff** first. Nothing to set up at Cloudflare or Neon.
+
+| Feature | What it does |
+| --- | --- |
+| Moving in from Kindle | Add books → **Kindle**. Explains which Kindle books can be moved (only those sold without DRM), and puts the highlights from `My Clippings.txt` or a Kindle notebook export in the matching books. The highlights file is read in the browser and never uploaded. |
+| Learning words | **Save word** when looking up or translating. Library → **Words** lists them, with a review of up to 20 a day and a download for Anki. Saved words and their sentences are stored in Neon, like highlights. |
+| Audiobooks | Readers add M4B or MP3 audiobooks without DRM, up to 2 GB, **on their own storage only**. MP3s picked together become one audiobook. It plays while it loads, decrypted on the device, and goes with the ebook of the same title. A reader's storage must answer range requests (R2, MinIO and AWS S3 do). |
+| Family library | A reader with Plus invites up to 5 people by email and picks the books each one may read (Settings → **Family**, then the family icon in a book's details). An invitation only works for the address it was sent to, for 7 days. While sign-up is **invite only**, it also lets that person create an account; when sign-up is closed, it does not. When Plus ends, sharing pauses until it is back. |
+| Book clubs | A reader with Plus starts a club for a book (Library → **Clubs**) and sends a link that works for 7 days. Up to 12 people with an account join, each with their own copy; no book is ever shared. Highlights and notes stay hidden until a member has read that far. A member can share at most 400 characters in one highlight and 5,000 in all. While sign-up is **invite only**, a club link does not let new people create an account. Notes that members report are in Admin → **Reported notes**. |
+| Books from authors | You approve an author in Admin → **Users** (Make author). They publish a book in Settings → **Publishing**, up to 200 MB in all on hosted storage, and make links that work once, for a year. A buyer signs in and gets the book for good; it is stored once however many readers have it. Money never passes through digibook: authors sell where they like. While sign-up is **invite only**, a link does not let new people create an account, so open sign-up before an author sells to strangers. After a rights complaint, take a book down in Admin → **Published books**. |
+
+## 11b. Translation and AI help (optional)
+
+Both are off until you switch them on in Admin → **Settings → Translation and AI**, where you also choose who gets them: staff, Plus or everyone. Readers are asked before the first use in each book, because the words go to another service.
+
+**Translation**
+
+1. `portal.azure.com` → **Create a resource** → search **Translator** → Create. Pricing tier **Free F0** (two million characters a month at no cost). Region: **Southeast Asia** (or the one nearest your readers).
+2. Open the resource → **Keys and Endpoint** → copy **KEY 1** into `digibook-api` as the secret `AZURE_TRANSLATOR_KEY`, then **Deployments → Retry**.
+3. In Admin, type the region exactly as Azure shows it without spaces, choose who can use it, Save.
+
+**AI help** uses Cloudflare Workers AI, which the deploy connects by itself. There is no key. The site stops for the day at 9,000 of the 10,000 neurons Cloudflare gives free each day, so it does not turn into a bill. Cloudflare says it does not keep the text or train on it. To try another model from Cloudflare's catalogue, set the plain variable `AI_MODEL` on `digibook-api`.
+
 ## 12. Daily checks
 
 Once a day the API Worker cleans up unfinished uploads, tests up to three readers' own storage connections and emails a reader when theirs starts failing, and emails staff once a week while hosted storage is above 8 GB of the 10 GB free pool. Each run is written to the audit log as `job.daily`.
 
 digibook uses no Cloudflare cron triggers (Workers Free allows only 5 per account). Instead, the first visit to the app, admin portal or landing page after 24 hours starts the run in the background, after that visitor's page has loaded. With no visitors for a day, the run waits for the next one, which is fine: nothing in it is urgent. `digibook-api` → **Settings → Triggers** should list no cron schedules.
 
-## Readium LCP books
+## Books with DRM
 
-Not available yet, by design. Reading LCP-protected EPUBs needs a production certificate and the LCP library from EDRLab (edrlab.org), licensed per app, plus a security review on their side. Until then digibook refuses LCP books at upload with a plain message, and it never removes or bypasses DRM. Admin → Settings shows this as **Not available**. When the licence is in hand, it is a separate piece of work.
+digibook refuses protected books at upload with a plain message, Readium LCP books included, and never removes or bypasses DRM. EDRLab does not license LCP for web apps.
 
 ## Upgrading a deployment made before book uploads
 

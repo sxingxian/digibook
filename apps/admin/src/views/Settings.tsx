@@ -25,7 +25,11 @@ interface StorageSettings {
 interface VoiceSettings {
   ttsProvider: 'off' | 'azure';
   ttsRegion: string | null;
-  secrets: { stripe: boolean; stripeWebhook: boolean; azureSpeech: boolean };
+  translateAccess: Hosted;
+  translateRegion: string | null;
+  aiAccess: Hosted;
+  features: Record<string, Hosted>;
+  secrets: { stripe: boolean; stripeWebhook: boolean; azureSpeech: boolean; azureTranslator: boolean; ai: boolean };
 }
 
 interface Invite {
@@ -33,6 +37,16 @@ interface Invite {
   email: string;
   expiresAt: string;
 }
+
+/** Names of what an admin can open one by one. Those the API doesn't know yet are not shown. */
+const FEATURES: Record<string, { title: string; text: string }> = {
+  kindle: { title: 'Moving in from Kindle', text: 'A guide for DRM-free Kindle books, and Kindle highlights placed in the right book.' },
+  words: { title: 'Learning words', text: 'Saving words from a book with their sentence, and a daily review of up to 20.' },
+  audio: { title: 'Audiobooks', text: 'M4B files and MP3 parts, played from the reader\'s own storage. Not kept in hosted storage.' },
+  family: { title: 'Family library', text: 'Readers with Plus share books with up to 5 people they invite by email. While sign-up is by invitation, these invitations let new people in too.' },
+  authors: { title: 'Books from authors', text: 'Authors you approve (Users, Make author) publish a book and give each buyer a link that works once. Any reader with a link can claim, whatever is picked here, unless it is off.' },
+  clubs: { title: 'Book clubs', text: 'Readers with Plus start a club and share a link. Anyone with an account can join, with their own copy of the book. Reported notes are under Reported notes.' },
+};
 
 export function Settings({ me }: { me: Me }) {
   const [saved, setSaved] = useState<{ signupMode: Mode; allowedDomains: string[] } | null>(null);
@@ -48,6 +62,7 @@ export function Settings({ me }: { me: Me }) {
   const [voice, setVoice] = useState<VoiceSettings | null>(null);
   const [provider, setProvider] = useState<'off' | 'azure'>('off');
   const [region, setRegion] = useState('');
+  const [help, setHelp] = useState<{ translateAccess: Hosted; translateRegion: string; aiAccess: Hosted }>({ translateAccess: 'off', translateRegion: '', aiAccess: 'off' });
 
   const loadInvites = () => adminApi<{ invites: Invite[] }>('/invites').then((r) => setInvites(r.invites));
   useEffect(() => {
@@ -56,6 +71,7 @@ export function Settings({ me }: { me: Me }) {
       setVoice(s);
       setProvider(s.ttsProvider);
       setRegion(s.ttsRegion ?? '');
+      setHelp({ translateAccess: s.translateAccess, translateRegion: s.translateRegion ?? '', aiAccess: s.aiAccess });
       setHosted(s.hostedStorage);
       setCap(s.hostedCapBytes ? String(+(s.hostedCapBytes / 1024 ** 3).toFixed(2)) : '');
       setSaved(s);
@@ -105,6 +121,32 @@ export function Settings({ me }: { me: Me }) {
       await adminApi('/settings/voices', { method: 'PUT', body: { provider, region: r } });
       setVoice((v) => v && { ...v, ttsProvider: provider, ttsRegion: r });
       setMsg(provider === 'off' ? 'Cloud voices are off. Readers keep their device voices.' : 'Cloud voices saved.');
+    } catch (err) {
+      setMsg((err as Error).message);
+    }
+  }
+
+  const helpDirty = voice && (help.translateAccess !== voice.translateAccess || (help.translateRegion.trim() || null) !== voice.translateRegion || help.aiAccess !== voice.aiAccess);
+  async function saveHelp(e: FormEvent) {
+    e.preventDefault();
+    const next = { ...help, translateRegion: help.translateRegion.trim().toLowerCase() || null };
+    try {
+      await adminApi('/settings/help', { method: 'PUT', body: next });
+      setVoice((v) => v && { ...v, ...next });
+      setMsg('Translation and AI settings saved.');
+    } catch (err) {
+      setMsg((err as Error).message);
+    }
+  }
+
+  const [features, setFeatures] = useState<Record<string, Hosted>>({});
+  useEffect(() => setFeatures(voice?.features ?? {}), [voice?.features]);
+  async function saveFeatures(e: FormEvent) {
+    e.preventDefault();
+    try {
+      await adminApi('/settings/features', { method: 'PUT', body: features });
+      setVoice((v) => v && { ...v, features });
+      setMsg('New features saved.');
     } catch (err) {
       setMsg((err as Error).message);
     }
@@ -235,6 +277,75 @@ export function Settings({ me }: { me: Me }) {
           </div>
         </form>
 
+        <form className="panel" onSubmit={saveHelp}>
+          <div className="ph">
+            <h2>Translation and AI</h2>
+            <span className="pill">{!voice ? '…' : [voice.translateAccess !== 'off' && 'Translation', voice.aiAccess !== 'off' && 'AI'].filter(Boolean).join(' and ') || 'Off'}</span>
+          </div>
+          <div className="field">
+            <label htmlFor="tra">Translate selected text, with Microsoft Azure</label>
+            <select id="tra" className="input" value={help.translateAccess} onChange={(e) => setHelp({ ...help, translateAccess: e.target.value as Hosted })}>
+              {HOSTED.map((h) => (
+                <option key={h.mode} value={h.mode}>
+                  {h.title}
+                </option>
+              ))}
+            </select>
+            <p className="meta">Two million characters a month are free for the whole site. Each reader gets 100,000. {voice?.secrets.azureTranslator ? 'AZURE_TRANSLATOR_KEY is set.' : 'Add the AZURE_TRANSLATOR_KEY secret to the API Worker first.'}</p>
+          </div>
+          {help.translateAccess !== 'off' && (
+            <div className="field">
+              <label htmlFor="trreg">Azure region of your Translator resource</label>
+              <input id="trreg" className="input" placeholder="e.g. southeastasia" maxLength={30} value={help.translateRegion} onChange={(e) => setHelp({ ...help, translateRegion: e.target.value.replace(/[^a-zA-Z0-9]/g, '') })} />
+            </div>
+          )}
+          <div className="field">
+            <label htmlFor="aia">The story so far, people and questions, with Cloudflare Workers AI</label>
+            <select id="aia" className="input" value={help.aiAccess} onChange={(e) => setHelp({ ...help, aiAccess: e.target.value as Hosted })}>
+              {HOSTED.map((h) => (
+                <option key={h.mode} value={h.mode}>
+                  {h.title}
+                </option>
+              ))}
+            </select>
+            <p className="meta">Stops for the day before Cloudflare&apos;s free daily allowance runs out, which is about 50 answers for the whole site. Each reader gets 20 a day.</p>
+          </div>
+          <div className="formacts">
+            <button className="btn pri" type="submit" disabled={!helpDirty || (help.translateAccess !== 'off' && !help.translateRegion.trim())}>
+              Save
+            </button>
+            <span className="sync">Readers are asked first, book by book.</span>
+          </div>
+        </form>
+
+        <form className="panel" onSubmit={saveFeatures}>
+          <div className="ph">
+            <h2>New features</h2>
+            <span className="pill">{voice ? `${Object.values(voice.features).filter((a) => a !== 'off').length} on` : '…'}</span>
+          </div>
+          {Object.keys(features)
+            .filter((f) => FEATURES[f])
+            .map((f) => (
+              <div className="field" key={f}>
+                <label htmlFor={`f-${f}`}>{FEATURES[f]!.title}</label>
+                <select id={`f-${f}`} className="input" value={features[f]} onChange={(e) => setFeatures({ ...features, [f]: e.target.value as Hosted })}>
+                  {HOSTED.map((h) => (
+                    <option key={h.mode} value={h.mode}>
+                      {h.title}
+                    </option>
+                  ))}
+                </select>
+                <p className="meta">{FEATURES[f]!.text}</p>
+              </div>
+            ))}
+          <div className="formacts">
+            <button className="btn pri" type="submit" disabled={!voice || Object.keys(features).every((f) => features[f] === voice.features[f])}>
+              Save
+            </button>
+            <span className="sync">Try each one with staff first.</span>
+          </div>
+        </form>
+
         <div className="panel">
           <div className="ph">
             <h2>Invites</h2>
@@ -314,23 +425,18 @@ export function Settings({ me }: { me: Me }) {
               <span>Azure Speech key</span>
               <b>{voice ? (voice.secrets.azureSpeech ? 'Set' : 'Missing') : '…'}</b>
             </div>
+            <div>
+              <span>Azure Translator key</span>
+              <b>{voice ? (voice.secrets.azureTranslator ? 'Set' : 'Missing') : '…'}</b>
+            </div>
+            <div>
+              <span>Workers AI</span>
+              <b>{voice ? (voice.secrets.ai ? 'Connected' : 'Missing') : '…'}</b>
+            </div>
           </div>
           <div className="note">
             <LockIcon size={16} />
             <span>Keys live as encrypted secrets on the API Worker in Cloudflare. They are never shown here or sent to the browser.</span>
-          </div>
-        </div>
-
-        <div className="panel off" aria-disabled="true">
-          <div className="ph">
-            <h2>Readium LCP books</h2>
-            <span className="pill">Not available</span>
-          </div>
-          <div className="pb">
-            <p className="meta">
-              Opening LCP-protected EPUBs needs a production certificate and the LCP library from EDRLab, which they license per app. Until digibook has
-              that licence, LCP books are refused at upload with a clear message, and no other DRM is removed or bypassed.
-            </p>
           </div>
         </div>
       </div>

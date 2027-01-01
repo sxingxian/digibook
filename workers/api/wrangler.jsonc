@@ -18,13 +18,16 @@
   ],
   // digibook's hosted storage. Create the bucket in the dashboard before the first deploy (docs/DEPLOYMENT.md).
   "r2_buckets": [{ "binding": "BOOKS", "bucket_name": "digibook-books" }],
+  // Workers AI (10,000 neurons a day are free). Used only when an admin switches AI help on.
+  "ai": { "binding": "AI" },
   "vars": {
     "APP_URL": "https://digibookapp.midnightpoetry.studio",
     "ADMIN_URL": "https://digibook.midnightpoetry.studio/admin",
     "EMAIL_FROM": "digibook <digibook-noreply@app.midnightpoetry.studio>"
   },
   // Secrets (set in the dashboard, never here): BETTER_AUTH_SECRET, IP_HASH_SALT, FILE_KEY_SECRET, RESEND_API_KEY, OWNER_EMAIL,
-  // TURNSTILE_SECRET_KEY (optional), STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET (Plus billing), AZURE_SPEECH_KEY (cloud voices).
+  // TURNSTILE_SECRET_KEY (optional), STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET (Plus billing), AZURE_SPEECH_KEY (cloud voices),
+  // AZURE_TRANSLATOR_KEY (translation).
   "keep_vars": true,
   // No cron triggers (Workers Free allows 5 per account). The daily job (src/jobs.ts) runs from normal API traffic instead.
   // An empty list also removes any schedule an earlier deploy left on this Worker.

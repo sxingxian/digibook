@@ -1,6 +1,6 @@
 import { api } from '@digibook/ui';
 
-/** Bookmarks, highlights and notes, collections, plan and billing, cloud voices: the API calls behind those screens. */
+/** Collections, plan and billing, cloud voices: the API calls behind those screens. */
 
 export type NoteColor = 'yellow' | 'green' | 'blue' | 'pink';
 export const NOTE_COLORS: Record<NoteColor, string> = { yellow: '#F7D154', green: '#7BD389', blue: '#7FB2F0', pink: '#F29BB8' };
@@ -18,10 +18,10 @@ export interface Note {
   createdAt: string;
 }
 
-export const listNotes = (bookId: string) => api<{ notes: Note[] }>(`/notes?book=${bookId}`).then((r) => r.notes);
-export const addNote = (n: Omit<Note, 'id' | 'createdAt' | 'color'> & { color?: NoteColor | null }) => api<{ note: Note }>('/notes', { method: 'POST', body: n }).then((r) => r.note);
-export const updateNote = (id: string, p: { color?: NoteColor; note?: string }) => api(`/notes/${id}`, { method: 'PATCH', body: p });
-export const deleteNote = (id: string) => api(`/notes/${id}`, { method: 'DELETE' });
+export type FoundNote = Note & { title: string };
+export const listAllNotes = ({ q = '', book = '', after = '' }) =>
+  api<{ notes: FoundNote[]; next: string | null; counts?: { bookId: string; n: number }[] }>(`/notes/all?${new URLSearchParams({ q, book, after })}`);
+
 export const notesExportUrl = (format: 'md' | 'json', bookId?: string) => `/api/notes/export?format=${format}${bookId ? `&book=${bookId}` : ''}`;
 
 export interface Collection {

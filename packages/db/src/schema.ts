@@ -1,6 +1,6 @@
 // Drizzle table definitions matching migrations/*.sql. The SQL files are the source of truth; keep these in step.
 // JS keys use Better Auth's field names (camelCase); the SQL columns are snake_case.
-import { bigint, bigserial, boolean, customType, integer, jsonb, pgTable, primaryKey, real, smallint, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { date, bigint, bigserial, boolean, customType, integer, jsonb, pgTable, primaryKey, real, smallint, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
 const citext = customType<{ data: string }>({ dataType: () => 'citext' });
 const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
@@ -19,6 +19,8 @@ export const users = pgTable('users', {
   role: text('role', { enum: ['reader', 'admin', 'owner'] }).notNull().default('reader'),
   banned: boolean('banned').notNull().default(false),
   banReason: text('ban_reason'),
+  /** Staff let them publish books (routes/editions). */
+  author: boolean('author').notNull().default(false),
   theme: text('theme', { enum: ['system', 'light', 'dark'] }).notNull().default('system'),
   readingPrefs: jsonb('reading_prefs').$type<Record<string, unknown>>().notNull().default({}),
   createdAt: ts('created_at').notNull().defaultNow(),
@@ -92,6 +94,10 @@ export const appSettings = pgTable('app_settings', {
   stripeProductId: text('stripe_product_id'),
   ttsProvider: text('tts_provider', { enum: ['off', 'azure'] }).notNull().default('off'),
   ttsRegion: text('tts_region'),
+  translateAccess: text('translate_access', { enum: ['off', 'staff', 'plus', 'everyone'] }).notNull().default('off'),
+  translateRegion: text('translate_region'),
+  features: jsonb('features').$type<Record<string, 'off' | 'staff' | 'plus' | 'everyone'>>().notNull().default({}),
+  aiAccess: text('ai_access', { enum: ['off', 'staff', 'plus', 'everyone'] }).notNull().default('off'),
   storageAlertAt: ts('storage_alert_at'),
   dailyJobAt: ts('daily_job_at'),
   /** Landing pricing words, checked by the API (workers/api/src/pricing.ts). Null: the built-in words. */
@@ -156,15 +162,23 @@ export const storageSources = pgTable('storage_sources', {
   createdAt: ts('created_at').notNull().defaultNow(),
 });
 
+export const BOOK_FORMATS = ['epub', 'pdf', 'cbz', 'mobi', 'azw3', 'fb2', 'm4b', 'mp3'] as const;
+
 export const books = pgTable('books', {
   id: uuid('id').primaryKey().defaultRandom(),
   ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   sourceId: uuid('source_id').notNull().references(() => storageSources.id),
   objectKey: text('object_key').notNull(),
-  format: text('format', { enum: ['epub', 'pdf'] }).notNull(),
+  format: text('format', { enum: BOOK_FORMATS }).notNull(),
   title: text('title').notNull(),
   authors: text('authors').notNull().default(''),
   language: text('language'),
+  series: text('series'),
+  seriesIndex: real('series_index'),
+  readingStatus: text('reading_status', { enum: ['to_read', 'reading', 'finished'] }),
+  finishedAt: ts('finished_at'),
+  /** KOReader's fingerprint of the file. */
+  fileHash: text('file_hash'),
   sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
   chunkSize: integer('chunk_size').notNull(),
   dekWrapped: bytea('dek_wrapped').notNull(),
@@ -173,9 +187,45 @@ export const books = pgTable('books', {
   coverType: text('cover_type'),
   status: text('status', { enum: ['uploading', 'ready'] }).notNull().default('uploading'),
   uploadId: text('upload_id'),
+  /** Got from an author (editions): the file is shared, and its key is wrapped for the edition. */
+  editionId: uuid('edition_id'),
+  /** The id the file's pieces were sealed with, when it isn't this row's. */
+  sealedAs: uuid('sealed_as'),
   parts: jsonb('parts').$type<{ n: number; etag: string }[]>().notNull().default([]),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
+});
+
+/** A book an author published: one file, which every reader's copy in books points at. */
+export const editions = pgTable('editions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  authorId: uuid('author_id').references(() => users.id, { onDelete: 'set null' }),
+  title: text('title').notNull(),
+  authors: text('authors').notNull().default(''),
+  language: text('language'),
+  format: text('format', { enum: BOOK_FORMATS }).notNull(),
+  sourceId: uuid('source_id').notNull().references(() => storageSources.id),
+  objectKey: text('object_key'),
+  sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
+  chunkSize: integer('chunk_size').notNull(),
+  dekWrapped: bytea('dek_wrapped').notNull(),
+  nonce: bytea('nonce').notNull(),
+  sealedAs: uuid('sealed_as').notNull(),
+  fileHash: text('file_hash'),
+  cover: bytea('cover'),
+  coverType: text('cover_type'),
+  open: boolean('open').notNull().default(true),
+  takenDownAt: ts('taken_down_at'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+export const claims = pgTable('claims', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  editionId: uuid('edition_id').notNull().references(() => editions.id, { onDelete: 'cascade' }),
+  codeHash: bytea('code_hash').notNull().unique(),
+  expiresAt: ts('expires_at').notNull(),
+  claimedAt: ts('claimed_at'),
+  claimedBy: uuid('claimed_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: ts('created_at').notNull().defaultNow(),
 });
 
 export const readingProgress = pgTable(
@@ -185,6 +235,7 @@ export const readingProgress = pgTable(
     bookId: uuid('book_id').notNull().references(() => books.id, { onDelete: 'cascade' }),
     locator: text('locator').notNull(),
     progress: real('progress').notNull(),
+    xpointer: text('xpointer'),
     device: text('device'),
     updatedAt: ts('updated_at').notNull().defaultNow(),
   },
@@ -204,6 +255,90 @@ export const annotations = pgTable('annotations', {
   progress: real('progress'),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
+});
+
+/** book_id has no foreign key: time read stays when the book is deleted. */
+export const readingDays = pgTable(
+  'reading_days',
+  {
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    day: date('day').notNull(),
+    bookId: uuid('book_id').notNull(),
+    seconds: integer('seconds').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.day, t.bookId] })],
+);
+
+export const audiobooks = pgTable('audiobooks', {
+  bookId: uuid('book_id').primaryKey().references(() => books.id, { onDelete: 'cascade' }),
+  ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  duration: real('duration').notNull(),
+  chapters: jsonb('chapters').$type<{ title: string; start: number }[]>().notNull().default([]),
+  ebookId: uuid('ebook_id').references(() => books.id, { onDelete: 'set null' }),
+});
+
+/** Who an organiser has invited to read with them, and which books each may read. */
+export const familyMembers = pgTable('family_members', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  email: citext('email').notNull(),
+  userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
+  expiresAt: ts('expires_at').notNull(),
+  joinedAt: ts('joined_at'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+export const familyShares = pgTable('family_shares', {
+  bookId: uuid('book_id').notNull().references(() => books.id, { onDelete: 'cascade' }),
+  memberId: uuid('member_id').notNull().references(() => familyMembers.id, { onDelete: 'cascade' }),
+  ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+}, (t) => [primaryKey({ columns: [t.memberId, t.bookId] })]);
+
+/** Book clubs: who reads along, with which copy, and what they share. */
+export const clubs = pgTable('clubs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  title: text('title').notNull(),
+  authors: text('authors').notNull().default(''),
+  codeHash: bytea('code_hash').unique(),
+  codeExpiresAt: ts('code_expires_at'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+export const clubMembers = pgTable('club_members', {
+  clubId: uuid('club_id').notNull().references(() => clubs.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  bookId: uuid('book_id').references(() => books.id, { onDelete: 'set null' }),
+  progress: real('progress').notNull().default(0),
+  joinedAt: ts('joined_at').notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.clubId, t.userId] })]);
+export const clubNotes = pgTable('club_notes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  clubId: uuid('club_id').notNull(),
+  userId: uuid('user_id').notNull(),
+  parentId: uuid('parent_id'),
+  quote: text('quote').notNull().default(''),
+  note: text('note').notNull().default(''),
+  label: text('label').notNull().default(''),
+  progress: real('progress').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+export const clubReports = pgTable('club_reports', {
+  noteId: uuid('note_id').notNull().references(() => clubNotes.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  createdAt: ts('created_at').notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.noteId, t.userId] })]);
+
+/** Saved words. `card` is ts-fsrs's state: only the API reads and writes it. */
+export const savedWords = pgTable('saved_words', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  bookId: uuid('book_id').references(() => books.id, { onDelete: 'set null' }),
+  word: text('word').notNull(),
+  meaning: text('meaning').notNull().default(''),
+  sentence: text('sentence').notNull().default(''),
+  language: text('language'),
+  due: ts('due').notNull().defaultNow(),
+  card: jsonb('card'),
+  createdAt: ts('created_at').notNull().defaultNow(),
 });
 
 export const collections = pgTable('collections', {
@@ -251,4 +386,66 @@ export const ttsUsage = pgTable(
     characters: integer('characters').notNull().default(0),
   },
   (t) => [primaryKey({ columns: [t.userId, t.month] })],
+);
+
+export const connections = pgTable(
+  'connections',
+  {
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['readwise', 'notion'] }).notNull(),
+    secretEnc: bytea('secret_enc').notNull(),
+    target: text('target'),
+    targetName: text('target_name'),
+    status: text('status', { enum: ['ok', 'failing'] }).notNull().default('ok'),
+    message: text('message'),
+    sentAt: ts('sent_at'),
+    busyUntil: ts('busy_until'),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.kind] })],
+);
+
+export const connectionItems = pgTable(
+  'connection_items',
+  {
+    userId: uuid('user_id').notNull(),
+    kind: text('kind', { enum: ['readwise', 'notion'] }).notNull(),
+    itemId: uuid('item_id').notNull(),
+    remoteId: text('remote_id'),
+    version: ts('version').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.kind, t.itemId] })],
+);
+
+export const catalogues = pgTable('catalogues', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  url: text('url').notNull(),
+  username: text('username'),
+  secretEnc: bytea('secret_enc'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+export const koreaderLinks = pgTable('koreader_links', {
+  userId: uuid('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  username: text('username').notNull(),
+  keyHash: text('key_hash').notNull(),
+  device: text('device'),
+  seenAt: ts('seen_at'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+export const koreaderProgress = pgTable(
+  'koreader_progress',
+  {
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    document: text('document').notNull(),
+    progress: text('progress').notNull(),
+    percentage: real('percentage').notNull(),
+    device: text('device').notNull().default(''),
+    deviceId: text('device_id').notNull().default(''),
+    updatedAt: ts('updated_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.document] })],
 );

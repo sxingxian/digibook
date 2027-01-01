@@ -1,6 +1,8 @@
 import { api, ApiError, authClient, formatDateTime, ThemeSwitch, Working, type Theme } from '@digibook/ui';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type { Me } from '../App';
+import { ConnectionsPanel } from '../components/ConnectionsPanel';
+import { FamilyPanel } from '../components/FamilyPanel';
 import { StoragePanel } from '../components/StoragePanel';
 import { Lines } from '../components/Waiting';
 import { BackIcon } from '../icons';
@@ -9,8 +11,9 @@ import { clearOffline } from '../lib/offline';
 import { useInstall, type InstallState } from '../lib/pwa';
 import { setCoverColor } from '../lib/room';
 import { nikoAsked, showNiko } from '../lib/superior-niko';
+import { PublishPanel } from './Publish';
 import { link, useHash } from '../router';
-import { FONTS, PageColours, READING_DEFAULTS, type ReadingPrefs } from './EpubReader';
+import { FlowPicker, FontPicker, FONTS, LayoutRows, PageColours, READING_DEFAULTS, type ReadingPrefs } from '../components/TextPanel';
 
 interface Passkey {
   id: string;
@@ -18,14 +21,17 @@ interface Passkey {
   createdAt: string | Date;
 }
 
-type Section = 'plan' | 'appearance' | 'reading' | 'account' | 'security' | 'storage' | 'data';
+type Section = 'plan' | 'appearance' | 'reading' | 'account' | 'family' | 'security' | 'storage' | 'connections' | 'publishing' | 'data';
 const SECTIONS: [Section, string][] = [
   ['plan', 'Plan'],
   ['appearance', 'Appearance'],
   ['reading', 'Reading'],
   ['account', 'Account'],
+  ['family', 'Family'],
   ['security', 'Sign-in and security'],
   ['storage', 'Storage'],
+  ['connections', 'Connections'],
+  ['publishing', 'Publishing'],
   ['data', 'Your data'],
 ];
 
@@ -46,7 +52,8 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
   const [deleting, setDeleting] = useState(false);
   // The address picks the section, so emails and Stripe can link to one. A phone without one shows the list.
   const hash = useHash();
-  const open = hash === 'superior-niko' ? 'data' : SECTIONS.find(([id]) => id === hash)?.[0];
+  const sections = SECTIONS.filter(([id]) => (id === 'family' ? me.family || me.features?.includes('family') : id !== 'publishing' || me.author));
+  const open = hash === 'superior-niko' ? 'data' : sections.find(([id]) => id === hash)?.[0];
   const section = open ?? 'plan';
 
   const say = (msg: string) => {
@@ -99,8 +106,11 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
     appearance: me.readingPrefs.coverColor === false ? 'Plain light or dark' : 'Colour from cover',
     reading: `${FONTS[prefs.font]} font, ${prefs.size} px`,
     account: me.name || me.email,
+    family: me.invited ? 'You have an invitation' : 'Share books with people at home',
     security: sessions.length ? `${sessions.length} ${sessions.length === 1 ? 'device' : 'devices'} signed in` : 'Passkeys and devices',
     storage: 'Where your books are kept',
+    connections: 'Readwise, Notion, catalogues, KOReader',
+    publishing: 'Your books, for your readers',
     data: 'Export and delete',
   };
 
@@ -108,7 +118,7 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
     <main className="scroll set" data-list={!open}>
       <nav aria-label="Settings sections">
         <h1>Settings</h1>
-        {SECTIONS.map(([id, label]) => (
+        {sections.map(([id, label]) => (
           <a key={id} href={`#${id}`} aria-current={id === section ? 'true' : undefined}>
             <b>{label}</b>
             <span>{now[id]}</span>
@@ -154,6 +164,7 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
             </form>
           </section>
         )}
+        {section === 'family' && <FamilyPanel me={me} say={say} onChanged={onChanged} />}
         {section === 'security' && (
           <section aria-labelledby="s-sec">
             <h2 id="s-sec">Sign-in and security</h2>
@@ -214,6 +225,8 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
           </section>
         )}
         {section === 'storage' && <StoragePanel say={say} />}
+        {section === 'connections' && <ConnectionsPanel say={say} onChanged={(sends) => sends !== me.sends && onChanged({ ...me, sends })} />}
+        {section === 'publishing' && <PublishPanel />}
         {section === 'data' && (
           <section aria-labelledby="s-data">
             <h2 id="s-data">Your data</h2>
@@ -234,7 +247,7 @@ export function Settings({ me, onTheme, onChanged }: { me: Me; onTheme: (t: Them
             <div className="li">
               <div className="tx">
                 <p>Account export</p>
-                <span>Your account, books list, reading positions, highlights and collections as JSON. Download book files from each book's details.</span>
+                <span>Your account, books list, reading positions, highlights and tags as JSON. Download book files from each book's details.</span>
               </div>
               <a className="btn line" href="/api/me/export" download>
                 Export
@@ -367,7 +380,7 @@ function PlanPanel({ plan: initial, say }: { plan: PlanState | null; say: (m: st
                   : plan!.currentPeriodEnd
                     ? `Renews on ${new Date(plan!.currentPeriodEnd).toLocaleDateString()}.`
                     : 'Active.'
-              : 'Read DRM-free EPUB and PDF from your own storage, with device voices.'}
+              : 'Read DRM-free books and comics from your own storage, with device voices.'}
           </span>
         </div>
         {plan?.hasCustomer && (
@@ -416,7 +429,7 @@ function ReadingPanel({ me, onChanged, say }: { me: Me; onChanged: (m: Me) => vo
     <section aria-labelledby="s-read">
       <h2 id="s-read">Reading defaults</h2>
       <p className="meta" style={{ marginTop: 0 }}>
-        Used for every EPUB on every device. Changes made in a book are saved here too.
+        Used for every book with flowing text, on every device. Changes made in a book are saved here too.
       </p>
       <div className="field">
         <span className="lbl">Page colour</span>
@@ -427,26 +440,14 @@ function ReadingPanel({ me, onChanged, say }: { me: Me; onChanged: (m: Me) => vo
         <input id="rd-size" type="range" min={14} max={30} step={1} value={prefs.size} onChange={(e) => void set({ size: Number(e.target.value) })} />
       </div>
       <div className="field">
-        <span className="lbl">Font</span>
-        <div className="seg" role="group" aria-label="Font">
-          {(['book', 'literata', 'inter'] as const).map((f) => (
-            <button key={f} type="button" aria-pressed={prefs.font === f} onClick={() => void set({ font: f })}>
-              {FONTS[f]}
-            </button>
-          ))}
-        </div>
+        <label htmlFor="rd-font">Font</label>
+        <FontPicker id="rd-font" value={prefs.font} onPick={(font) => void set({ font })} />
       </div>
       <div className="field">
         <span className="lbl">Layout</span>
-        <div className="seg" role="group" aria-label="Layout">
-          <button type="button" aria-pressed={prefs.flow === 'paginated'} onClick={() => void set({ flow: 'paginated' })}>
-            Pages
-          </button>
-          <button type="button" aria-pressed={prefs.flow === 'scrolled'} onClick={() => void set({ flow: 'scrolled' })}>
-            Scroll
-          </button>
-        </div>
+        <FlowPicker value={prefs.flow} set={(p) => void set(p)} />
       </div>
+      <LayoutRows prefs={prefs} set={(p) => void set(p)} />
     </section>
   );
 }
@@ -478,7 +479,7 @@ function DeleteAccount({ email, onClose }: { email: string; onClose: () => void 
       <form className="panel" role="dialog" aria-modal="true" aria-labelledby="da-h" onSubmit={submit}>
         <h2 id="da-h">Delete your account</h2>
         <p className="meta">
-          This deletes every book and its file, your highlights, collections and reading positions, and cancels Plus. Files on your own storage are removed too, as far as one
+          This deletes every book and its file, your highlights, tags and reading positions, and cancels Plus. Files on your own storage are removed too, as far as one
           request allows; any left there can't be opened without your account. Download anything you want to keep first.
         </p>
         <div className="field">

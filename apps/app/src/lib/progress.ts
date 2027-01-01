@@ -8,7 +8,7 @@ const DEBOUNCE_MS = 10_000;
  * the page is hidden (switching apps, locking the phone), so the next device opens on the same page.
  */
 export function useProgressSaver(bookId: string) {
-  const pending = useRef<{ locator: string; progress: number } | null>(null);
+  const pending = useRef<{ locator: string; progress: number; xpointer?: string } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const flush = useCallback(
@@ -17,7 +17,7 @@ export function useProgressSaver(bookId: string) {
       timer.current = null;
       const p = pending.current;
       pending.current = null;
-      if (p) void saveProgress(bookId, p.locator, p.progress, keepalive);
+      if (p) void saveProgress(bookId, p.locator, p.progress, keepalive, p.xpointer);
     },
     [bookId],
   );
@@ -35,9 +35,9 @@ export function useProgressSaver(bookId: string) {
   }, [flush]);
 
   return useCallback(
-    (locator: string | undefined, progress: number | undefined) => {
+    (locator: string | undefined, progress: number | undefined, xpointer?: string | null) => {
       if (!locator || progress === undefined || !Number.isFinite(progress)) return;
-      pending.current = { locator, progress };
+      pending.current = { locator, progress, xpointer: xpointer?.slice(0, 1000) };
       timer.current ??= setTimeout(() => flush(), DEBOUNCE_MS);
     },
     [flush],

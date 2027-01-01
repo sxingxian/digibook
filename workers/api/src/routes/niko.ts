@@ -2,7 +2,7 @@ import { annotations, books, readingProgress } from '@digibook/db';
 import { and, desc, eq, gt, sql } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import { asUser } from '../db';
+import { asReader } from '../db';
 import type { Env } from '../env';
 import { fail, type AppEnv } from '../http';
 
@@ -101,7 +101,7 @@ const FINISHED = 0.995; // as the Library page has it
 
 async function reading(c: C, userId: string, name: string): Promise<{ say: string; rows: [string, string][]; /** What Superior Niko may offer next, by a name it knows. */ next?: 'library' }> {
   // shortcut: looks at the 200 books opened last; search by title in SQL when someone has opened more.
-  const opened = await asUser(c.get('db'), userId, (tx) =>
+  const opened = await asReader(c.get('db'), userId, (tx) =>
     tx
       .select({ title: books.title, authors: books.authors, progress: readingProgress.progress })
       .from(readingProgress)
@@ -130,7 +130,7 @@ const short = (s: string) => (s.length > 200 ? `${s.slice(0, 200).trimEnd()}…`
 /** The highlights and notes made last, in one book or all of them. */
 async function notes(c: C, userId: string, name: string): Promise<{ say: string; rows: [string, string][] }> {
   const want = plain(name);
-  const made = await asUser(c.get('db'), userId, (tx) =>
+  const made = await asReader(c.get('db'), userId, (tx) =>
     tx
       .select({ title: books.title, quote: annotations.quote, note: annotations.note, n: sql<number>`count(*) over ()::int` })
       .from(annotations)

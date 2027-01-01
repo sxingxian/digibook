@@ -4,14 +4,16 @@ import type { Me } from '../App';
 import { Progress, Ribbon } from '../components/Bits';
 import { Cover } from '../components/Cover';
 import { Shapes } from '../components/Waiting';
-import { HeadphonesIcon, KeyIcon } from '../icons';
-import { cachedBooks, finished, listBooks, type Book } from '../lib/books';
+import { ForwardIcon, HeadphonesIcon, KeyIcon } from '../icons';
+import { cachedBooks, finished, listBooks, statusOf, type Book } from '../lib/books';
+import { inPages, isAudio } from '../lib/formats';
+import { dayOf, getTime, runs, type Days } from '../lib/clock';
 import { placeOf } from '../lib/place';
 import { setRoom } from '../lib/room';
 import { link } from '../router';
 
 const STRIP = 8;
-const started = (b: Book) => (b.progress ?? 0) > 0 && !finished(b);
+const started = (b: Book) => statusOf(b) === 'reading';
 
 /** What this device read a moment ago, or offline, counts before the server has heard of it. */
 function withPlace(b: Book): Book {
@@ -29,6 +31,8 @@ function onTheTable(books: Book[]): Book[] {
   return (next.length ? next : newest).slice(0, STRIP);
 }
 
+const COUNT = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
+export const inARow = (n: number) => (n === 1 ? 'One day' : `${COUNT[n] ?? n} days in a row`);
 export const minutes = (m: number) => (m < 60 ? `${Math.max(1, Math.round(m))} min` : `${Math.floor(m / 60)} h ${Math.round(m % 60)} min`);
 
 /** The first screen: the book you are reading, open at the line you left, in its cover's colours. */
@@ -81,8 +85,27 @@ export function Reading({ me }: { me: Me }) {
           {books.length === 1 ? 'Your library' : `All ${books.length} books`}
         </a>
       </section>
+      <Habit on={me.readingPrefs.clock !== false} />
       <PasskeyPrompt />
     </main>
+  );
+}
+
+/** Days in a row and today's minutes, and the way to the rest. Nothing until there is something to say. */
+function Habit({ on }: { on: boolean }) {
+  const [days, setDays] = useState<Days['days']>([]);
+  useEffect(() => void (on && getTime().then((d) => setDays(d.days), () => {})), [on]);
+  const today = dayOf(new Date());
+  const run = runs(days, today).now;
+  const now = days.find((d) => d.day === today)?.seconds ?? 0;
+  if (!on || !days.length) return null;
+  const said = [run > 1 ? inARow(run) : '', now >= 60 ? `${minutes(now / 60)} today` : ''].filter(Boolean).join(', ');
+  return (
+    <a className="habit" href="/habits" onClick={link}>
+      <Ribbon />
+      {said || 'Your reading'}
+      <ForwardIcon />
+    </a>
   );
 }
 
@@ -90,8 +113,8 @@ export function Reading({ me }: { me: Me }) {
 function Open({ book }: { book: Book }) {
   const place = placeOf(book);
   const progress = book.progress ?? 0;
-  const reading = progress > 0 && progress < 0.995;
-  const page = book.format === 'pdf' && book.locator ? `Page ${book.locator}` : '';
+  const reading = progress > 0 && !finished(book);
+  const page = inPages(book.format) && book.locator ? `Page ${book.locator}` : '';
   const facts = [place?.label || page || book.authors, reading ? `${Math.round(progress * 100)}% read` : ''].filter(Boolean);
   return (
     <section className="open">
@@ -113,12 +136,14 @@ function Open({ book }: { book: Book }) {
       )}
       <div className="do">
         <a className="btn pri big" href={`/read/${book.id}`} onClick={link}>
-          {reading ? 'Continue reading' : 'Start reading'}
+          {`${reading ? 'Continue' : 'Start'} ${isAudio(book.format) ? 'listening' : 'reading'}`}
         </a>
-        <a className="btn big line" href={`/read/${book.id}?listen`} onClick={link} aria-label="Listen">
-          <HeadphonesIcon />
-          <span className="lbl">Listen</span>
-        </a>
+        {!isAudio(book.format) && (
+          <a className="btn big line" href={`/read/${book.id}?listen`} onClick={link} aria-label="Listen">
+            <HeadphonesIcon />
+            <span className="lbl">Listen</span>
+          </a>
+        )}
         {place?.left ? <span className="sub">{minutes(place.left)} left in book</span> : null}
       </div>
     </section>
@@ -137,7 +162,7 @@ function Welcome({ name }: { name: string }) {
           <a className="btn pri big" href="/upload" onClick={link}>
             Add a book
           </a>
-          <span className="sub">EPUB or PDF</span>
+          <span className="sub">EPUB, PDF, comics and more</span>
         </div>
       </section>
       <PasskeyPrompt />

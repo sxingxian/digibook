@@ -6,6 +6,7 @@ import { audit } from '../audit';
 import { sealSecret } from '../crypto';
 import { asUser } from '../db';
 import { fail, type AppEnv } from '../http';
+import { publicHost } from '../outbound';
 import { driverFor, s3Driver, StorageError, testDriver } from '../storage';
 import { hostedAccess } from '../plan';
 
@@ -33,8 +34,8 @@ storageRoutes.get('/', async (c) => {
         bucket: storageSources.bucket,
         status: storageSources.status,
         lastCheckAt: storageSources.lastCheckAt,
-        books: sql<number>`(select count(*)::int from books b where b.source_id = "storage_sources"."id" and b.status = 'ready')`,
-        bytes: sql<number>`(select coalesce(sum(b.size_bytes), 0)::float8 from books b where b.source_id = "storage_sources"."id" and b.status = 'ready')`,
+        books: sql<number>`(select count(*)::int from books b where b.source_id = "storage_sources"."id" and b.status = 'ready' and b.edition_id is null)`,
+        bytes: sql<number>`(select coalesce(sum(b.size_bytes), 0)::float8 from books b where b.source_id = "storage_sources"."id" and b.status = 'ready' and b.edition_id is null)`,
       })
       .from(storageSources)
       .orderBy(sql`${storageSources.ownerId} is not null`, storageSources.createdAt);
@@ -55,10 +56,8 @@ export function endpointOk(raw: string): string | null {
   } catch {
     return null;
   }
-  const host = u.hostname.toLowerCase();
   if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash || (u.pathname !== '/' && u.pathname !== '')) return null;
-  if (!host.includes('.') || /^[\d.]+$/.test(host) || host.startsWith('[') || host.endsWith('.local') || host.endsWith('.internal') || host === 'localhost') return null;
-  if (host === 'midnightpoetry.studio' || host.endsWith('.midnightpoetry.studio')) return null;
+  if (!publicHost(u.hostname)) return null;
   return u.origin;
 }
 

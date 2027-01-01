@@ -1,11 +1,14 @@
-import { annotations, books, collectionBooks, collections, readingProgress, sessions, storageSources, subscriptions, users } from '@digibook/db';
-import { and, desc, eq } from 'drizzle-orm';
+import { annotations, books, catalogues, clubMembers, clubNotes, collectionBooks, collections, connections, familyMembers, readingDays, readingProgress, savedWords, sessions, storageSources, subscriptions, users } from '@digibook/db';
+import { and, desc, eq, gt, isNull, or, isNotNull } from 'drizzle-orm';
+import { forgetEditions, isAuthor } from './editions';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { audit } from '../audit';
-import { asUser } from '../db';
+import { asSystem, asUser } from '../db';
 import { fail, type AppEnv } from '../http';
 import { planFor, subscriptionActive } from '../plan';
+import { featuresFor } from '../features';
+import { toolsFor } from './help';
 import { isFresh } from '../policy';
 import { driverFor } from '../storage';
 import { stripe, StripeError } from '../stripe';
@@ -22,7 +25,21 @@ meRoutes.get('/', async (c) => {
     .limit(1);
   if (!user) fail(401, 'signed_out', 'Please sign in.');
   const plan = c.get('surface') === 'app' ? await planFor(db, user) : null;
-  return c.json({ user, plan });
+  // Highlights go to Readwise or Notion when the app opens and a book closes, so it needs to know whether to ask.
+  const sends = c.get('surface') === 'app' && (await asUser(db, user.id, (tx) => tx.select({ kind: connections.kind }).from(connections).limit(1))).length > 0;
+  const { translate, ai } = plan ? await toolsFor(c, user.role, plan) : { translate: false, ai: false };
+  const features = plan ? await featuresFor(c, user.role, plan) : [];
+  // In a family, or invited to one: the app shows the family page whoever organises it.
+  const family = plan
+    ? await asSystem(db, (tx) =>
+        tx.select({ ownerId: familyMembers.ownerId, userId: familyMembers.userId }).from(familyMembers).where(or(eq(familyMembers.ownerId, user.id), eq(familyMembers.userId, user.id), and(eq(familyMembers.email, user.email), isNull(familyMembers.userId), gt(familyMembers.expiresAt, new Date())))),
+      )
+    : [];
+  const invited = family.length > 0 && family.every((f) => !f.userId && f.ownerId !== user.id);
+  // In a club someone else started: the app shows clubs, whoever may start one.
+  const clubs = plan ? (await asUser(db, user.id, (tx) => tx.select({ id: clubMembers.clubId }).from(clubMembers).where(eq(clubMembers.userId, user.id)).limit(1))).length > 0 : false;
+  const author = features.includes('authors') && (await isAuthor(c));
+  return c.json({ user: { ...user, sends, tools: { translate, ai }, features, clubs, author, family: family.length > 0, invited }, plan });
 });
 
 /** Reading defaults for the EPUB reader. Only known keys with sane values are kept. */
@@ -31,10 +48,18 @@ const readingPrefs = z
     theme: z.enum(['cover', 'paper', 'sepia', 'night', 'black']),
     size: z.number().int().min(12).max(36),
     spacing: z.number().min(1).max(2.5),
-    font: z.enum(['book', 'literata', 'inter']),
+    font: z.enum(['book', 'literata', 'garamond', 'source', 'inter', 'atkinson']),
     flow: z.enum(['paginated', 'scrolled']),
+    /** Space beside the text, as a share of the page. */
+    margin: z.number().int().min(2).max(24),
+    justify: z.boolean(),
+    hyphens: z.boolean(),
+    /** Keep the screen on while a book is open. */
+    awake: z.boolean(),
     /** The app takes its colours from the cover of the book being read. */
     coverColor: z.boolean(),
+    /** Count time spent reading. Missing: yes. */
+    clock: z.boolean(),
   })
   .partial()
   .strict();
@@ -87,12 +112,17 @@ meRoutes.get('/export', async (c) => {
   const [account] = await db.select({ email: users.email, name: users.name, theme: users.theme, readingPrefs: users.readingPrefs, createdAt: users.createdAt }).from(users).where(eq(users.id, me.id));
   const data = await asUser(db, me.id, async (tx) => ({
     books: await tx
-      .select({ id: books.id, title: books.title, authors: books.authors, format: books.format, language: books.language, sizeBytes: books.sizeBytes, addedAt: books.createdAt, storage: storageSources.name, position: readingProgress.locator, progress: readingProgress.progress })
+      .select({ id: books.id, title: books.title, authors: books.authors, format: books.format, language: books.language, series: books.series, seriesIndex: books.seriesIndex, readingStatus: books.readingStatus, sizeBytes: books.sizeBytes, addedAt: books.createdAt, storage: storageSources.name, position: readingProgress.locator, progress: readingProgress.progress })
       .from(books)
       .innerJoin(storageSources, eq(storageSources.id, books.sourceId))
       .leftJoin(readingProgress, and(eq(readingProgress.bookId, books.id), eq(readingProgress.userId, me.id)))
       .where(eq(books.status, 'ready')),
     notes: await tx.select().from(annotations),
+    readingTime: await tx.select({ day: readingDays.day, bookId: readingDays.bookId, seconds: readingDays.seconds }).from(readingDays),
+    clubNotes: await tx.select({ clubId: clubNotes.clubId, quote: clubNotes.quote, note: clubNotes.note, label: clubNotes.label, createdAt: clubNotes.createdAt }).from(clubNotes).where(eq(clubNotes.userId, me.id)),
+    words: await tx.select({ word: savedWords.word, meaning: savedWords.meaning, sentence: savedWords.sentence, language: savedWords.language, bookId: savedWords.bookId, due: savedWords.due, savedAt: savedWords.createdAt }).from(savedWords),
+    catalogues: await tx.select({ name: catalogues.name, url: catalogues.url }).from(catalogues),
+    connections: await tx.select({ kind: connections.kind, since: connections.createdAt }).from(connections),
     collections: await tx.select({ id: collections.id, name: collections.name }).from(collections),
     collectionBooks: await tx.select({ collectionId: collectionBooks.collectionId, bookId: collectionBooks.bookId }).from(collectionBooks),
   }));
@@ -130,7 +160,7 @@ meRoutes.post('/delete', async (c) => {
   }
 
   const files = await asUser(db, me.user.id, (tx) =>
-    tx.select({ key: books.objectKey, uploadId: books.uploadId, source: storageSources }).from(books).innerJoin(storageSources, eq(storageSources.id, books.sourceId)),
+    tx.select({ key: books.objectKey, uploadId: books.uploadId, source: storageSources }).from(books).innerJoin(storageSources, eq(storageSources.id, books.sourceId)).where(or(isNull(books.editionId), isNotNull(books.uploadId))),
   );
   const hosted = files.filter((f) => f.source.kind === 'r2');
   for (let i = 0; i < hosted.length; i += 1000) await c.env.BOOKS.delete(hosted.slice(i, i + 1000).map((f) => f.key));
@@ -149,6 +179,12 @@ meRoutes.post('/delete', async (c) => {
     }
   }
 
+  // Published books that readers have stay, without a name. The ones nobody else has go, once the author's own copies have.
+  const published = await asSystem(db, async (tx) => {
+    await tx.delete(books).where(and(eq(books.ownerId, me.user.id), isNotNull(books.editionId)));
+    return forgetEditions(tx, me.user.id);
+  });
+  if (published.length) await c.env.BOOKS.delete(published);
   await db.delete(users).where(eq(users.id, me.user.id));
   await audit(db, c.env, c.req.raw, { id: me.user.id, role: me.user.role }, 'account.delete', {
     targetType: 'user',

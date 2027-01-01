@@ -80,3 +80,25 @@ export const ThemeIcon = () => (
   </svg>
 );
 export const TrashIcon = icon('M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3');
+export const CopyIcon = icon('M9 9h11v11H9zM5 15H4V4h11v1');
+/** Lines of text up to a ribbon: what has been read. */
+export const SoFarIcon = icon('M4 5h16M4 10h16M4 15h7M15 14h5v7l-2.5-2-2.5 2z');
+export const TranslateIcon = icon('M4 6h9M8.5 4v2M11 6c-1 4-3.5 6.5-7 8M6 9c1 2.5 3 4 5.5 5M12.5 20l4-9 4 9M14 17h5');
+export const DictionaryIcon = icon('M5 5a2 2 0 0 1 2-2h12v15H7a2 2 0 0 0-2 2zM5 20a2 2 0 0 0 2 2h12v-4M9 8h6M9 12h4');
+export const PencilIcon = icon('M4 20l1-4L16 5l3 3L8 19zM14 7l3 3');
+export const SortIcon = icon('M4 6h9M4 12h7M4 18h5M17 5v14m0 0 3.5-3.5M17 19l-3.5-3.5');
+export const ReturnIcon = icon('M9 14 4 9l5-5M4 9h10a6 6 0 0 1 6 6v4');
+export const ScrollIcon = icon('M6 8h12v8H6zM6 4h12M6 20h12');
+export const SpeakerIcon = icon('M5 10v4h3l5 4V6L8 10zM16 9.5a4 4 0 0 1 0 5M18.5 7a8 8 0 0 1 0 10');
+export const RewindIcon = icon('M4 5v4.5h4.5M4.6 9.2A8.5 8.5 0 1 1 3.5 13');
+export const AheadIcon = icon('M20 5v4.5h-4.5M19.4 9.2A8.5 8.5 0 1 0 20.5 13');
+export const SleepIcon = icon('M12 4a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17M12 8v5l3 2');
+export const FamilyIcon = icon('M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.6a3.5 3.5 0 0 1 0 5.8M17.5 14.4c2.4.7 4 2.7 4 5.6');
+export const FlagIcon = icon('M6 21V4M6 5h11l-2 4 2 4H6');
+export const SendIcon = icon('M12 19V5M6 11l6-6 6 6');
+export const ClubIcon = icon('M4 5h11v8H9l-3.5 3v-3H4zM18 9h2v8h-1.5v3L15 17h-4');
+export const CheckIcon = icon('m5 12.5 4.5 4.5L19 7.5');
+export const PageIcon = icon('M6 3h12v18H6z');
+export const TwoPagesIcon = icon('M4 4h16v16H4zM12 4v16');
+export const DownloadIcon = icon('M12 4v11m0 0-4-4m4 4 4-4M5 20h14');
+export const CropIcon = icon('M7 3v14h14M3 7h14v14');

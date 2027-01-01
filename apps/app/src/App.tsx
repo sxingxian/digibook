@@ -5,18 +5,33 @@ import { InstallBar } from './components/InstallBar';
 import { Starting } from './components/Waiting';
 import { LibraryIcon, PlusIcon, ReadingIcon, SearchIcon, SettingsIcon } from './icons';
 import type { PlanState } from './lib/library';
+import { flushNotes } from './lib/notes';
 import { flushProgress } from './lib/offline';
 import { clearPlaces } from './lib/place';
 import { useAppUpdated } from './lib/pwa';
 import { clearRoom, setCoverColor, setTheme } from './lib/room';
 import { nikoAsked } from './lib/superior-niko';
 import { go, link, usePath } from './router';
+import { Habits } from './views/Habits';
+import { Highlights } from './views/Highlights';
+import { clearTime, sendTime } from './lib/clock';
+import { sendQuietly } from './lib/connections';
+import { Catalogue } from './views/Catalogue';
+import { asked, keep } from './lib/asked';
+import { ClubView, Clubs, Join } from './views/Clubs';
+import { Claim, EditionView } from './views/Publish';
 import { Library } from './views/Library';
 import { Read } from './views/Read';
 import { Reading } from './views/Reading';
 import { Settings } from './views/Settings';
+import { Kindle } from './views/Kindle';
 import { Upload } from './views/Upload';
+import { Review, Words } from './views/Words';
 
+export interface Tools {
+  translate: boolean;
+  ai: boolean;
+}
 export interface Me {
   id: string;
   email: string;
@@ -25,6 +40,19 @@ export interface Me {
   theme: Theme;
   readingPrefs: Record<string, unknown>;
   plan: PlanState | null;
+  /** Highlights go on to Readwise or Notion. */
+  sends?: boolean;
+  /** Translation and AI help: switched on by an admin, for this reader. */
+  tools?: Tools;
+  /** New features an admin has opened for this reader (workers/api/src/features.ts). */
+  features?: string[];
+  /** In a family library, or invited to one that is still waiting for an answer. */
+  family?: boolean;
+  invited?: boolean;
+  /** In a book club. */
+  clubs?: boolean;
+  /** Staff let them publish books. */
+  author?: boolean;
 }
 
 /** The signed-in reader, kept so the library and offline books still open with no connection. */
@@ -63,6 +91,10 @@ export function App() {
   const { data: session, isPending, error, refetch } = authClient.useSession();
   const [me, setMeState] = useState<Me | null>(null);
   const online = useOnline();
+  const reading = /^\/read\/([0-9a-f-]{36})$/.exec(path)?.[1];
+  const from = /^\/upload\/from\/([0-9a-f-]{36})$/.exec(path)?.[1];
+  const club = /^\/club\/([0-9a-f-]{36})$/.exec(path)?.[1];
+  const edition = /^\/published\/([0-9a-f-]{36})$/.exec(path)?.[1];
   const updated = useAppUpdated();
   // A phone can say it is online with nothing getting through. Only an answer from the server means signed out; no answer
   // means the reader stays in, as when offline. Kept while a new try is on its way, so an open book is not closed.
@@ -90,6 +122,7 @@ export function App() {
         // Someone else signed in on this device: nothing of the last reader's books may show.
         if (cachedMe() && cachedMe()!.id !== user.id) {
           clearPlaces();
+          clearTime();
           clearRoom();
           localStorage.removeItem('db-books-cache');
         }
@@ -100,15 +133,22 @@ export function App() {
       .catch(() => setMeState(cachedMe()));
   }, [session?.session.id]);
 
-  // Reading positions saved while offline go up when the connection is back.
+  // Reading positions, highlights and bookmarks saved while offline go up when the connection is back. `me` is the
+  // server's answer to who is signed in, so one reader's changes never go up as another's.
   useEffect(() => {
-    if (online && session) void flushProgress();
-  }, [online, session?.session.id]);
+    if (!online || !session || me?.id !== session.user.id) return;
+    void flushProgress();
+    void flushNotes()
+      .catch(() => {})
+      .then(() => me?.sends && !reading && sendQuietly()); // On opening the app, and on closing a book.
+    void sendTime();
+  }, [online, session?.session.id, me?.id, me?.sends, reading]);
 
   useEffect(() => {
     if (isPending || offlineMe) return;
+    if (!session && location.hash && (path === '/join' || path === '/claim')) keep(path);
     if (!session && path !== '/sign-in') go(`/sign-in${location.search}`, true);
-    if (session && path === '/sign-in') go(nikoAsked() ? '/settings#superior-niko' : '/', true);
+    if (session && path === '/sign-in') go(asked() ?? nikoAsked() ? '/settings#superior-niko' : '/', true);
   }, [isPending, session, path, offlineMe]);
 
   const user = me ?? offlineMe;
@@ -137,8 +177,8 @@ export function App() {
     setMe({ ...user, theme });
     void api('/me', { method: 'PATCH', body: { theme } }).catch(() => {});
   };
-  const current = (href: string) => ((href === '/' ? !NAV.some((n) => n.href !== '/' && path.startsWith(n.href)) : path.startsWith(href)) ? 'page' : undefined);
-  const reading = /^\/read\/([0-9a-f-]{36})$/.exec(path)?.[1];
+  const spot = path.startsWith('/club/') ? '/library' : edition ? '/settings' : path;
+  const current = (href: string) => ((href === '/' ? !NAV.some((n) => n.href !== '/' && spot.startsWith(n.href)) : spot.startsWith(href)) ? 'page' : undefined);
 
   return (
     <div className="app">
@@ -169,8 +209,30 @@ export function App() {
         <Read id={reading} key={reading} me={user} onMe={setMe} onTheme={changeTheme} />
       ) : path.startsWith('/settings') ? (
         <Settings me={user} onTheme={changeTheme} onChanged={setMe} />
+      ) : from ? (
+        <Catalogue id={from} key={from} />
+      ) : path === '/upload/kindle' && user.features?.includes('kindle') ? (
+        <Kindle me={user} />
       ) : path.startsWith('/upload') ? (
-        <Upload />
+        <Upload me={user} />
+      ) : path === '/library/highlights' ? (
+        <Highlights me={user} />
+      ) : path === '/library/words' && user.features?.includes('words') ? (
+        <Words me={user} />
+      ) : path === '/library/words/review' && user.features?.includes('words') ? (
+        <Review />
+      ) : path === '/library/clubs' ? (
+        <Clubs me={user} onChanged={setMe} />
+      ) : club ? (
+        <ClubView id={club} key={club} />
+      ) : edition ? (
+        <EditionView id={edition} key={edition} />
+      ) : path === '/claim' ? (
+        <Claim />
+      ) : path === '/join' ? (
+        <Join me={user} onChanged={setMe} />
+      ) : path === '/habits' ? (
+        <Habits me={user} onChanged={setMe} />
       ) : path.startsWith('/library') ? (
         <Library me={user} />
       ) : (
@@ -184,7 +246,15 @@ export function App() {
           </button>
         </div>
       )}
-      {path === '/' && !updated && <InstallBar />}
+      {user.invited && !updated && !reading && !path.startsWith('/settings') && (
+        <div className="toast update" role="status">
+          You are invited to a family library.
+          <a href="/settings#family" onClick={link}>
+            See it
+          </a>
+        </div>
+      )}
+      {path === '/' && !updated && !user.invited && <InstallBar />}
       {!reading && (
         <nav className="tabbar" aria-label="Main">
           {NAV.map((n) => (

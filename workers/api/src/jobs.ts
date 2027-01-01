@@ -1,3 +1,4 @@
+import { dropDraft } from './routes/editions';
 import { appSettings, books, connect, stripeEvents, storageSources, users } from '@digibook/db';
 import { and, asc, eq, inArray, isNotNull, lt, or, isNull, sql } from 'drizzle-orm';
 import { audit } from './audit';
@@ -61,7 +62,7 @@ export async function daily(env: Env): Promise<void> {
     );
     for (const { book, source } of stale) {
       if (book.uploadId) await (await driverFor(env, source)).abort(book.objectKey, book.uploadId).catch(() => {});
-      await asSystem(db, (tx) => tx.delete(books).where(eq(books.id, book.id)));
+      await asSystem(db, async (tx) => (await tx.delete(books).where(eq(books.id, book.id)), await dropDraft(tx, book)));
     }
     log.staleUploads = stale.length;
 

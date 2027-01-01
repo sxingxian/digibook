@@ -4,23 +4,27 @@ import type { Me } from '../App';
 import { Progress } from '../components/Bits';
 import { BookDialog } from '../components/BookDialog';
 import { Cover } from '../components/Cover';
+import { LibrarySwitch } from '../components/LibrarySwitch';
 import { CollectionsDialog } from '../components/CollectionsDialog';
 import { Shapes } from '../components/Waiting';
-import { MoreIcon, OfflineIcon, SearchIcon } from '../icons';
-import { cachedBooks, finished, listBooks, type Book } from '../lib/books';
+import { CheckIcon, CloseIcon, HeadphonesIcon, MoreIcon, OfflineIcon, SearchIcon, SortIcon } from '../icons';
+import { cachedBooks, finished, listBooks, seriesLine, STATUSES, statusOf, type Book, type Status } from '../lib/books';
+import { isAudio, type Format } from '../lib/formats';
 import { listCollections, type Collection } from '../lib/library';
 import { listOffline } from '../lib/offline';
+import { SORTS, sortBooks, type Sort } from '../lib/sort';
 import { link, useHash } from '../router';
 
-type Filter = 'all' | 'epub' | 'pdf' | 'reading' | 'finished';
-const FILTERS: [Filter, string][] = [
-  ['all', 'All'],
-  ['reading', 'In progress'],
-  ['finished', 'Finished'],
-  ['epub', 'EPUB'],
-  ['pdf', 'PDF'],
+const KINDS: [string, Format[]][] = [
+  ['EPUB', ['epub']],
+  ['PDF', ['pdf']],
+  ['Comics', ['cbz']],
+  ['Kindle', ['mobi', 'azw3']],
+  ['FB2', ['fb2']],
+  ['Audiobooks', ['m4b', 'mp3']],
 ];
-const state = (b: Book) => (finished(b) ? 'Finished' : b.progress ? `${Math.round(b.progress * 100)}% read` : 'Not started');
+type Filter = 'all' | 'family' | Status | (typeof KINDS)[number][0];
+const state = (b: Book) => ({ finished: 'Finished', reading: b.progress ? `${Math.round(b.progress * 100)}% ${isAudio(b.format) ? 'heard' : 'read'}` : 'Reading', to_read: 'To read' })[statusOf(b)];
 
 export function Library({ me }: { me: Me }) {
   const [books, setBooks] = useState<Book[] | null>(cachedBooks);
@@ -33,6 +37,8 @@ export function Library({ me }: { me: Me }) {
   const [details, setDetails] = useState<Book | null>(null);
   const [offline, setOffline] = useState<Map<string, number>>(new Map());
   const [view, setView] = useState<'grid' | 'list'>(() => (localStorage.getItem('db-shelf') === 'list' ? 'list' : 'grid'));
+  const [sort, setSort] = useState<Sort>(() => { const s = localStorage.getItem('db-sort'); return s && s in SORTS ? (s as Sort) : 'read'; });
+  const [sorting, setSorting] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const hash = useHash();
 
@@ -44,6 +50,7 @@ export function Library({ me }: { me: Me }) {
   }, [me.id]);
   useEffect(reload, [reload]);
   useEffect(() => localStorage.setItem('db-shelf', view), [view]);
+  useEffect(() => localStorage.setItem('db-sort', sort), [sort]);
   const any = Boolean(books?.length);
   useEffect(() => {
     if (hash === 'search') search.current?.focus();
@@ -52,17 +59,18 @@ export function Library({ me }: { me: Me }) {
   const shown = useMemo(() => {
     const needle = q.trim().toLowerCase();
     const inCol = col ? new Set(collections.find((c) => c.id === col)?.bookIds ?? []) : null;
-    return (books ?? []).filter(
+    const tagged = needle ? new Set(collections.filter((c) => c.name.toLowerCase().includes(needle)).flatMap((c) => c.bookIds)) : null;
+    const some = (books ?? []).filter(
       (b) =>
         (!inCol || inCol.has(b.id)) &&
-        (!needle || b.title.toLowerCase().includes(needle) || b.authors.toLowerCase().includes(needle)) &&
-        (filter === 'all' ||
-          (filter === 'epub' && b.format === 'epub') ||
-          (filter === 'pdf' && b.format === 'pdf') ||
-          (filter === 'reading' && (b.progress ?? 0) > 0 && !finished(b)) ||
-          (filter === 'finished' && finished(b))),
+        (!needle || [b.title, b.authors, b.series ?? ''].some((s) => s.toLowerCase().includes(needle)) || tagged?.has(b.id)) &&
+        (filter === 'all' || (filter === 'family' && Boolean(b.sharedBy)) || statusOf(b) === filter || Boolean(KINDS.find(([k]) => k === filter)?.[1].includes(b.format))),
     );
-  }, [books, q, filter, col, collections]);
+    return sortBooks(some, sort);
+  }, [books, q, filter, col, collections, sort]);
+
+  const kinds = KINDS.filter(([, f]) => books?.some((b) => f.includes(b.format)));
+  const filters: [Filter, string][] = [['all', 'All'], ...(books?.some((b) => b.sharedBy) ? [['family', 'Family'] as [Filter, string]] : []), ...STATUSES, ...(kinds.length > 1 ? kinds.map(([k]): [Filter, string] => [k, k]) : [])];
 
   const closeDetails = useCallback(() => {
     setDetails(null);
@@ -77,10 +85,16 @@ export function Library({ me }: { me: Me }) {
           <label className="search">
             <SearchIcon />
             <span className="sr">Search your library</span>
-            <input ref={search} type="search" placeholder="Search titles and authors" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input ref={search} type="search" placeholder="Search titles, authors, series, tags" value={q} onChange={(e) => setQ(e.target.value)} />
           </label>
         )}
+        {any && (
+          <button className="icon" type="button" aria-label={`Sort: ${SORTS[sort]}`} aria-haspopup="dialog" onClick={() => setSorting(true)}>
+            <SortIcon />
+          </button>
+        )}
       </div>
+      <LibrarySwitch on="books" me={me} />
       {books === null &&
         (error ? (
           <div className="again">
@@ -96,7 +110,7 @@ export function Library({ me }: { me: Me }) {
       {books?.length === 0 && (
         <div className="empty">
           <h2>Your shelf is ready</h2>
-          <p>Add EPUB and PDF books. Each one is encrypted on this device before it is stored, and opens on any device you sign in to.</p>
+          <p>Add your books and comics. Each one is encrypted on this device before it is stored, and opens on any device you sign in to.</p>
           <a className="btn pri big" href="/upload" onClick={link}>
             Add books
           </a>
@@ -107,7 +121,7 @@ export function Library({ me }: { me: Me }) {
         <>
           <div className="toolbar">
             <div className="chips" role="group" aria-label="Show">
-              {FILTERS.map(([f, label]) => (
+              {filters.map(([f, label]) => (
                 <button key={f} type="button" className="chip" aria-pressed={filter === f} onClick={() => setFilter(f)}>
                   {label}
                 </button>
@@ -119,7 +133,7 @@ export function Library({ me }: { me: Me }) {
                 </button>
               ))}
               <button type="button" className="chip ghost" onClick={() => setEditCols(true)}>
-                {collections.length ? 'Edit collections' : 'New collection'}
+                {collections.length ? 'Edit tags' : 'New tag'}
               </button>
             </div>
             <div className="seg" role="group" aria-label="Layout">
@@ -137,6 +151,12 @@ export function Library({ me }: { me: Me }) {
                 <a href={`/read/${b.id}`} onClick={link}>
                   <span className="cw">
                     <Cover book={b} />
+                    {isAudio(b.format) && (
+                      <span className="onbadge aud" title="Audiobook">
+                        <HeadphonesIcon />
+                        <span className="sr">Audiobook</span>
+                      </span>
+                    )}
                     {offline.has(b.id) && (
                       <span className="onbadge" title="Kept on this device">
                         <OfflineIcon />
@@ -146,7 +166,7 @@ export function Library({ me }: { me: Me }) {
                   </span>
                   <span className="tx">
                     <span className="t">{b.title}</span>
-                    <span className="a">{view === 'grid' && (b.progress ?? 0) > 0 ? state(b) : b.authors}</span>
+                    <span className="a">{sort === 'series' && b.series ? seriesLine(b) : view === 'grid' && statusOf(b) !== 'to_read' ? state(b) : b.authors}</span>
                   </span>
                   {view === 'list' && (
                     <>
@@ -166,9 +186,10 @@ export function Library({ me }: { me: Me }) {
               </li>
             ))}
           </ul>
-          {shown.length === 0 && <p className="meta">{col ? "No books in this collection yet. Add them from a book's details." : 'No books match.'}</p>}
+          {shown.length === 0 && <p className="meta">{col ? "No books with this tag yet. Give it to them in their details." : 'No books match.'}</p>}
         </>
       )}
+      {sorting && <SortSheet value={sort} onPick={(s) => (setSort(s), setSorting(false))} onClose={() => setSorting(false)} />}
       {editCols && (
         <CollectionsDialog
           collections={collections}
@@ -179,7 +200,35 @@ export function Library({ me }: { me: Me }) {
           onClose={() => setEditCols(false)}
         />
       )}
-      {details && <BookDialog book={{ ...details, size: details.sizeBytes }} userId={me.id} onClose={closeDetails} onSaved={() => {}} onDeleted={closeDetails} />}
+      {details && <BookDialog book={{ ...details, size: details.sizeBytes, audio: isAudio(details.format) ? { duration: details.duration ?? 0, ebookId: details.ebookId ?? null } : null }} userId={me.id} family={me.family || me.features?.includes('family')} onClose={closeDetails} onSaved={() => {}} onDeleted={closeDetails} />}
     </main>
+  );
+}
+
+function SortSheet({ value, onPick, onClose }: { value: Sort; onPick: (s: Sort) => void; onClose: () => void }) {
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    addEventListener('keydown', esc);
+    return () => removeEventListener('keydown', esc);
+  }, [onClose]);
+  return (
+    <div className="dialog low" role="presentation" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="panel" role="dialog" aria-modal="true" aria-labelledby="so-h">
+        <div className="sheethead">
+          <h2 id="so-h">Sort by</h2>
+          <button className="icon" type="button" aria-label="Close" onClick={onClose}>
+            <CloseIcon />
+          </button>
+        </div>
+        <div className="picks">
+          {(Object.keys(SORTS) as Sort[]).map((s) => (
+            <button key={s} type="button" aria-pressed={value === s} autoFocus={value === s} onClick={() => onPick(s)}>
+              {SORTS[s]}
+              {value === s && <CheckIcon />}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }

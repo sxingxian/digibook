@@ -1,33 +1,41 @@
 import { ApiError, formatBytes, Spin } from '@digibook/ui';
 import { useEffect, useRef, useState, type DragEvent } from 'react';
+import type { Me } from '../App';
 import { Progress, Ribbon } from '../components/Bits';
 import { Cover } from '../components/Cover';
 import { Lines } from '../components/Waiting';
 import { LockIcon } from '../icons';
-import { listSources, uploadBook, type Source } from '../lib/books';
-import { inspectBook, MAX_BOOK_BYTES } from '../lib/inspect';
+import { listBooks, listSources, uploadBook, type Source } from '../lib/books';
+import { listCatalogues, type Catalogue } from '../lib/connections';
+import { ACCEPT, ACCEPT_AUDIO, isAudio, OPENS, type Format } from '../lib/formats';
+import { isAudioFile } from '../lib/audio';
+import { bookFor } from '../lib/kindle';
+import { inspectBook, inspectParts, MAX_BOOK_BYTES } from '../lib/inspect';
 import { ofBytes } from '../lib/wait';
 import { link } from '../router';
 
 type State = 'waiting' | 'checking' | 'uploading' | 'saving' | 'added' | 'refused';
-interface Item {
+export interface Item {
   key: string;
   file: File;
+  /** The parts of one audiobook. */
+  parts?: File[];
   state: State;
   progress: number;
   message?: string;
   title?: string;
   bookId?: string;
-  format?: 'epub' | 'pdf';
+  format?: Format;
 }
 
 let seq = 0;
 
-export function Upload() {
+/** Where books go, and the ones being added right now, one after another. */
+export function useUploads(me: Me) {
+  const audio = me.features?.includes('audio') ?? false;
   const [sources, setSources] = useState<Source[] | null>(null);
   const [sourceId, setSourceId] = useState('');
   const [items, setItems] = useState<Item[]>([]);
-  const [over, setOver] = useState(false);
   const busy = useRef(false);
   const queue = useRef<Item[]>([]);
 
@@ -56,14 +64,18 @@ export function Upload() {
     while (queue.current.length) {
       const item = queue.current.shift()!;
       patch(item.key, { state: 'checking' });
-      const result = await inspectBook(item.file);
+      const heard = Boolean(item.parts) || isAudioFile(item.file);
+      const result = heard && !audio ? { ok: false as const, reason: 'Audiobooks are not available on your account yet.' } : item.parts ? await inspectParts(item.parts) : await inspectBook(item.file);
       if (!result.ok) {
         patch(item.key, { state: 'refused', message: result.reason });
         continue;
       }
       patch(item.key, { state: 'uploading', title: result.title, format: result.format });
       try {
-        const id = await uploadBook(item.file, result, target, (f) => patch(item.key, f < 1 ? { progress: f } : { progress: 1, state: 'saving' }));
+        // It goes with the ebook of the same title, when there is one.
+        const ebook = result.audio && bookFor(result, (await listBooks().catch(() => [])).filter((b) => !isAudio(b.format)));
+        const id = await uploadBook(result.file ?? item.file, result.audio ? { ...result, audio: { ...result.audio, ebookId: ebook?.id ?? null } } : result, target, (f) => patch(item.key, f < 1 ? { progress: f } : { progress: 1, state: 'saving' }));
+        if (result.audio) void listBooks().catch(() => {}); // The ebook's headphones open this from now on.
         patch(item.key, { state: 'added', bookId: id, progress: 1 });
       } catch (err) {
         patch(item.key, { state: 'refused', message: err instanceof ApiError ? err.message : 'The upload failed. Check your connection and try again.' });
@@ -74,11 +86,26 @@ export function Upload() {
 
   function add(files: FileList | File[]) {
     if (!sourceId) return;
-    const next = [...files].map((file) => ({ key: `f${++seq}`, file, state: 'waiting' as State, progress: 0 }));
+    const all = [...files];
+    // MP3s picked together are the parts of one audiobook.
+    const parts = all.filter((f) => /\.mp3$/i.test(f.name));
+    const single = parts.length > 1 ? all.filter((f) => !parts.includes(f)) : all;
+    const item = (file: File, parts?: File[]): Item => ({ key: `f${++seq}`, file, parts, state: 'waiting', progress: 0 });
+    const next = [...single.map((f) => item(f)), ...(parts.length > 1 ? [item(parts[0]!, parts)] : [])];
     setItems((all) => [...next, ...all]);
     queue.current.push(...next);
     void run(sourceId);
   }
+  return { sources, sourceId, setSourceId, items, unread, load, add };
+}
+
+export function Upload({ me }: { me: Me }) {
+  const { sources, sourceId, setSourceId, items, unread, load, add } = useUploads(me);
+  const [over, setOver] = useState(false);
+  const [cats, setCats] = useState<Catalogue[]>([]);
+  useEffect(() => void listCatalogues().then(setCats, () => {}), []);
+  const audio = me.features?.includes('audio');
+  const kindle = me.features?.includes('kindle');
 
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
@@ -111,14 +138,14 @@ export function Upload() {
         </h1>
         <span className="do">
           <span className="btn pri big">Choose files</span>
-          <span className="sub">EPUB and PDF without DRM, up to {formatBytes(MAX_BOOK_BYTES)} each</span>
+          <span className="sub">{OPENS}, without DRM, up to {formatBytes(MAX_BOOK_BYTES)} each{audio && '. Audiobooks as M4B or MP3, on your own storage'}</span>
         </span>
         <input
           className="sr"
           type="file"
           multiple
-          aria-label="Choose EPUB and PDF files"
-          accept=".epub,.pdf,application/epub+zip,application/pdf"
+          aria-label="Choose book files"
+          accept={audio ? ACCEPT_AUDIO : ACCEPT}
           disabled={!sourceId}
           onChange={(e) => {
             if (e.target.files?.length) add(e.target.files);
@@ -159,6 +186,21 @@ export function Upload() {
             </select>
           </div>
         )}
+        {(cats.length > 0 || kindle) && (
+          <p className="from">
+            Or from{' '}
+            {kindle && (
+              <a className="btn line" href="/upload/kindle" onClick={link}>
+                Kindle
+              </a>
+            )}
+            {cats.map((c) => (
+              <a key={c.id} className="btn line" href={`/upload/from/${c.id}`} onClick={link}>
+                {c.name}
+              </a>
+            ))}
+          </p>
+        )}
         {target?.status === 'failing' && <p className="error">This source failed its last check. Uploads may not work until it is fixed in Settings.</p>}
         {items.length > 0 && (
           <p className="tally" role="status">
@@ -179,29 +221,31 @@ export function Upload() {
   );
 }
 
-function QueueItem({ item }: { item: Item }) {
+export function QueueItem({ item }: { item: Item }) {
+  const size = (item.parts ?? [item.file]).reduce((n, f) => n + f.size, 0);
+  const name = item.title ?? (item.parts ? `${item.parts.length} MP3 parts` : item.file.name);
   const detail =
     item.state === 'refused'
       ? item.message
       : item.state === 'checking'
-        ? 'Checking format and DRM'
+        ? item.parts ? 'Joining the parts' : 'Checking format and DRM'
         : item.state === 'uploading'
-          ? `Uploading, ${ofBytes(item.progress, item.file.size)}`
+          ? `Uploading, ${ofBytes(item.progress, size)}`
           : item.state === 'saving'
             ? 'Saving to your library'
-            : `${formatBytes(item.file.size)}, ${item.state === 'added' ? 'in your library' : 'in the queue'}`;
+            : `${formatBytes(size)}, ${item.state === 'added' ? 'in your library' : 'in the queue'}`;
   const moving = item.state === 'checking' || item.state === 'saving';
   return (
     <div className="qi">
-      <Cover book={{ id: item.key, title: item.title ?? item.file.name, authors: '', format: item.format ?? 'epub', hasCover: false, progress: null }} ribbon={false} />
+      <Cover book={{ id: item.key, title: name, authors: '', format: item.format ?? 'epub', hasCover: false, progress: null }} ribbon={false} />
       <div>
-        <p>{item.title ?? item.file.name}</p>
+        <p>{name}</p>
         <span>{detail}</span>
         {(moving || item.state === 'uploading') && <Progress value={item.state === 'checking' ? null : item.progress} label={`Adding ${item.file.name}`} />}
       </div>
       {item.state === 'added' ? (
         <a className="btn pri" href={`/read/${item.bookId}`} onClick={link}>
-          Read
+          {isAudio(item.format) ? 'Listen' : 'Read'}
         </a>
       ) : (
         <span className={`st${item.state === 'refused' ? ' bad' : ''}`}>
