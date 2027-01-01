@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { adminApi } from '../admin-api';
+import { adminApi, adminBytes } from '../admin-api';
 import { Dialog } from '../parts';
+import { Voices } from './Voices';
 
 /** A service as the API tells it: what was set, never the secrets. */
 export interface Service {
@@ -50,14 +51,14 @@ const NOT_CHAT = /tts|whisper|embed|dall-e|image|moderation|realtime|transcribe|
 
 const blank = (kind: string) => {
   const k = KINDS[kind]!;
-  return { kind, name: kind === 'other' ? '' : k.name, url: '', region: '', own: Boolean(k.own), key: '', accessId: '', accessSecret: '', chatModel: '', speechModel: typeof k.speech === 'string' ? k.speech : '', voices: '', maxChars: k.own ? 12_000 : 56_000 };
+  return { kind, name: kind === 'other' ? '' : k.name, url: '', region: '', own: Boolean(k.own), key: '', accessId: '', accessSecret: '', chatModel: '', speechModel: typeof k.speech === 'string' ? k.speech : '', voices: [] as string[], maxChars: k.own ? 12_000 : 56_000 };
 };
 
 /** Adds or changes one service. It saves by itself, after the API has tried the service once. */
 export function AiService({ service, onClose, onDone }: { service: Service | null; onClose: () => void; onDone: () => void }) {
   const [f, setF] = useState(() =>
     service
-      ? { ...blank(service.kind), ...service, url: service.url ?? '', region: service.region ?? '', accessId: service.accessId ?? '', chatModel: service.chatModel ?? '', speechModel: service.speechModel ?? '', voices: service.voices.join(', ') }
+      ? { ...blank(service.kind), ...service, url: service.url ?? '', region: service.region ?? '', accessId: service.accessId ?? '', chatModel: service.chatModel ?? '', speechModel: service.speechModel ?? '' }
       : blank('ollama'),
   );
   const [found, setFound] = useState<Found | null>(null);
@@ -81,7 +82,7 @@ export function AiService({ service, onClose, onDone }: { service: Service | nul
     accessSecret: f.accessSecret.trim(),
     chatModel: f.chatModel,
     speechModel: f.speechModel,
-    voices: f.voices.split(',').map((v) => v.trim()).filter(Boolean),
+    voices: f.voices,
     maxChars: f.maxChars,
   });
 
@@ -100,7 +101,7 @@ export function AiService({ service, onClose, onDone }: { service: Service | nul
       setFound(null);
       const r = await adminApi<Found>('/ai/services/check', { method: 'POST', body: body() });
       setFound(r);
-      if (!f.voices && r.voices.length && (f.speechModel || f.kind === 'openai')) setF((now) => ({ ...now, voices: r.voices.join(', ') }));
+      if (!f.voices.length && k.speech) setF((now) => ({ ...now, voices: r.voices }));
     });
   const save = (e: FormEvent) => {
     e.preventDefault();
@@ -110,7 +111,7 @@ export function AiService({ service, onClose, onDone }: { service: Service | nul
     });
   };
 
-  const text = (key: 'name' | 'url' | 'region' | 'key' | 'accessId' | 'accessSecret' | 'voices', label: string, o: { help?: string; placeholder?: string; secret?: boolean; required?: boolean; max?: number } = {}) => (
+  const text = (key: 'name' | 'url' | 'region' | 'key' | 'accessId' | 'accessSecret', label: string, o: { help?: string; placeholder?: string; secret?: boolean; required?: boolean; max?: number } = {}) => (
     <div className="field">
       <label htmlFor={`s-${key}`}>{label}</label>
       <input
@@ -200,10 +201,10 @@ export function AiService({ service, onClose, onDone }: { service: Service | nul
             </div>
           )}
           {k.speech && (
-            <div className="pair">
+            <>
               {model('speechModel', k.chat ? 'Model for voices (optional)' : 'Model', (found?.models ?? []).filter((m) => f.kind !== 'openai' || /tts/.test(m)), !k.chat)}
-              {text('voices', 'Voices', { help: 'Separate them with commas. Check connection fills this in when it can.' })}
-            </div>
+              <Voices key={f.kind} kind={f.kind} listed={found?.voices ?? []} picked={f.voices} onChange={(voices) => set({ voices })} ready={Boolean(f.speechModel)} ask={(voice) => adminBytes('/ai/services/voice', { method: 'POST', body: { ...body(), voice } })} />
+            </>
           )}
         </fieldset>
         <div role="status">

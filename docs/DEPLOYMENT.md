@@ -215,7 +215,7 @@ A payment that fails keeps Plus working for 7 days while Stripe retries, then it
 
 Translation, AI help (the story so far, people and questions) and cloud voices each use a service you pick. Everything is set in Admin → **Settings → AI and voices**; no key goes into Cloudflare. Only the owner can add a service. Keys are sealed with `FILE_KEY_SECRET` before they are saved, and the portal never shows them again.
 
-**Add a service**, pick what it is, enter its key or address, then **Check connection**. Pick a model from the list and add it. After that, choose which service does each job, who can use it, and the limits for each reader and for the whole site. Set a spending limit at the provider as well. Readers are asked before the first use in each book, by the name you gave the service, and again when you pick another one.
+**Add a service**, pick what it is, enter its key or address, then **Check connection**. Pick a model from the list; for voices, tick the ones readers can pick and press play to hear each. Then add it. After that, choose which service does each job, who can use it, and the limits for each reader and for the whole site. Set a spending limit at the provider as well. Readers are asked before the first use in each book, by the name you gave the service, and again when you pick another one.
 
 | Service | Where the key is |
 | --- | --- |

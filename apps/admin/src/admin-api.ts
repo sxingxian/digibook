@@ -1,4 +1,4 @@
-import { api, ApiError } from '@digibook/ui';
+import { api, apiBytes, ApiError } from '@digibook/ui';
 
 let confirmWithPasskey: () => Promise<boolean> = async () => false;
 
@@ -7,12 +7,17 @@ export function setReauthHandler(fn: () => Promise<boolean>) {
   confirmWithPasskey = fn;
 }
 
-/** API call for admin actions. When the server asks for a fresh sign-in, confirm with the passkey and retry once. */
-export async function adminApi<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+type Init = { method?: string; body?: unknown };
+/** When the server asks for a fresh sign-in, confirm with the passkey and retry once. */
+async function confirmed<T>(call: () => Promise<T>): Promise<T> {
   try {
-    return await api<T>(`/admin${path}`, init);
+    return await call();
   } catch (err) {
-    if (err instanceof ApiError && err.code === 'reauth_required' && (await confirmWithPasskey())) return api<T>(`/admin${path}`, init);
+    if (err instanceof ApiError && err.code === 'reauth_required' && (await confirmWithPasskey())) return call();
     throw err;
   }
 }
+
+/** API call for admin actions. */
+export const adminApi = <T,>(path: string, init: Init = {}) => confirmed(() => api<T>(`/admin${path}`, init));
+export const adminBytes = (path: string, init: Init = {}) => confirmed(() => apiBytes(`/admin${path}`, init));

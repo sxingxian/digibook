@@ -1365,10 +1365,27 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
       expect(outside[2]!.headers.has('Authorization')).toBe(false);
     });
 
+    it('lists the voices of a home server and lets the owner hear one', async () => {
+      const home = { kind: 'kokoro', name: 'Kokoro', url: 'https://ai.midnightpoetry.studio', own: true, speechModel: 'kokoro' };
+      outside.length = 0;
+      answer = (o) =>
+        o.url.endsWith('/audio/voices') ? Response.json({ voices: [{ id: 'af_bella', name: 'af_bella' }, { id: 'jm_kumo' }, { id: '<b>' }] }) : o.url.endsWith('/speech') ? new Response(new Uint8Array([1, 2]), { headers: { 'Content-Type': 'audio/mpeg' } }) : new Response(null, { status: 404 });
+      expect(await (await staff('/services/check', 'POST', home)).json()).toMatchObject({ models: [], voices: ['af_bella', 'jm_kumo'], ms: expect.any(Number) });
+      const heard = await staff('/services/voice', 'POST', { ...home, voice: 'jm_kumo' });
+      expect(heard.headers.get('Content-Type')).toBe('audio/mpeg');
+      expect((await heard.arrayBuffer()).byteLength).toBe(2);
+      expect(outside.at(-1)!.body).toMatchObject({ voice: 'jm_kumo', input: expect.stringContaining('本') });
+      expect((await staff('/services/voice', 'POST', { ...home, voice: '<b>' })).status).toBe(400);
+      // Locked by Cloudflare Access without a token: says so, not that a voice is missing.
+      answer = () => new Response(null, { status: 302, headers: { Location: 'https://team.cloudflareaccess.com/' } });
+      expect(await (await staff('/services/check', 'POST', home)).text()).toMatch(/Service Auth/);
+    });
+
     it('lets only the owner add services', async () => {
       await sql`update users set role = 'admin' where email = 'owner@example.com'`;
       expect((await staff('/services/check', 'POST', { kind: 'openai', name: 'x', key: 'k' })).status).toBe(403);
       expect((await add({ kind: 'openai', name: 'x', key: 'k', chatModel: 'm' })).status).toBe(403);
+      expect((await staff('/services/voice', 'POST', { kind: 'openai', name: 'x', key: 'k', speechModel: 't', voice: 'alloy' })).status).toBe(403);
       await sql`update users set role = 'owner' where email = 'owner@example.com'`;
     });
   });

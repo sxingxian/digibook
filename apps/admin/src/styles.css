@@ -1421,3 +1421,76 @@ dialog.sheet {
 .acts .gap {
   flex: 1;
 }
+.voices .vt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  font-size: 13px;
+}
+.voices b {
+  font-weight: 500;
+}
+.voices .link {
+  margin-left: auto;
+}
+.vlist {
+  max-height: 272px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 6px;
+}
+.vlist p.meta {
+  padding: 10px 8px 4px;
+}
+.vlist ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 0 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.vlist li {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.voices .vlist label {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 8px;
+  font-size: 14px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.vlist input {
+  flex: none;
+  accent-color: var(--ribbon);
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+.vlist .icon[aria-busy='true'] {
+  animation: wait 1s ease-in-out infinite alternate;
+}
+@keyframes wait {
+  to {
+    opacity: 0.3;
+  }
+}
+.vadd {
+  display: flex;
+  gap: 8px;
+}
+.vadd .input {
+  flex: 1;
+  min-width: 0;
+}

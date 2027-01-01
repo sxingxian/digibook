@@ -274,6 +274,19 @@ export async function speak(s: Service, text: string, voice: string): Promise<Re
   return res;
 }
 
+/** A line to hear a voice with, in the language it was made for where its name tells. */
+const LINES: Record<string, string> = {
+  en: 'The lamp was still on when she opened the book again.',
+  es: 'La lámpara seguía encendida cuando volvió a abrir el libro.',
+  fr: "La lampe était encore allumée quand elle rouvrit le livre.",
+  hi: 'जब उसने किताब फिर से खोली, तब भी दीपक जल रहा था।',
+  it: 'La lampada era ancora accesa quando riaprì il libro.',
+  ja: '彼女がもう一度本を開いたとき、明かりはまだついていた。',
+  pt: 'A lâmpada ainda estava acesa quando ela abriu o livro de novo.',
+  zh: '她再次翻开书时，灯还亮着。',
+};
+export const lineFor = (s: Service, voice: string) => LINES[(s.kind === 'kokoro' && KOKORO[voice[0]!]) || 'en']!;
+
 // ===== Checking one before it is saved =====
 
 export interface Found {
@@ -288,9 +301,14 @@ export async function look(s: Service): Promise<Found> {
   if (k.format.startsWith('azure')) return { models: [], voices: [] };
   const list = async (path: string) => json<Record<string, unknown>>(await send(s, `${s.url}${path}`, {}, 20_000));
   const ids = (x: unknown) => (Array.isArray(x) ? x.map((m: unknown) => (typeof m === 'string' ? m : String((m as { id?: unknown })?.id ?? ''))).filter((m) => ID.test(m)) : []);
-  const models = ids((await list(k.format === 'claude' ? '/models?limit=100' : '/models')).data).map((m) => (s.kind === 'gemini' ? m.replace(/^models\//, '') : m));
+  let failed: unknown;
+  const models = await list(k.format === 'claude' ? '/models?limit=100' : '/models').then(
+    (r) => ids(r.data).map((m) => (s.kind === 'gemini' ? m.replace(/^models\//, '') : m)),
+    (e) => ((failed = e), []),
+  );
   let voices = k.voices ?? [];
   if (k.jobs.includes('speech') && !k.voices) voices = await list('/audio/voices').then((r) => ids(r.voices), () => []);
+  if (failed && (k.voices || !voices.length)) throw failed; // Some voice servers list voices but no models.
   return { models: models.sort().slice(0, 1000), voices: voices.slice(0, 200) };
 }
 
