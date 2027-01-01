@@ -102,6 +102,8 @@ export function Dialog({ kind = 'modal', label, onClose, children }: { kind?: 'm
   useEffect(() => {
     const d = ref.current!;
     d.showModal();
+    // The browser focuses the first control; a dialog can name a better one.
+    d.querySelector<HTMLElement>('[data-focus]')?.focus();
     return () => d.close();
   }, []);
   return (

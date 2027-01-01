@@ -178,7 +178,7 @@ Then put the **site key** in the `digibook-app` build variable `VITE_TURNSTILE_S
 4. Admin → **Settings → Add a passkey**. Changes to people and settings ask for the passkey again if your sign-in is more than 15 minutes old.
 5. Optional: remove `OWNER_EMAIL` now. Your account stays the owner.
 
-To add another admin: invite them (Settings → Invites), have them sign in to the app once, add their email to the Access policy, then Users → **Make admin** (owner only).
+To add another admin: invite them (Settings → Sign-up → Invite someone), have them sign in to the app once, add their email to the Access policy, then Users → **Make admin** (owner only).
 
 ## 9. After the first deploy
 
@@ -186,13 +186,13 @@ To add another admin: invite them (Settings → Invites), have them sign in to t
 - [ ] Sign in to the app with an email link, then add a passkey in Settings, sign out, and sign back in with the passkey.
 - [ ] Theme: switch to Dark in the app, sign in on a second browser, and check it opens in Dark.
 - [ ] Admin: Overview loads, Users shows your account, Audit log shows your sign-ins.
-- [ ] Settings → Public registration: switch to Open and back to Invite only. It asks for your passkey and both changes appear in the Audit log.
+- [ ] Settings → Sign-up: switch to Open and back to Invite only. It asks for your passkey and both changes appear in the Audit log.
 - [ ] Invite a second email; check it arrives and that address can create an account while sign-up is Invite only.
 - [ ] Suspend that test account, and check it is signed out and can't sign back in. Restore it.
 - [ ] Open `/admin` in a private window: you should see the Cloudflare Access screen, not the portal.
 - [ ] Add books: upload one EPUB and one PDF. A store-bought EPUB with DRM is refused with a plain reason.
 - [ ] Open each book. Try the themes and text size in the EPUB, zoom and night mode in the PDF, and Read aloud in both. Close the tab, reopen the book on another browser, and check it opens where you stopped.
-- [ ] Admin → Settings → Hosted storage: it starts as **Staff only**. Overview shows how much of the bucket is used.
+- [ ] Admin → Settings → Storage: it starts as **Staff only**. Overview shows how much of the bucket is used.
 - [ ] In a book: select text and pick a colour, add a note, bookmark a page, search for a word. Open the same book on another browser: the highlights and bookmarks are there.
 - [ ] Library: make a collection from a book's details, filter by it, and tap **Keep offline**. Turn off the network and open that book.
 - [ ] Settings → Your data: download your highlights as Markdown.
@@ -207,7 +207,7 @@ Prices are set in the admin portal and pushed to Stripe from there. You never cr
 2. **Webhook.** Stripe → **Developers → Webhooks → Add destination** → "Your account", API version `2025-03-31.basil` or newer → events `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted` → endpoint URL `https://digibookapp.midnightpoetry.studio/api/billing/webhook`. Open the destination, reveal the **Signing secret** (it starts `whsec_`) and add it to `digibook-api` as `STRIPE_WEBHOOK_SECRET`. Then **Deployments → Retry** on `digibook-api`.
 3. **Prices.** Admin → **Plans**. Edit Plus monthly and Plus yearly (name, price, currency, cloud voice characters), then **Push to Stripe**. Each plan shows **Synced** when Stripe matches. A changed price makes a new Stripe price and archives the old one; people already subscribed keep what they bought.
 4. **Customer portal.** Stripe → **Settings → Billing → Customer portal**. Turn on: update payment method, view invoices, cancel subscriptions (at the end of the period), and switch plans with the product **digibook Plus** and both its prices. Save. Readers reach this page from the app under Settings → Plan → Manage billing.
-5. **Who gets hosted storage.** Admin → **Settings → Hosted storage** → **Plus**. Plus readers and staff can then store books on digibook; everyone else uses their own storage.
+5. **Who gets hosted storage.** Admin → **Settings → Storage** → **Plus**. Plus readers and staff can then store books on digibook; everyone else uses their own storage.
 
 A payment that fails keeps Plus working for 7 days while Stripe retries, then it stops. Books already stored stay readable; only new uploads to hosted storage stop.
 
@@ -239,7 +239,7 @@ The machine has to be on. When it isn't, readers are told, and digibook does not
 
 ## 11a. New features, one by one
 
-Bigger additions arrive switched off. Admin → **Settings → New features** has one line for each, with who gets it: off, staff, Plus or everyone. Try each one with **Staff** first. Nothing to set up at Cloudflare or Neon.
+Bigger additions arrive switched off. Admin → **Settings → Features** has one line for each, with who gets it: off, staff, Plus or everyone. Try each one with **Staff** first. Nothing to set up at Cloudflare or Neon.
 
 | Feature | What it does |
 | --- | --- |
