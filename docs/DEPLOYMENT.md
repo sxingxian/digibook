@@ -237,7 +237,7 @@ Bigger additions arrive switched off. Admin → **Settings → Features** has on
 
 ## 11b. Translation and AI help (optional)
 
-Both are off until you switch them on in Admin → **Settings → Translation and AI**, where you also choose who gets them: staff, Plus or everyone. Readers are asked before the first use in each book, because the words go to another service.
+Both are off until you switch them on in Admin → **Settings → AI and voices**, where you also choose who gets them: staff, Plus or everyone. Readers are asked before the first use in each book, because the words go to another service.
 
 **Translation**
 
