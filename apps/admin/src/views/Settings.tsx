@@ -1,37 +1,25 @@
-import { authClient, formatDateTime, ThemeSwitch, api } from '@digibook/ui';
-import { useEffect, useState, type FormEvent } from 'react';
+import { api, authClient, ThemeSwitch } from '@digibook/ui';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Me } from '../App';
 import { adminApi } from '../admin-api';
-import { LockIcon } from '../icons';
+import { AccessPicker, Head, Row, Section, useToast, type Access } from '../parts';
+import { AiSettings, type AiHandle, type AiSaved } from './AiSettings';
 
 type Mode = 'open' | 'invite' | 'closed';
 const MODES: { mode: Mode; title: string; text: string }[] = [
   { mode: 'open', title: 'Open', text: 'Anyone can sign up. Email checks stay on, and the bot check when it is set up.' },
   { mode: 'invite', title: 'Invite only', text: 'People need an invite from an admin.' },
-  { mode: 'closed', title: 'Closed', text: 'No new accounts. Existing readers are not affected.' },
+  { mode: 'closed', title: 'Closed', text: 'No new accounts. Readers you have are not affected.' },
 ];
 
-type Hosted = 'off' | 'staff' | 'plus' | 'everyone';
-const HOSTED: { mode: Hosted; title: string; text: string }[] = [
-  { mode: 'off', title: 'Off', text: 'Nobody can add books to hosted storage. Books already there stay readable.' },
-  { mode: 'staff', title: 'Staff only', text: 'Admins and the owner can use it. Readers use their own storage.' },
-  { mode: 'plus', title: 'Plus', text: 'Plus subscribers and staff can use it. Free readers use their own storage.' },
-  { mode: 'everyone', title: 'Everyone', text: 'Every reader can use it. Mind the shared 10 GB pool.' },
-];
-interface StorageSettings {
-  hostedStorage: Hosted;
+interface Saved extends AiSaved {
+  signupMode: Mode;
+  allowedDomains: string[];
+  hostedStorage: Access;
   hostedCapBytes: number | null;
+  features: Record<string, Access>;
+  secrets: AiSaved['secrets'] & { stripe: boolean; stripeWebhook: boolean };
 }
-interface VoiceSettings {
-  ttsProvider: 'off' | 'azure';
-  ttsRegion: string | null;
-  translateAccess: Hosted;
-  translateRegion: string | null;
-  aiAccess: Hosted;
-  features: Record<string, Hosted>;
-  secrets: { stripe: boolean; stripeWebhook: boolean; azureSpeech: boolean; azureTranslator: boolean; ai: boolean };
-}
-
 interface Invite {
   id: string;
   email: string;
@@ -42,404 +30,296 @@ interface Invite {
 const FEATURES: Record<string, { title: string; text: string }> = {
   kindle: { title: 'Moving in from Kindle', text: 'A guide for DRM-free Kindle books, and Kindle highlights placed in the right book.' },
   words: { title: 'Learning words', text: 'Saving words from a book with their sentence, and a daily review of up to 20.' },
-  audio: { title: 'Audiobooks', text: 'M4B files and MP3 parts, played from the reader\'s own storage. Not kept in hosted storage.' },
+  audio: { title: 'Audiobooks', text: 'M4B files and MP3 parts, played from the reader’s own storage. Not kept in hosted storage.' },
   family: { title: 'Family library', text: 'Readers with Plus share books with up to 5 people they invite by email. While sign-up is by invitation, these invitations let new people in too.' },
-  authors: { title: 'Books from authors', text: 'Authors you approve (Users, Make author) publish a book and give each buyer a link that works once. Any reader with a link can claim, whatever is picked here, unless it is off.' },
-  clubs: { title: 'Book clubs', text: 'Readers with Plus start a club and share a link. Anyone with an account can join, with their own copy of the book. Reported notes are under Reported notes.' },
+  authors: { title: 'Books from authors', text: 'Authors you approve under Users give each buyer a link that works once. Any reader with a link can claim, whatever is picked here, unless it is off.' },
+  clubs: { title: 'Book clubs', text: 'Readers with Plus start a club and share a link. Anyone with an account can join, with their own copy of the book.' },
 };
 
+const TOC = [
+  ['signup', 'Sign-up'],
+  ['storage', 'Storage'],
+  ['ai', 'AI and voices'],
+  ['features', 'Features'],
+  ['payments', 'Payments'],
+  ['you', 'Your sign-in'],
+] as const;
+
+const GB = 1024 ** 3;
+const draftOf = (s: Saved) => ({
+  signupMode: s.signupMode,
+  domains: s.allowedDomains.join(', '),
+  hostedStorage: s.hostedStorage,
+  cap: s.hostedCapBytes ? String(+(s.hostedCapBytes / GB).toFixed(2)) : '',
+  features: s.features,
+});
+
 export function Settings({ me }: { me: Me }) {
-  const [saved, setSaved] = useState<{ signupMode: Mode; allowedDomains: string[] } | null>(null);
-  const [mode, setMode] = useState<Mode>('invite');
-  const [domains, setDomains] = useState('');
-  const [invites, setInvites] = useState<Invite[]>([]);
-  const [email, setEmail] = useState('');
-  const [msg, setMsg] = useState<string | null>(null);
-  const [passkeys, setPasskeys] = useState<number | null>(null);
-  const [storage, setStorage] = useState<StorageSettings | null>(null);
-  const [hosted, setHosted] = useState<Hosted>('staff');
-  const [cap, setCap] = useState('');
-  const [voice, setVoice] = useState<VoiceSettings | null>(null);
-  const [provider, setProvider] = useState<'off' | 'azure'>('off');
-  const [region, setRegion] = useState('');
-  const [help, setHelp] = useState<{ translateAccess: Hosted; translateRegion: string; aiAccess: Hosted }>({ translateAccess: 'off', translateRegion: '', aiAccess: 'off' });
+  const [saved, setSaved] = useState<Saved | null>(null);
+  const [draft, setDraft] = useState<ReturnType<typeof draftOf> | null>(null);
+  const [aiDirty, setAiDirty] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const ai = useRef<AiHandle>(null);
+  const { toast, say, fail } = useToast();
 
-  const loadInvites = () => adminApi<{ invites: Invite[] }>('/invites').then((r) => setInvites(r.invites));
   useEffect(() => {
-    adminApi<{ signupMode: Mode; allowedDomains: string[] } & StorageSettings & VoiceSettings>('/settings').then((s) => {
-      setStorage(s);
-      setVoice(s);
-      setProvider(s.ttsProvider);
-      setRegion(s.ttsRegion ?? '');
-      setHelp({ translateAccess: s.translateAccess, translateRegion: s.translateRegion ?? '', aiAccess: s.aiAccess });
-      setHosted(s.hostedStorage);
-      setCap(s.hostedCapBytes ? String(+(s.hostedCapBytes / 1024 ** 3).toFixed(2)) : '');
+    adminApi<Saved>('/settings').then((s) => {
       setSaved(s);
-      setMode(s.signupMode);
-      setDomains(s.allowedDomains.join(', '));
-    });
-    void loadInvites();
-    void authClient.passkey.listUserPasskeys().then((r) => setPasskeys(r.data?.length ?? 0));
-  }, []);
+      setDraft(draftOf(s));
+    }, fail);
+  }, [fail]);
 
-  const dirty = saved && (mode !== saved.signupMode || domains.trim() !== saved.allowedDomains.join(', '));
+  const was = saved && draftOf(saved);
+  const signup = draft && was ? Number(draft.signupMode !== was.signupMode) + Number(draft.domains.trim() !== was.domains) : 0;
+  const storage = draft && was ? Number(draft.hostedStorage !== was.hostedStorage) + Number(draft.cap.trim() !== was.cap) : 0;
+  const features = draft && was ? Object.keys(draft.features).filter((f) => draft.features[f] !== was.features[f]).length : 0;
+  const dirty = signup + storage + features + aiDirty;
 
+  // Closing the tab with changes in the bar asks first.
+  useEffect(() => {
+    if (!dirty) return;
+    const stop = (e: BeforeUnloadEvent) => e.preventDefault();
+    addEventListener('beforeunload', stop);
+    return () => removeEventListener('beforeunload', stop);
+  }, [dirty > 0]);
+
+  /** Saves each part that changed. A part that is refused stays in the bar; the ones before it are saved. */
   async function save(e: FormEvent) {
     e.preventDefault();
+    if (!draft) return;
+    const keep = (part: Partial<Saved>) => setSaved((s) => s && { ...s, ...part });
+    setBusy(true);
+    setError(null);
     try {
-      const r = await adminApi<{ signupMode: Mode; allowedDomains: string[] }>('/settings', { method: 'PUT', body: { signupMode: mode, allowedDomains: domains } });
-      setSaved(r);
-      setDomains(r.allowedDomains.join(', '));
-      setMsg('Sign-up settings saved.');
+      const cap = draft.cap.trim() ? Number(draft.cap) : null;
+      if (storage && cap !== null && !(cap > 0)) throw new Error('Enter the limit per reader in GB, or leave it empty.');
+      if (signup) {
+        const r = await adminApi<{ signupMode: Mode; allowedDomains: string[] }>('/settings', { method: 'PUT', body: { signupMode: draft.signupMode, allowedDomains: draft.domains } });
+        keep({ signupMode: r.signupMode, allowedDomains: r.allowedDomains });
+        setDraft((d) => d && { ...d, domains: r.allowedDomains.join(', ') });
+      }
+      if (storage) {
+        const r = await adminApi<{ hostedStorage: Access; hostedCapBytes: number | null }>('/settings/storage', { method: 'PUT', body: { hostedStorage: draft.hostedStorage, hostedCapGb: cap } });
+        const part = { hostedStorage: r.hostedStorage, hostedCapBytes: r.hostedCapBytes };
+        keep(part);
+        setDraft((d) => d && { ...d, cap: part.hostedCapBytes ? String(+(part.hostedCapBytes / GB).toFixed(2)) : '' });
+      }
+      if (features) {
+        await adminApi('/settings/features', { method: 'PUT', body: draft.features });
+        keep({ features: draft.features });
+      }
+      if (aiDirty) await ai.current?.save();
+      say('Settings saved.');
     } catch (err) {
-      setMsg((err as Error).message);
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
     }
   }
 
-  const capGb = cap.trim() ? Number(cap) : null;
-  const storageDirty =
-    storage && (hosted !== storage.hostedStorage || (capGb === null ? null : Math.round(capGb * 1024 ** 3)) !== storage.hostedCapBytes);
-
-  async function saveStorage(e: FormEvent) {
-    e.preventDefault();
-    if (capGb !== null && !(capGb > 0)) return setMsg('Enter the cap in GB, or leave it empty for no cap.');
-    try {
-      const r = await adminApi<StorageSettings>('/settings/storage', { method: 'PUT', body: { hostedStorage: hosted, hostedCapGb: capGb } });
-      setStorage(r);
-      setMsg('Hosted storage settings saved.');
-    } catch (err) {
-      setMsg((err as Error).message);
-    }
+  function discard() {
+    if (saved) setDraft(draftOf(saved));
+    ai.current?.discard();
+    setError(null);
   }
 
-  const voiceDirty = voice && (provider !== voice.ttsProvider || (region.trim() || null) !== voice.ttsRegion);
+  if (!saved || !draft)
+    return (
+      <section aria-labelledby="h-se">
+        <Head id="h-se" title="Settings" sub="Loading…" />
+        {toast}
+      </section>
+    );
+  const secret = (on: boolean) => <span className={`st ${on ? 'ok' : 'warn'}`}>{on ? 'Set' : 'Missing'}</span>;
 
-  async function saveVoices(e: FormEvent) {
-    e.preventDefault();
-    try {
-      const r = region.trim().toLowerCase() || null;
-      await adminApi('/settings/voices', { method: 'PUT', body: { provider, region: r } });
-      setVoice((v) => v && { ...v, ttsProvider: provider, ttsRegion: r });
-      setMsg(provider === 'off' ? 'Cloud voices are off. Readers keep their device voices.' : 'Cloud voices saved.');
-    } catch (err) {
-      setMsg((err as Error).message);
-    }
-  }
+  return (
+    <section aria-labelledby="h-se">
+      <Head id="h-se" title="Settings" sub="Saving asks for your passkey and is written to the audit log" />
+      <div className="set">
+        <Toc />
+        <div>
+          <Section id="signup" title="Sign-up" text="Who can make an account. Invites work whichever you pick.">
+            <fieldset className="choice">
+              <legend className="sr">Sign-up mode</legend>
+              {MODES.map((m) => (
+                <label key={m.mode}>
+                  <input type="radio" name="mode" checked={draft.signupMode === m.mode} onChange={() => setDraft({ ...draft, signupMode: m.mode })} />
+                  <b>{m.title}</b>
+                  <span className="meta">{m.text}</span>
+                </label>
+              ))}
+            </fieldset>
+            <Row title="Allowed email domains" text="Only used when sign-up is open. Separate them with commas, or leave empty for any." htmlFor="dom">
+              <input id="dom" className="input" placeholder="example.edu" value={draft.domains} onChange={(e) => setDraft({ ...draft, domains: e.target.value })} />
+            </Row>
+            <Invites say={say} fail={fail} />
+          </Section>
 
-  const helpDirty = voice && (help.translateAccess !== voice.translateAccess || (help.translateRegion.trim() || null) !== voice.translateRegion || help.aiAccess !== voice.aiAccess);
-  async function saveHelp(e: FormEvent) {
-    e.preventDefault();
-    const next = { ...help, translateRegion: help.translateRegion.trim().toLowerCase() || null };
-    try {
-      await adminApi('/settings/help', { method: 'PUT', body: next });
-      setVoice((v) => v && { ...v, ...next });
-      setMsg('Translation and AI settings saved.');
-    } catch (err) {
-      setMsg((err as Error).message);
-    }
-  }
+          <Section id="storage" title="Storage" text="Keeping books on digibook’s own 10 GB pool, which everyone shares.">
+            <Row title="Who can use it" text="Others use their own storage. Books already in the pool stay readable when you turn it off.">
+              <AccessPicker label="Who can use hosted storage" value={draft.hostedStorage} onChange={(hostedStorage) => setDraft({ ...draft, hostedStorage })} />
+            </Row>
+            <Row title="Limit per reader" text="In GB. Leave empty for no limit." htmlFor="cap">
+              <input id="cap" className="input" inputMode="decimal" placeholder="No limit" value={draft.cap} onChange={(e) => setDraft({ ...draft, cap: e.target.value.replace(/[^\d.]/g, '') })} />
+            </Row>
+          </Section>
 
-  const [features, setFeatures] = useState<Record<string, Hosted>>({});
-  useEffect(() => setFeatures(voice?.features ?? {}), [voice?.features]);
-  async function saveFeatures(e: FormEvent) {
-    e.preventDefault();
-    try {
-      await adminApi('/settings/features', { method: 'PUT', body: features });
-      setVoice((v) => v && { ...v, features });
-      setMsg('New features saved.');
-    } catch (err) {
-      setMsg((err as Error).message);
-    }
-  }
+          <AiSettings ref={ai} saved={saved} onDirty={setAiDirty} onSaved={(part) => setSaved((s) => s && { ...s, ...part })} />
+
+          <Section id="features" title="Features" text="Try each one with staff first, then open it up.">
+            {Object.keys(draft.features)
+              .filter((f) => FEATURES[f])
+              .map((f) => (
+                <Row key={f} title={FEATURES[f]!.title} text={FEATURES[f]!.text}>
+                  <AccessPicker label={`Who can use ${FEATURES[f]!.title}`} value={draft.features[f]} onChange={(a) => setDraft({ ...draft, features: { ...draft.features, [f]: a } })} />
+                </Row>
+              ))}
+          </Section>
+
+          <Section id="payments" title="Payments" text="Keys are encrypted secrets on the API Worker in Cloudflare. They are never shown here or sent to the browser.">
+            <Row title="Stripe key">{secret(saved.secrets.stripe)}</Row>
+            <Row title="Stripe webhook secret">{secret(saved.secrets.stripeWebhook)}</Row>
+          </Section>
+
+          <You me={me} say={say} fail={fail} />
+
+          {(dirty > 0 || error) && (
+            <form className="save" onSubmit={save}>
+              <p role={error ? 'alert' : undefined} className={error ? 'error' : undefined}>
+                {error ?? `${dirty} unsaved ${dirty === 1 ? 'change' : 'changes'}`}
+              </p>
+              <button className="btn" type="button" disabled={busy} onClick={discard}>
+                Discard
+              </button>
+              <button className="btn pri" type="submit" disabled={busy || !dirty}>
+                {busy ? 'Saving…' : 'Save'}
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+      {toast}
+    </section>
+  );
+}
+
+/** The list of sections, marking the one on screen. */
+function Toc() {
+  const ref = useRef<HTMLElement>(null);
+  const [at, setAt] = useState<string>(TOC[0][0]);
+  useEffect(() => {
+    const main = ref.current!.closest('.main')!;
+    const on = () => {
+      const top = main.getBoundingClientRect().top + 160;
+      const end = main.scrollTop + main.clientHeight >= main.scrollHeight - 4;
+      const passed = TOC.filter(([id]) => (document.getElementById(id)?.getBoundingClientRect().top ?? Infinity) < top);
+      setAt((end ? TOC.at(-1)! : (passed.at(-1) ?? TOC[0]))[0]);
+    };
+    main.addEventListener('scroll', on, { passive: true });
+    return () => main.removeEventListener('scroll', on);
+  }, []);
+  // On a phone the list scrolls sideways, so keep the marked one in view.
+  useEffect(() => {
+    const nav = ref.current!;
+    const a = nav.querySelector<HTMLElement>('[aria-current]');
+    if (a) nav.scrollTo({ left: a.offsetLeft - 16 });
+  }, [at]);
+  return (
+    <nav className="toc" aria-label="Settings sections" ref={ref}>
+      {TOC.map(([id, label]) => (
+        <a
+          key={id}
+          href={`#${id}`}
+          aria-current={at === id ? 'true' : undefined}
+          onClick={(e) => {
+            e.preventDefault();
+            document.getElementById(id)?.scrollIntoView();
+          }}
+        >
+          {label}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
+interface Says {
+  say: (text: string) => void;
+  fail: (e: unknown) => void;
+}
+
+function Invites({ say, fail }: Says) {
+  const [invites, setInvites] = useState<Invite[]>([]);
+  const [email, setEmail] = useState('');
+  const load = () => adminApi<{ invites: Invite[] }>('/invites').then((r) => setInvites(r.invites), fail);
+  useEffect(() => void load(), []);
 
   async function invite(e: FormEvent) {
     e.preventDefault();
     try {
       const r = await adminApi<{ sent: boolean }>('/invites', { method: 'POST', body: { email } });
-      setMsg(r.sent ? `Invite sent to ${email}.` : `Invite saved for ${email}, but the email did not send. Check the Resend settings.`);
+      if (r.sent) say(`Invite sent to ${email}.`);
+      else fail(new Error(`Invite saved for ${email}, but the email did not send. Check the Resend settings.`));
       setEmail('');
-      await loadInvites();
+      await load();
     } catch (err) {
-      setMsg((err as Error).message);
+      fail(err);
     }
   }
-
   async function revoke(i: Invite) {
     try {
       await adminApi(`/invites/${i.id}`, { method: 'DELETE' });
-      await loadInvites();
+      say(`The invite for ${i.email} is cancelled.`);
+      await load();
     } catch (err) {
-      setMsg((err as Error).message);
-    }
-  }
-
-  async function addPasskey() {
-    const r = await authClient.passkey.addPasskey({ name: 'Admin portal' });
-    if (r?.error) setMsg(r.error.message ?? 'The passkey was not added.');
-    else {
-      setPasskeys((n) => (n ?? 0) + 1);
-      setMsg('Passkey added. Use it to sign in and to confirm changes here.');
+      fail(err);
     }
   }
 
   return (
-    <section aria-labelledby="h-se">
-      <div className="head">
-        <div>
-          <h1 id="h-se">Settings</h1>
-          <p className="sub">Changes here ask for your passkey and are written to the audit log</p>
+    <>
+      <Row title="Invite someone" text="They get an email with a link." htmlFor="inv">
+        <form className="inv" onSubmit={invite}>
+          <input id="inv" className="input" type="email" placeholder="reader@example.com" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          <button className="btn" type="submit">
+            Send
+          </button>
+        </form>
+      </Row>
+      {invites.map((i) => (
+        <div key={i.id} className="line tight">
+          <span>
+            {i.email} <span className="meta">expires {new Date(i.expiresAt).toLocaleDateString('en-SG', { day: 'numeric', month: 'short' })}</span>
+          </span>
+          <button className="btn quiet" type="button" onClick={() => void revoke(i)}>
+            Cancel<span className="sr"> the invite for {i.email}</span>
+          </button>
         </div>
-      </div>
-      {msg && (
-        <p className="meta" role="status" style={{ marginBottom: 12 }}>
-          {msg}
-        </p>
-      )}
-      <div className="cols">
-        <form className="panel" onSubmit={save}>
-          <div className="ph">
-            <h2>Public registration</h2>
-            <span className="pill">{MODES.find((m) => m.mode === saved?.signupMode)?.title ?? '…'}</span>
-          </div>
-          <div className="mode" role="group" aria-label="Sign-up mode">
-            {MODES.map((m) => (
-              <button key={m.mode} type="button" aria-pressed={mode === m.mode} onClick={() => setMode(m.mode)}>
-                <b>{m.title}</b>
-                <span>{m.text}</span>
-              </button>
-            ))}
-          </div>
-          <div className="field">
-            <label htmlFor="dom">Only allow these email domains when open (optional)</label>
-            <input id="dom" className="input" placeholder="e.g. midnightpoetry.studio, example.edu" value={domains} onChange={(e) => setDomains(e.target.value)} />
-          </div>
-          <div className="formacts">
-            <button className="btn pri" type="submit" disabled={!dirty}>
-              Save
-            </button>
-            <span className="sync">Invites work in every mode.</span>
-          </div>
-        </form>
+      ))}
+    </>
+  );
+}
 
-        <form className="panel" onSubmit={saveStorage}>
-          <div className="ph">
-            <h2>Hosted storage</h2>
-            <span className="pill">{HOSTED.find((m) => m.mode === storage?.hostedStorage)?.title ?? '…'}</span>
-          </div>
-          <div className="mode two" role="group" aria-label="Who can use hosted storage">
-            {HOSTED.map((m) => (
-              <button key={m.mode} type="button" aria-pressed={hosted === m.mode} onClick={() => setHosted(m.mode)}>
-                <b>{m.title}</b>
-                <span>{m.text}</span>
-              </button>
-            ))}
-          </div>
-          <div className="field">
-            <label htmlFor="cap">Cap per reader, in GB (optional)</label>
-            <input id="cap" className="input" inputMode="decimal" placeholder="No cap" value={cap} onChange={(e) => setCap(e.target.value.replace(/[^\d.]/g, ''))} />
-          </div>
-          <div className="formacts">
-            <button className="btn pri" type="submit" disabled={!storageDirty}>
-              Save
-            </button>
-            <span className="sync">The free R2 pool is 10 GB, shared by everyone.</span>
-          </div>
-        </form>
-
-        <form className="panel" onSubmit={saveVoices}>
-          <div className="ph">
-            <h2>Cloud voices</h2>
-            <span className="pill">{voice ? (voice.ttsProvider === 'azure' ? 'Microsoft Azure' : 'Off') : '…'}</span>
-          </div>
-          <div className="mode two" role="group" aria-label="Cloud voice provider">
-            <button type="button" aria-pressed={provider === 'off'} onClick={() => setProvider('off')}>
-              <b>Off</b>
-              <span>Everyone reads with the voices on their device. Free and private.</span>
-            </button>
-            <button type="button" aria-pressed={provider === 'azure'} onClick={() => setProvider('azure')}>
-              <b>Microsoft Azure</b>
-              <span>Plus readers can pick natural voices. The text being read is sent to Azure. 500,000 characters a month are free.</span>
-            </button>
-          </div>
-          {provider === 'azure' && (
-            <div className="field">
-              <label htmlFor="reg">Azure region of your Speech resource</label>
-              <input id="reg" className="input" placeholder="e.g. southeastasia" maxLength={30} value={region} onChange={(e) => setRegion(e.target.value.replace(/[^a-zA-Z0-9]/g, ''))} />
-            </div>
-          )}
-          <div className="formacts">
-            <button className="btn pri" type="submit" disabled={!voiceDirty || (provider === 'azure' && !region.trim())}>
-              Save
-            </button>
-            <span className="sync">
-              {voice?.secrets.azureSpeech ? 'AZURE_SPEECH_KEY is set.' : 'Add the AZURE_SPEECH_KEY secret to the API Worker before turning this on.'}
-            </span>
-          </div>
-        </form>
-
-        <form className="panel" onSubmit={saveHelp}>
-          <div className="ph">
-            <h2>Translation and AI</h2>
-            <span className="pill">{!voice ? '…' : [voice.translateAccess !== 'off' && 'Translation', voice.aiAccess !== 'off' && 'AI'].filter(Boolean).join(' and ') || 'Off'}</span>
-          </div>
-          <div className="field">
-            <label htmlFor="tra">Translate selected text, with Microsoft Azure</label>
-            <select id="tra" className="input" value={help.translateAccess} onChange={(e) => setHelp({ ...help, translateAccess: e.target.value as Hosted })}>
-              {HOSTED.map((h) => (
-                <option key={h.mode} value={h.mode}>
-                  {h.title}
-                </option>
-              ))}
-            </select>
-            <p className="meta">Two million characters a month are free for the whole site. Each reader gets 100,000. {voice?.secrets.azureTranslator ? 'AZURE_TRANSLATOR_KEY is set.' : 'Add the AZURE_TRANSLATOR_KEY secret to the API Worker first.'}</p>
-          </div>
-          {help.translateAccess !== 'off' && (
-            <div className="field">
-              <label htmlFor="trreg">Azure region of your Translator resource</label>
-              <input id="trreg" className="input" placeholder="e.g. southeastasia" maxLength={30} value={help.translateRegion} onChange={(e) => setHelp({ ...help, translateRegion: e.target.value.replace(/[^a-zA-Z0-9]/g, '') })} />
-            </div>
-          )}
-          <div className="field">
-            <label htmlFor="aia">The story so far, people and questions, with Cloudflare Workers AI</label>
-            <select id="aia" className="input" value={help.aiAccess} onChange={(e) => setHelp({ ...help, aiAccess: e.target.value as Hosted })}>
-              {HOSTED.map((h) => (
-                <option key={h.mode} value={h.mode}>
-                  {h.title}
-                </option>
-              ))}
-            </select>
-            <p className="meta">Stops for the day before Cloudflare&apos;s free daily allowance runs out, which is about 50 answers for the whole site. Each reader gets 20 a day.</p>
-          </div>
-          <div className="formacts">
-            <button className="btn pri" type="submit" disabled={!helpDirty || (help.translateAccess !== 'off' && !help.translateRegion.trim())}>
-              Save
-            </button>
-            <span className="sync">Readers are asked first, book by book.</span>
-          </div>
-        </form>
-
-        <form className="panel" onSubmit={saveFeatures}>
-          <div className="ph">
-            <h2>New features</h2>
-            <span className="pill">{voice ? `${Object.values(voice.features).filter((a) => a !== 'off').length} on` : '…'}</span>
-          </div>
-          {Object.keys(features)
-            .filter((f) => FEATURES[f])
-            .map((f) => (
-              <div className="field" key={f}>
-                <label htmlFor={`f-${f}`}>{FEATURES[f]!.title}</label>
-                <select id={`f-${f}`} className="input" value={features[f]} onChange={(e) => setFeatures({ ...features, [f]: e.target.value as Hosted })}>
-                  {HOSTED.map((h) => (
-                    <option key={h.mode} value={h.mode}>
-                      {h.title}
-                    </option>
-                  ))}
-                </select>
-                <p className="meta">{FEATURES[f]!.text}</p>
-              </div>
-            ))}
-          <div className="formacts">
-            <button className="btn pri" type="submit" disabled={!voice || Object.keys(features).every((f) => features[f] === voice.features[f])}>
-              Save
-            </button>
-            <span className="sync">Try each one with staff first.</span>
-          </div>
-        </form>
-
-        <div className="panel">
-          <div className="ph">
-            <h2>Invites</h2>
-            <span className="pill">{invites.length} open</span>
-          </div>
-          <form className="formacts" style={{ paddingTop: 16 }} onSubmit={invite}>
-            <label className="sr" htmlFor="inv">
-              Email to invite
-            </label>
-            <input id="inv" className="input" type="email" placeholder="reader@example.com" value={email} onChange={(e) => setEmail(e.target.value)} style={{ flex: 1, minWidth: 200 }} required />
-            <button className="btn pri" type="submit">
-              Send invite
-            </button>
-          </form>
-          <div className="tw">
-            <table>
-              <tbody>
-                {invites.map((i) => (
-                  <tr key={i.id}>
-                    <td>{i.email}</td>
-                    <td className="meta">Expires {formatDateTime(i.expiresAt)}</td>
-                    <td>
-                      <div className="rowact">
-                        <button className="btn" type="button" onClick={() => revoke(i)}>
-                          Cancel
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      <div className="cols" style={{ marginTop: 16 }}>
-        <div className="panel">
-          <div className="ph">
-            <h2>Your sign-in</h2>
-            <span className={`badge ${passkeys ? 'ok' : 'warn'}`}>
-              <span className={`dot ${passkeys ? 'ok' : 'warn'}`} />
-              {passkeys ? `${passkeys} passkey${passkeys === 1 ? '' : 's'}` : 'No passkey'}
-            </span>
-          </div>
-          <div className="pb" style={{ display: 'grid', gap: 12 }}>
-            <p className="meta">Passkeys for this portal are separate from the reader app. Add one here to confirm changes without waiting for email.</p>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-              <button className="btn pri" type="button" onClick={addPasskey}>
-                Add a passkey
-              </button>
-              <ThemeSwitch label="Your admin theme" onChange={(theme) => void api('/me', { method: 'PATCH', body: { theme } }).catch(() => {})} key={me.theme} />
-            </div>
-          </div>
-          <div className="note">
-            <LockIcon size={16} />
-            <span>
-              Signed in as {me.email}. Admin sessions last 8 hours. Staff see account details only, never book content.
-            </span>
-          </div>
-        </div>
-
-        <div className="panel">
-          <div className="ph">
-            <h2>Connected services</h2>
-          </div>
-          <div className="pb kv">
-            <div>
-              <span>Stripe key</span>
-              <b>{voice ? (voice.secrets.stripe ? 'Set' : 'Missing') : '…'}</b>
-            </div>
-            <div>
-              <span>Stripe webhook secret</span>
-              <b>{voice ? (voice.secrets.stripeWebhook ? 'Set' : 'Missing') : '…'}</b>
-            </div>
-            <div>
-              <span>Azure Speech key</span>
-              <b>{voice ? (voice.secrets.azureSpeech ? 'Set' : 'Missing') : '…'}</b>
-            </div>
-            <div>
-              <span>Azure Translator key</span>
-              <b>{voice ? (voice.secrets.azureTranslator ? 'Set' : 'Missing') : '…'}</b>
-            </div>
-            <div>
-              <span>Workers AI</span>
-              <b>{voice ? (voice.secrets.ai ? 'Connected' : 'Missing') : '…'}</b>
-            </div>
-          </div>
-          <div className="note">
-            <LockIcon size={16} />
-            <span>Keys live as encrypted secrets on the API Worker in Cloudflare. They are never shown here or sent to the browser.</span>
-          </div>
-        </div>
-      </div>
-    </section>
+function You({ me, say, fail }: Says & { me: Me }) {
+  const [passkeys, setPasskeys] = useState<number | null>(null);
+  useEffect(() => void authClient.passkey.listUserPasskeys().then((r) => setPasskeys(r.data?.length ?? 0)), []);
+  async function addPasskey() {
+    const r = await authClient.passkey.addPasskey({ name: 'Admin portal' });
+    if (r?.error) return fail(new Error(r.error.message ?? 'The passkey was not added.'));
+    setPasskeys((n) => (n ?? 0) + 1);
+    say('Passkey added. Use it to sign in and to confirm changes here.');
+  }
+  return (
+    <Section id="you" title="Your sign-in" text="Only for this portal. The reader app has its own passkeys. Staff see account details, never book content.">
+      <Row title="Passkeys" text={passkeys === null ? 'Loading…' : passkeys ? `You have ${passkeys}. Use one to sign in and to confirm changes.` : 'You have none. Add one to confirm changes without waiting for an email.'}>
+        <button className="btn" type="button" onClick={() => void addPasskey()}>
+          Add a passkey
+        </button>
+      </Row>
+      <Row title="Theme">
+        <ThemeSwitch label="Your admin theme" onChange={(theme) => void api('/me', { method: 'PATCH', body: { theme } }).catch(() => {})} key={me.theme} />
+      </Row>
+    </Section>
   );
 }
