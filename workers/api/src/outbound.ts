@@ -4,8 +4,12 @@
  */
 export function publicHost(raw: string): boolean {
   const host = raw.toLowerCase().replace(/\.$/, '');
-  if (!host.includes('.') || /^[\d.]+$/.test(host) || host.startsWith('[') || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.localhost')) return false;
-  return host !== 'midnightpoetry.studio' && !host.endsWith('.midnightpoetry.studio');
+  return internetHost(host) && host !== 'midnightpoetry.studio' && !host.endsWith('.midnightpoetry.studio');
+}
+
+/** A name on the internet: no IP addresses and no names that only work on a local network. */
+export function internetHost(host: string): boolean {
+  return host.includes('.') && !/^[\d.]+$/.test(host) && !host.startsWith('[') && !/\.(local|internal|localhost)$/.test(host);
 }
 
 export function publicUrl(raw: string, base?: string): URL | null {

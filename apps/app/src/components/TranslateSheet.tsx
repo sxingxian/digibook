@@ -1,5 +1,6 @@
 import { api, ApiError } from '@digibook/ui';
 import { useEffect, useState } from 'react';
+import type { AiService } from '../App';
 import { CloseIcon } from '../icons';
 import type { Near } from '../lib/words';
 import { Hear, SaveWord } from './SaveWord';
@@ -9,13 +10,13 @@ const MAX = 3000; // What the API takes at once.
 const OPTIONS = LANGUAGES.map((l) => [l, languageName(l)] as const).sort((a, b) => a[1].localeCompare(b[1]));
 
 /** The picked text in another language. The first time in a book, it asks before anything is sent. */
-export function TranslateSheet({ text: selected, near, canSave, bookId, lang, onClose }: { text: string; near: Near; canSave?: boolean; bookId: string; lang: string | null; onClose: () => void }) {
+export function TranslateSheet({ service, text: selected, near, canSave, bookId, lang, onClose }: { service: AiService; text: string; near: Near; canSave?: boolean; bookId: string; lang: string | null; onClose: () => void }) {
   const [whole, setWhole] = useState(false);
   const text = whole ? near.paragraph : selected;
   // A word or a short phrase is worth keeping, a paragraph isn't.
   const short = !whole && selected.length <= 80 && selected.split(/\s+/).length <= 5;
   const consentKey = `db-translate-ok-${bookId}`;
-  const [ok, setOk] = useState(() => localStorage.getItem(consentKey) === '1');
+  const [ok, setOk] = useState(() => localStorage.getItem(consentKey) === service.tag);
   const [to, setTo] = useState(() => {
     const kept = localStorage.getItem('db-translate-to');
     return kept && LANGUAGES.includes(kept) ? kept : likelyLanguage(navigator.languages, lang);
@@ -29,14 +30,14 @@ export function TranslateSheet({ text: selected, near, canSave, bookId, lang, on
     let live = true;
     setDone(null);
     setError(null);
-    api<{ text: string; from: string | null }>('/translate', { method: 'POST', body: { text: picked, to } }).then(
+    api<{ text: string; from: string | null }>('/translate', { method: 'POST', body: { text: picked, to, service: service.tag } }).then(
       (r) => live && setDone(r),
       (e) => live && setError(e instanceof ApiError ? e.message : 'That did not work. Try again.'),
     );
     return () => {
       live = false;
     };
-  }, [ok, to, picked]);
+  }, [ok, to, picked, service.tag]);
 
   return (
     <div className="pop low" role="dialog" aria-label="Translate">
@@ -57,7 +58,7 @@ export function TranslateSheet({ text: selected, near, canSave, bookId, lang, on
           <CloseIcon />
         </button>
       </div>
-      {!ok && <p className="ask">Translating sends the words you pick to Microsoft. The rest of the book stays encrypted. Use it for this book?</p>}
+      {!ok && <p className="ask">Translating sends the words you pick to {service.name}{service.own && ', run by the people behind this digibook'}. The rest of the book stays encrypted. Use it for this book?</p>}
       <div className="into">
         <label htmlFor="into">Translate into</label>
         <select
@@ -101,7 +102,7 @@ export function TranslateSheet({ text: selected, near, canSave, bookId, lang, on
           </div>
           {canSave && short && done && <SaveWord key={`${to}${done.text}`} word={selected} meaning={done.text} lang={done.from ?? lang} to={{ bookId, near }} />}
           <p className="meta">
-            {done?.from ? `From ${languageName(done.from)}, by Microsoft.` : 'By Microsoft.'}
+            {done?.from ? `From ${languageName(done.from)}, by ${service.name}.` : `By ${service.name}.`}
             {text.length > MAX && ' Only the first part of a long selection is translated.'}
           </p>
         </>
@@ -111,7 +112,7 @@ export function TranslateSheet({ text: selected, near, canSave, bookId, lang, on
             className="btn pri"
             type="button"
             onClick={() => {
-              localStorage.setItem(consentKey, '1');
+              localStorage.setItem(consentKey, service.tag);
               setOk(true);
             }}
           >

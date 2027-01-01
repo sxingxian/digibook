@@ -19,10 +19,6 @@ export interface Env {
   STRIPE_SECRET_KEY?: string;
   /** Signing secret of the Stripe webhook endpoint (whsec_…). */
   STRIPE_WEBHOOK_SECRET?: string;
-  /** Azure AI Speech key for cloud voices. */
-  AZURE_SPEECH_KEY?: string;
-  /** Azure AI Translator key. */
-  AZURE_TRANSLATOR_KEY?: string;
   /** Workers AI, for the story so far and questions about a book. */
   AI?: Ai;
   /** Another Workers AI chat model instead of the one in routes/help.ts. */

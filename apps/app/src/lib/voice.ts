@@ -143,12 +143,14 @@ export class CloudSpeaker extends Speaker {
   private audio = new Audio();
   private cache = new Map<string, Promise<string>>();
   cloudVoice = '';
+  /** The service the reader agreed to. */
+  service = '';
 
   private fetchAudio(text: string): Promise<string> {
     const key = `${this.cloudVoice}|${text}`;
     let p = this.cache.get(key);
     if (!p) {
-      p = fetch('/api/tts', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: text.slice(0, 1500), voice: this.cloudVoice }) }).then(
+      p = fetch('/api/tts', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: text.slice(0, 1500), voice: this.cloudVoice, service: this.service }) }).then(
         async (res) => {
           if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { message?: string }).message ?? 'The cloud voice did not answer.');
           return URL.createObjectURL(await res.blob());

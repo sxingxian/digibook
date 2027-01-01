@@ -868,8 +868,8 @@ export function EpubReader({
       )}
       {panel === 'type' && <TextPanel prefs={prefs} set={set} onClose={() => setPanel(null)} />}
       {lookup && <LookupSheet key={lookup.text} text={lookup.text} lang={lang} saving={words ? { bookId: book.id, near: lookup.near } : undefined} onClose={closeSheets} />}
-      {translating && <TranslateSheet key={translating.text} text={translating.text} near={translating.near} canSave={words} bookId={book.id} lang={lang} onClose={closeSheets} />}
-      {soFar && <SoFarSheet bookId={book.id} percent={Math.round((loc?.fraction ?? 0) * 100)} gather={gather} onClose={closeSheets} />}
+      {translating && tools?.translate && <TranslateSheet service={tools.translate} key={translating.text} text={translating.text} near={translating.near} canSave={words} bookId={book.id} lang={lang} onClose={closeSheets} />}
+      {soFar && tools?.ai && <SoFarSheet service={tools.ai} bookId={book.id} percent={Math.round((loc?.fraction ?? 0) * 100)} gather={gather} onClose={closeSheets} />}
       {club && clubNote && <ClubSheet club={club} id={clubNote} onChange={reloadClub} onClose={closeSheets} />}
       {footnote && <FootnoteSheet note={footnote} onClose={() => setFootnote(null)} />}
 

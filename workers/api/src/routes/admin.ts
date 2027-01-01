@@ -1,9 +1,12 @@
 import { takeDown } from './editions';
-import { clubNotes, clubReports, clubs, editions, appSettings, auditEvents, books, invites, plans, sessions, storageSources, subscriptions, users } from '@digibook/db';
+import { aiServices, clubNotes, clubReports, clubs, editions, appSettings, auditEvents, books, invites, plans, sessions, storageSources, subscriptions, users } from '@digibook/db';
 import { and, asc, desc, eq, gte, ilike, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
+import { AiError, aiSettings, jobsOf, kindOf, look, serviceById, serviceUrl, tryOut, wideOpen, type Service } from '../ai';
 import { audit } from '../audit';
+import { sealSecret } from '../crypto';
+import { limit } from '../limit';
 import { asSystem } from '../db';
 import { linkEmail, sendEmail } from '../email';
 import { FEATURES } from '../features';
@@ -281,13 +284,8 @@ adminRoutes.get('/settings', async (c) => {
     allowedDomains: s?.allowedDomains ?? [],
     hostedStorage: s?.hostedStorage ?? 'staff',
     hostedCapBytes: s?.hostedCapBytes ?? null,
-    ttsProvider: s?.ttsProvider ?? 'off',
-    ttsRegion: s?.ttsRegion ?? null,
-    translateAccess: s?.translateAccess ?? 'off',
-    translateRegion: s?.translateRegion ?? null,
-    aiAccess: s?.aiAccess ?? 'off',
     features: Object.fromEntries(FEATURES.map((f) => [f, s?.features[f] ?? 'off'])),
-    secrets: { stripe: Boolean(c.env.STRIPE_SECRET_KEY), stripeWebhook: Boolean(c.env.STRIPE_WEBHOOK_SECRET), azureSpeech: Boolean(c.env.AZURE_SPEECH_KEY), azureTranslator: Boolean(c.env.AZURE_TRANSLATOR_KEY), ai: Boolean(c.env.AI) },
+    secrets: { stripe: Boolean(c.env.STRIPE_SECRET_KEY), stripeWebhook: Boolean(c.env.STRIPE_WEBHOOK_SECRET) },
     updatedAt: s?.updatedAt,
   });
 });
@@ -360,25 +358,178 @@ adminRoutes.get('/audit', async (c) => {
   return c.json({ events: rows, next: rows.length === PAGE ? rows[rows.length - 1]!.id : null });
 });
 
-adminRoutes.put('/settings/voices', async (c) => {
+const access = z.enum(['off', 'staff', 'plus', 'everyone']);
+
+// ----- AI services, and which one does what (ai.ts) -----
+
+adminRoutes.get('/ai', async (c) => {
+  const { s } = await aiSettings(c.get('db'));
+  const rows = await asSystem(c.get('db'), (tx) => tx.select().from(aiServices).orderBy(asc(aiServices.createdAt)));
+  return c.json({
+    services: rows.map(({ keyEnc, accessSecretEnc, rev: _, createdAt: __, ...r }) => ({ ...r, hasKey: Boolean(keyEnc), hasAccess: Boolean(accessSecretEnc), jobs: jobsOf(r) })),
+    workersAi: Boolean(c.env.AI),
+    jobs: Object.fromEntries(JOBS.map((k) => [k, s[k]])),
+  });
+});
+
+const JOBS = ['aiService', 'aiAccess', 'aiPerReader', 'aiPerDay', 'translateService', 'translateAccess', 'translatePerReader', 'translatePerMonth', 'voiceService', 'voicePerMonth'] as const;
+const count = (max: number) => z.number().int().min(1).max(max);
+adminRoutes.put('/ai/jobs', async (c) => {
   requireFresh(c);
-  const input = await body(c, z.object({ provider: z.enum(['off', 'azure']), region: z.string().trim().toLowerCase().regex(/^[a-z0-9]{2,30}$/).nullable() }));
-  if (input.provider === 'azure' && !input.region) fail(400, 'invalid', 'Enter the Azure region, for example southeastasia.');
+  const input = await body(
+    c,
+    z.object({
+      aiService: z.uuid().nullable(),
+      aiAccess: access,
+      aiPerReader: count(1e6),
+      aiPerDay: count(1e6),
+      translateService: z.uuid().nullable(),
+      translateAccess: access,
+      translatePerReader: count(1e9),
+      translatePerMonth: count(1e9),
+      voiceService: z.uuid().nullable(),
+      voicePerMonth: count(1e9),
+    }),
+  );
   const db = c.get('db');
-  await db.update(appSettings).set({ ttsProvider: input.provider, ttsRegion: input.region, updatedBy: c.get('me')!.user.id }).where(eq(appSettings.id, 1));
-  await audit(db, c.env, c.req.raw, actor(c), 'settings.voices', { targetType: 'settings', metadata: input });
+  const rows = await asSystem(db, (tx) => tx.select().from(aiServices));
+  for (const [id, job] of [[input.aiService, 'chat'], [input.translateService, 'translate'], [input.voiceService, 'speech']] as const) {
+    const row = id && rows.find((r) => r.id === id);
+    if (id && !(row && jobsOf(row).includes(job))) fail(400, 'invalid', 'Pick a service that can do this.');
+  }
+  await db.update(appSettings).set({ ...input, updatedBy: c.get('me')!.user.id }).where(eq(appSettings.id, 1));
+  await audit(db, c.env, c.req.raw, actor(c), 'settings.ai', { targetType: 'settings', metadata: input });
   return c.json({ ok: true });
 });
 
-const access = z.enum(['off', 'staff', 'plus', 'everyone']);
-adminRoutes.put('/settings/help', async (c) => {
+const secret = z.string().trim().max(2000).regex(/^[\x21-\x7e]*$/).default('');
+const model = z.string().trim().max(120).regex(/^[\w.:/@+() -]*$/).default('');
+const serviceSchema = z.object({
+  id: z.uuid().optional(),
+  kind: z.string().max(30),
+  name: z.string().trim().min(1).max(60).regex(/^[^<>\p{Cc}]+$/u),
+  url: z.string().max(300).default(''),
+  region: z.string().trim().toLowerCase().max(30).default(''),
+  own: z.boolean().default(false),
+  /** Empty while editing: keep the saved one. */
+  key: secret,
+  accessId: secret,
+  accessSecret: secret,
+  chatModel: model,
+  speechModel: model,
+  voices: z.array(z.string().trim().min(1).max(120).regex(/^[\w.:/@+() -]+$/)).max(200).default([]),
+  maxChars: z.number().int().min(4000).max(60_000).default(56_000),
+});
+
+/** Only the owner says where words of books may go. */
+function ownerOnly(c: C) {
   requireFresh(c);
-  const input = await body(c, z.object({ translateAccess: access, translateRegion: z.string().trim().toLowerCase().regex(/^[a-z0-9]{2,30}$/).nullable(), aiAccess: access }));
-  if (input.translateAccess !== 'off' && !input.translateRegion) fail(400, 'invalid', 'Enter the Azure region, for example southeastasia.');
-  if (input.translateAccess !== 'off' && !c.env.AZURE_TRANSLATOR_KEY) fail(400, 'no_key', 'Add the AZURE_TRANSLATOR_KEY secret to the API Worker first.');
+  if (c.get('me')!.user.role !== 'owner') fail(403, 'forbidden', 'Only the owner can change AI services.');
+}
+
+/** What was typed, with the saved secrets where a field was left empty. They never follow a service to a new address. */
+async function draftOf(c: C): Promise<{ draft: Service; before: Service | null }> {
+  const input = await body(c, serviceSchema);
+  const k = kindOf(input.kind) ?? fail(400, 'invalid', 'Pick a service from the list.');
+  const before = input.id ? ((await serviceById(c.env, c.get('db'), input.id)) ?? fail(404, 'not_found', 'No such service.')) : null;
+  if (before && before.kind !== input.kind) fail(400, 'invalid', 'Add a new service for another provider.');
+  const azure = k.format.startsWith('azure');
+  const url = azure ? null : (k.url ?? serviceUrl(c.env, input.url) ?? fail(400, 'invalid_url', 'Enter an https address on the internet, for example https://ollama.example.com. Local addresses cannot be reached from Cloudflare.'));
+  if (azure && !/^[a-z0-9]{2,30}$/.test(input.region)) fail(400, 'invalid', 'Enter the Azure region, for example southeastasia.');
+  const same = Boolean(before) && (!url || new URL(url).host === new URL(before!.url!).host);
+  const key = input.key || (same ? before!.key : null);
+  const accessSecret = input.accessId ? input.accessSecret || (same ? before!.accessSecret : null) : null;
+  if (!key && (azure || k.url)) fail(400, 'no_key', 'Enter the key of this service.');
+  if (before && !same && (before.key || before.accessSecret) && !input.key && !input.accessSecret) fail(400, 'no_key', 'The address is new, so enter the key or Access secret again.');
+  if (input.accessId && !accessSecret) fail(400, 'no_key', 'Enter the Access client secret too.');
+  const does = (job: 'chat' | 'speech') => k.jobs.includes(job);
+  return {
+    before,
+    draft: {
+      id: before?.id ?? crypto.randomUUID(),
+      kind: input.kind,
+      name: input.name,
+      url,
+      region: azure ? input.region : null,
+      own: !azure && !k.url && input.own,
+      key,
+      accessId: k.url || azure ? null : input.accessId || null,
+      accessSecret: k.url || azure ? null : accessSecret,
+      chatModel: (!azure && does('chat') && input.chatModel) || null,
+      speechModel: (!azure && does('speech') && input.speechModel) || null,
+      voices: !azure && does('speech') ? [...new Set(input.voices)] : [],
+      maxChars: input.maxChars,
+      rev: before?.rev ?? 1,
+      ok: true,
+    },
+  };
+}
+/** What went wrong, for the dialog. Anything else is ours. */
+const explain = (e: unknown): never => {
+  if (e instanceof AiError) fail(400, 'service_failed', e.message);
+  throw e;
+};
+
+/** Before a model is picked: connects and reads what there is. With one: also uses it once. Saves nothing. */
+adminRoutes.post('/ai/services/check', async (c) => {
+  ownerOnly(c);
+  const { draft } = await draftOf(c);
+  await limit(c.get('db'), `ai-check:${c.get('me')!.user.id}`, 60, 10 * 60_000);
+  const ready = jobsOf(draft).length > 0;
+  // A service without a list of models can still work, once the owner types one.
+  const found = await look(draft).catch((e) => (ready ? { models: [], voices: [] } : explain(e)));
+  const trial = { ...draft, voices: draft.voices.length ? draft.voices : found.voices };
+  const ms = ready ? await tryOut(trial).catch(explain) : null;
+  return c.json({ ...found, ms, open: await wideOpen(draft) });
+});
+
+adminRoutes.post('/ai/services', async (c) => {
+  ownerOnly(c);
+  const { draft: d, before } = await draftOf(c);
   const db = c.get('db');
-  await db.update(appSettings).set({ ...input, updatedBy: c.get('me')!.user.id }).where(eq(appSettings.id, 1));
-  await audit(db, c.env, c.req.raw, actor(c), 'settings.help', { targetType: 'settings', metadata: input });
+  const jobs = jobsOf(d);
+  if (before) {
+    const { s } = await aiSettings(db);
+    const needs = ([[s.aiService, 'chat'], [s.translateService, 'translate'], [s.voiceService, 'speech']] as const).filter(([id]) => id === d.id);
+    if (needs.some(([, job]) => !jobs.includes(job))) fail(409, 'in_use', 'This service is still picked for a job it would no longer do. Pick another one for it first.');
+  }
+  const tookMs = await tryOut(d).catch(explain);
+  const row = {
+    kind: d.kind,
+    name: d.name,
+    url: d.url,
+    region: d.region,
+    own: d.own,
+    keyEnc: d.key ? await sealSecret(c.env, `${d.id}:key`, d.key) : null,
+    accessId: d.accessId,
+    accessSecretEnc: d.accessSecret ? await sealSecret(c.env, `${d.id}:access`, d.accessSecret) : null,
+    chatModel: d.chatModel,
+    speechModel: d.speechModel,
+    voices: d.voices,
+    maxChars: d.maxChars,
+    rev: before ? before.rev + (before.url !== d.url || before.name !== d.name || before.own !== d.own ? 1 : 0) : 1,
+    ok: true,
+    tookMs,
+  };
+  await asSystem(db, async (tx) => {
+    if (before) return void (await tx.update(aiServices).set(row).where(eq(aiServices.id, d.id)));
+    const [n] = await tx.select({ n: sql<number>`count(*)::int` }).from(aiServices);
+    if (n!.n >= 20) fail(409, 'too_many', 'You can add up to 20 services.');
+    await tx.insert(aiServices).values({ id: d.id, ...row });
+  });
+  await audit(db, c.env, c.req.raw, actor(c), before ? 'ai.change' : 'ai.add', { targetType: 'ai', targetId: d.id, metadata: { kind: d.kind, name: d.name, url: d.url, newKey: d.key !== (before?.key ?? null) } });
+  return c.json({ id: d.id }, before ? 200 : 201);
+});
+
+adminRoutes.delete('/ai/services/:id', async (c) => {
+  ownerOnly(c);
+  const id = uuid.safeParse(c.req.param('id')).data ?? fail(404, 'not_found', 'No such service.');
+  const db = c.get('db');
+  const { s } = await aiSettings(db);
+  if ([s.aiService, s.translateService, s.voiceService].includes(id)) fail(409, 'in_use', 'This service is still in use. Pick another one for its job first.');
+  const [gone] = await asSystem(db, (tx) => tx.delete(aiServices).where(eq(aiServices.id, id)).returning({ name: aiServices.name }));
+  if (!gone) fail(404, 'not_found', 'No such service.');
+  await audit(db, c.env, c.req.raw, actor(c), 'ai.remove', { targetType: 'ai', targetId: id, metadata: gone });
   return c.json({ ok: true });
 });
 

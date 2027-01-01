@@ -92,18 +92,47 @@ export const appSettings = pgTable('app_settings', {
   hostedStorage: text('hosted_storage', { enum: ['off', 'staff', 'plus', 'everyone'] }).notNull().default('staff'),
   hostedCapBytes: bigint('hosted_cap_bytes', { mode: 'number' }),
   stripeProductId: text('stripe_product_id'),
-  ttsProvider: text('tts_provider', { enum: ['off', 'azure'] }).notNull().default('off'),
-  ttsRegion: text('tts_region'),
   translateAccess: text('translate_access', { enum: ['off', 'staff', 'plus', 'everyone'] }).notNull().default('off'),
-  translateRegion: text('translate_region'),
+  /** Null: Workers AI. */
+  translateService: uuid('translate_service'),
+  translatePerReader: integer('translate_per_reader').notNull().default(100_000),
+  translatePerMonth: integer('translate_per_month').notNull().default(2_000_000),
+  /** Null: device voices only. */
+  voiceService: uuid('voice_service'),
+  voicePerMonth: integer('voice_per_month').notNull().default(500_000),
   features: jsonb('features').$type<Record<string, 'off' | 'staff' | 'plus' | 'everyone'>>().notNull().default({}),
   aiAccess: text('ai_access', { enum: ['off', 'staff', 'plus', 'everyone'] }).notNull().default('off'),
+  /** Null: Workers AI. */
+  aiService: uuid('ai_service'),
+  aiPerReader: integer('ai_per_reader').notNull().default(20),
+  aiPerDay: integer('ai_per_day').notNull().default(200),
   storageAlertAt: ts('storage_alert_at'),
   dailyJobAt: ts('daily_job_at'),
   /** Landing pricing words, checked by the API (workers/api/src/pricing.ts). Null: the built-in words. */
   pricingCopy: jsonb('pricing_copy').$type<Record<string, unknown>>(),
   updatedBy: uuid('updated_by'),
   updatedAt: ts('updated_at').notNull().defaultNow(),
+});
+
+/** AI services the owner adds (migrations/0018). Only the system role sees them, and the secrets are sealed. */
+export const aiServices = pgTable('ai_services', {
+  id: uuid('id').primaryKey(),
+  kind: text('kind').notNull(),
+  name: text('name').notNull(),
+  url: text('url'),
+  region: text('region'),
+  own: boolean('own').notNull().default(false),
+  keyEnc: bytea('key_enc'),
+  accessId: text('access_id'),
+  accessSecretEnc: bytea('access_secret_enc'),
+  chatModel: text('chat_model'),
+  speechModel: text('speech_model'),
+  voices: text('voices').array().notNull().default([]),
+  maxChars: integer('max_chars').notNull().default(56_000),
+  rev: integer('rev').notNull().default(1),
+  ok: boolean('ok').notNull().default(true),
+  tookMs: integer('took_ms'),
+  createdAt: ts('created_at').notNull().defaultNow(),
 });
 
 export const invites = pgTable('invites', {
