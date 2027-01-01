@@ -368,6 +368,7 @@ adminRoutes.get('/ai', async (c) => {
   return c.json({
     services: rows.map(({ keyEnc, accessSecretEnc, rev: _, createdAt: __, ...r }) => ({ ...r, hasKey: Boolean(keyEnc), hasAccess: Boolean(accessSecretEnc), jobs: jobsOf(r) })),
     workersAi: Boolean(c.env.AI),
+    owner: c.get('me')!.user.role === 'owner',
     jobs: Object.fromEntries(JOBS.map((k) => [k, s[k]])),
   });
 });
