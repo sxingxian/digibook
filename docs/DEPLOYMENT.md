@@ -235,7 +235,7 @@ If you had set `AZURE_SPEECH_KEY` or `AZURE_TRANSLATOR_KEY` on `digibook-api`, t
 3. **Access → Service auth** → create a service token and copy its client ID and secret. Then **Access → Applications** → add that hostname with one policy: action **Service Auth**, include that token. Without this, anyone who finds the address can use your AI; the check in the portal warns about it.
 4. In the portal, add the service with the address and the token.
 
-The machine has to be on. When it isn't, readers are told, and digibook does not switch to another service by itself. Cloudflare stops waiting after about two minutes, so pick a model your machine runs quickly. Ollama reads only about 4,000 tokens at once on most machines: keep **Text at once** at 12,000 characters, or raise Ollama's context length first.
+The machine has to be on. When it isn't, readers are told, and digibook does not switch to another service by itself. Cloudflare stops waiting after about two minutes, so pick a model your machine runs quickly. Ollama reads only about 4,000 tokens at once on most machines: keep **Characters at once** at 12,000, or raise Ollama's context length first.
 
 ## 11a. New features, one by one
 

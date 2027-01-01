@@ -66,7 +66,9 @@ export function Voicebar({ source, narrator, lang, chapters, book, place, auto }
   // One speaker per source and engine.
   useEffect(() => {
     const s = isNarrator ? new Narrator(narrator!.source, setPlaying, setNotice, narrator!.loadBlob) : isCloud ? new CloudSpeaker(source, setPlaying, setNotice) : new Speaker(source, setPlaying, setNotice);
+    const on = speaker.current?.playing;
     speaker.current = s;
+    if (on) void s.play(); // Another voice picked while reading: carry on with it.
     return () => s.destroy();
   }, [source, narrator, isNarrator, isCloud]);
 

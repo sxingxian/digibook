@@ -187,11 +187,11 @@ export function AiService({ service, onClose, onDone }: { service: Service | nul
             <div className="pair">
               {model('chatModel', k.speech ? 'Model for answers (optional)' : 'Model', (found?.models ?? []).filter((m) => f.kind !== 'openai' || !NOT_CHAT.test(m)), !k.speech)}
               <div className="field">
-                <label htmlFor="s-max">Text at once</label>
+                <label htmlFor="s-max">Characters at once</label>
                 <select id="s-max" className="input" value={f.maxChars} onChange={(e) => set({ maxChars: Number(e.target.value) })}>
                   {sizes.map((n) => (
                     <option key={n} value={n}>
-                      {n.toLocaleString('en-SG')} characters
+                      {n.toLocaleString('en-SG')}
                     </option>
                   ))}
                 </select>

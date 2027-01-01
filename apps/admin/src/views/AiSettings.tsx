@@ -123,7 +123,7 @@ export function AiSettings({ onDirty, ref }: { onDirty: (n: number) => void; ref
         <Row title="Cloudflare Workers AI" text="Comes with digibook and needs no key. Free, for about 50 answers a day for the whole site.">
           <span className={`st ${ai.workersAi ? 'ok' : 'warn'}`}>{ai.workersAi ? 'Ready' : 'Not connected'}</span>
         </Row>
-        <Row title="Something else" text={ai.owner ? 'OpenAI, Claude, Gemini, Azure, Ollama at home, or anything that takes the OpenAI format.' : 'Only the owner can add or change services.'}>
+        <Row title="Any other AI" text={ai.owner ? 'OpenAI, Claude, Gemini, Azure, Ollama at home, or anything that takes the OpenAI format.' : 'Only the owner can add or change services.'}>
           {ai.owner && (
             <button className="btn" type="button" onClick={() => setOpen('new')}>
               Add a service

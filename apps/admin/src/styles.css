@@ -1393,6 +1393,9 @@ dialog.sheet {
   gap: 0 12px;
   align-items: start;
 }
+.wide .field .meta {
+  margin-bottom: 0;
+}
 .wide .under {
   margin: -6px 0 14px;
 }
