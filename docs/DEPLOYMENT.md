@@ -85,8 +85,6 @@ Worker → **Settings → Variables and secrets** → add, each as type **Secret
 | `TURNSTILE_SECRET_KEY` | Optional, section 7. Set it together with the site key on `digibook-app`, never one without the other. |
 | `STRIPE_SECRET_KEY` | Optional, section 10. Until it is set, Plus can't be bought and the app says so. |
 | `STRIPE_WEBHOOK_SECRET` | Optional, section 10. Set it together with `STRIPE_SECRET_KEY`. |
-| `AZURE_SPEECH_KEY` | Optional, section 11. Needed only for cloud voices. |
-| `AZURE_TRANSLATOR_KEY` | Optional, section 11b. Needed only for translation. |
 | `LOOKUP_CONTACT` | Optional (a plain variable is fine). A web page or email address Wikimedia can write to about dictionary lookups. It asks every app to give one, and may slow down apps that do not. |
 
 The daily job (section 12) needs no secret, no setup and no Cloudflare cron trigger.
@@ -213,14 +211,31 @@ Prices are set in the admin portal and pushed to Stripe from there. You never cr
 
 A payment that fails keeps Plus working for 7 days while Stripe retries, then it stops. Books already stored stay readable; only new uploads to hosted storage stop.
 
-## 11. Cloud voices: Microsoft Azure (optional)
+## 11. AI services and cloud voices (optional)
 
-Device voices are free and always on. Cloud voices are a Plus extra: the text being read is sent to Azure to make the audio, and the app asks each reader once per book before it does.
+Translation, AI help (the story so far, people and questions) and cloud voices each use a service you pick. Everything is set in Admin → **Settings → AI and voices**; no key goes into Cloudflare. Only the owner can add a service. Keys are sealed with `FILE_KEY_SECRET` before they are saved, and the portal never shows them again.
 
-1. `portal.azure.com` → **Create a resource** → search **Speech** → Create. Pricing tier **Free F0** (500,000 characters a month at no cost). Region: **Southeast Asia** (or the one nearest your readers).
-2. Open the resource → **Keys and Endpoint** → copy **KEY 1** into `digibook-api` as the secret `AZURE_SPEECH_KEY`, then **Deployments → Retry**.
-3. Admin → **Settings → Cloud voices** → **Microsoft Azure**, type the region exactly as Azure shows it without spaces (for example `southeastasia`), Save.
-4. Admin → **Plans** sets how many characters a month each Plus reader gets. Keep the total under the free 500,000 unless you move the resource to a paid tier.
+**Add a service**, pick what it is, enter its key or address, then **Check connection**. Pick a model from the list and add it. After that, choose which service does each job, who can use it, and the limits for each reader and for the whole site. Set a spending limit at the provider as well. Readers are asked before the first use in each book, by the name you gave the service, and again when you pick another one.
+
+| Service | Where the key is |
+| --- | --- |
+| Cloudflare Workers AI | Nothing to add: the deploy connects it. It stops for the day at 9,000 of the 10,000 neurons that are free. The plain variable `AI_MODEL` on `digibook-api` picks another model. |
+| OpenAI, Claude, Gemini, OpenRouter, Mistral, Groq, DeepSeek | The API keys page of each one. Make a key for digibook alone. |
+| Azure Translator, Azure Speech | `portal.azure.com` → **Create a resource** → **Translator** or **Speech**, tier **Free F0** (two million and 500,000 characters a month), region **Southeast Asia**. Then **Keys and Endpoint** → **KEY 1**, and the region without spaces (`southeastasia`). |
+| Other | Any address that takes the OpenAI format. |
+
+Device voices are free and always on. Cloud voices are a Plus extra; Admin → **Plans** sets how many characters a month each Plus reader gets.
+
+If you had set `AZURE_SPEECH_KEY` or `AZURE_TRANSLATOR_KEY` on `digibook-api`, they are no longer used. Delete them there and add the keys in the portal.
+
+**AI on your own computer or NAS** (Ollama, LM Studio, or Kokoro for voices). Cloudflare can't see your network, so the AI needs an https address:
+
+1. Cloudflare → **Zero Trust → Networks → Tunnels** → create a tunnel and install its connector on the machine that runs the AI. Cloudflare shows the installer or the Docker line for it. No router ports are opened.
+2. Add a public hostname one level deep, such as `ollama.midnightpoetry.studio`, pointing at `http://localhost:11434` (Ollama), `:1234` (LM Studio) or `:8880` (Kokoro). For Ollama, set **HTTP Host Header** to `localhost:11434` in the hostname's settings.
+3. **Access → Service auth** → create a service token and copy its client ID and secret. Then **Access → Applications** → add that hostname with one policy: action **Service Auth**, include that token. Without this, anyone who finds the address can use your AI; the check in the portal warns about it.
+4. In the portal, add the service with the address and the token.
+
+The machine has to be on. When it isn't, readers are told, and digibook does not switch to another service by itself. Cloudflare stops waiting after about two minutes, so pick a model your machine runs quickly. Ollama reads only about 4,000 tokens at once on most machines: keep **Text at once** at 12,000 characters, or raise Ollama's context length first.
 
 ## 11a. New features, one by one
 
@@ -234,18 +249,6 @@ Bigger additions arrive switched off. Admin → **Settings → New features** ha
 | Family library | A reader with Plus invites up to 5 people by email and picks the books each one may read (Settings → **Family**, then the family icon in a book's details). An invitation only works for the address it was sent to, for 7 days. While sign-up is **invite only**, it also lets that person create an account; when sign-up is closed, it does not. When Plus ends, sharing pauses until it is back. |
 | Book clubs | A reader with Plus starts a club for a book (Library → **Clubs**) and sends a link that works for 7 days. Up to 12 people with an account join, each with their own copy; no book is ever shared. Highlights and notes stay hidden until a member has read that far. A member can share at most 400 characters in one highlight and 5,000 in all. While sign-up is **invite only**, a club link does not let new people create an account. Notes that members report are in Admin → **Reported notes**. |
 | Books from authors | You approve an author in Admin → **Users** (Make author). They publish a book in Settings → **Publishing**, up to 200 MB in all on hosted storage, and make links that work once, for a year. A buyer signs in and gets the book for good; it is stored once however many readers have it. Money never passes through digibook: authors sell where they like. While sign-up is **invite only**, a link does not let new people create an account, so open sign-up before an author sells to strangers. After a rights complaint, take a book down in Admin → **Published books**. |
-
-## 11b. Translation and AI help (optional)
-
-Both are off until you switch them on in Admin → **Settings → Translation and AI**, where you also choose who gets them: staff, Plus or everyone. Readers are asked before the first use in each book, because the words go to another service.
-
-**Translation**
-
-1. `portal.azure.com` → **Create a resource** → search **Translator** → Create. Pricing tier **Free F0** (two million characters a month at no cost). Region: **Southeast Asia** (or the one nearest your readers).
-2. Open the resource → **Keys and Endpoint** → copy **KEY 1** into `digibook-api` as the secret `AZURE_TRANSLATOR_KEY`, then **Deployments → Retry**.
-3. In Admin, type the region exactly as Azure shows it without spaces, choose who can use it, Save.
-
-**AI help** uses Cloudflare Workers AI, which the deploy connects by itself. There is no key. The site stops for the day at 9,000 of the 10,000 neurons Cloudflare gives free each day, so it does not turn into a bill. Cloudflare says it does not keep the text or train on it. To try another model from Cloudflare's catalogue, set the plain variable `AI_MODEL` on `digibook-api`.
 
 ## 12. Daily checks
 
