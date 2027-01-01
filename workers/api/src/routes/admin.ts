@@ -3,7 +3,7 @@ import { aiServices, clubNotes, clubReports, clubs, editions, appSettings, audit
 import { and, asc, desc, eq, gte, ilike, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import { AiError, aiSettings, jobsOf, kindOf, look, serviceById, serviceUrl, tryOut, wideOpen, type Service } from '../ai';
+import { AiError, aiSettings, jobsOf, kindOf, lineFor, look, serviceById, serviceUrl, speak, tryOut, wideOpen, type Service } from '../ai';
 import { audit } from '../audit';
 import { sealSecret } from '../crypto';
 import { limit } from '../limit';
@@ -12,6 +12,7 @@ import { linkEmail, sendEmail } from '../email';
 import { FEATURES } from '../features';
 import { fail, type AppEnv } from '../http';
 import { isFresh, isStaff, parseDomains } from '../policy';
+import { readUpTo } from '../outbound';
 import { pricingCopySchema, resolvePricingCopy } from '../pricing';
 import { stripe, StripeError } from '../stripe';
 import { driverFor, StorageError, testDriver } from '../storage';
@@ -478,10 +479,24 @@ adminRoutes.post('/ai/services/check', async (c) => {
   await limit(c.get('db'), `ai-check:${c.get('me')!.user.id}`, 60, 10 * 60_000);
   const ready = jobsOf(draft).length > 0;
   // A service without a list of models can still work, once the owner types one.
-  const found = await look(draft).catch((e) => (ready ? { models: [], voices: [] } : explain(e)));
+  // Without a voice to try, what went wrong here is what the owner needs to know.
+  const mute = Boolean(draft.speechModel) && !draft.voices.length;
+  const found = await look(draft).catch((e) => (ready && !mute ? { models: [], voices: [] } : explain(e)));
   const trial = { ...draft, voices: draft.voices.length ? draft.voices : found.voices };
   const ms = ready ? await tryOut(trial).catch(explain) : null;
   return c.json({ ...found, ms, open: await wideOpen(draft) });
+});
+
+/** One made-up sentence in a voice, to hear it before it is offered to readers. Saves nothing. */
+adminRoutes.post('/ai/services/voice', async (c) => {
+  ownerOnly(c);
+  const { voice } = await body(c, z.object({ voice: serviceSchema.shape.voices.unwrap().element }));
+  const { draft } = await draftOf(c);
+  if (!draft.speechModel) fail(400, 'invalid', 'Pick a model for voices first.');
+  await limit(c.get('db'), `ai-voice:${c.get('me')!.user.id}`, 200, 10 * 60_000);
+  const sound = await speak(draft, lineFor(draft, voice), voice).then((r) => readUpTo(r, 2_000_000)).catch(explain);
+  if (!sound?.length) fail(400, 'service_failed', `${draft.name} did not send audio.`);
+  return new Response(sound, { headers: { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-store' } });
 });
 
 adminRoutes.post('/ai/services', async (c) => {

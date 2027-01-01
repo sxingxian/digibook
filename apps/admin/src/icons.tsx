@@ -81,3 +81,13 @@ export const FilesIcon = () => (
     <path d="m4 7.5 8 4.5 8-4.5M12 12v9" />
   </svg>
 );
+export const PlayIcon = () => (
+  <svg {...P}>
+    <path d="M7 4.5v15l12-7.5z" />
+  </svg>
+);
+export const StopIcon = () => (
+  <svg {...P}>
+    <rect x="6" y="6" width="12" height="12" rx="2" />
+  </svg>
+);
