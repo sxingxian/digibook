@@ -1,6 +1,6 @@
-import { formatDateTime } from '@digibook/ui';
 import { useEffect, useState } from 'react';
 import { adminApi } from '../admin-api';
+import { Ago, Head, Search, Seg } from '../parts';
 
 interface Event {
   id: number;
@@ -25,18 +25,50 @@ const KINDS = [
 const LABELS: Record<string, string> = {
   'auth.sign_in': 'Signed in to the app',
   'admin.sign_in': 'Signed in to admin',
+  'account.delete': 'Deleted their account',
+  'billing.subscription': 'Subscription changed',
+  'book.upload': 'Added a book',
+  'book.delete': 'Deleted a book',
+  'club.start': 'Started a book club',
+  'club.end': 'Ended a book club',
+  'club.note.keep': 'Kept a reported note',
+  'club.note.remove': 'Deleted a reported note',
+  'connection.add': 'Connected an app',
+  'connection.remove': 'Disconnected an app',
+  'edition.upload': 'Published a book',
+  'edition.links': 'Made links for a book',
+  'edition.claim': 'Claimed a book',
+  'edition.delete': 'Deleted a published book',
+  'edition.take_down': 'Took down a book',
+  'family.invite': 'Invited a family member',
+  'family.join': 'Joined a family',
+  'family.remove': 'Removed a family member',
+  'file.delete': 'Deleted a file',
+  'invite.create': 'Sent an invite',
+  'invite.revoke': 'Cancelled an invite',
+  'job.daily': 'Ran the daily checks',
+  'plan.push': 'Pushed prices to Stripe',
+  'plan.update': 'Changed a plan',
+  'pricing.copy': 'Changed the pricing page',
+  'settings.signup': 'Changed sign-up settings',
+  'settings.storage': 'Changed storage settings',
+  'settings.voices': 'Changed voice settings',
+  'settings.help': 'Changed translation and AI settings',
+  'settings.features': 'Changed features',
+  'storage.add': 'Connected storage',
+  'storage.remove': 'Disconnected storage',
+  'user.author': 'Made someone an author',
+  'user.author_end': 'Ended someone’s author role',
   'user.suspend': 'Suspended a user',
   'user.restore': 'Restored a user',
   'user.sign_out_all': 'Signed a user out everywhere',
   'user.role': 'Changed a role',
-  'invite.create': 'Sent an invite',
-  'invite.revoke': 'Cancelled an invite',
-  'settings.signup': 'Changed sign-up settings',
 };
+const what = (e: Event) => (e.result !== 'ok' && e.action.endsWith('.sign_in') ? `Tried to sign in to ${e.action === 'admin.sign_in' ? 'admin' : 'the app'}` : (LABELS[e.action] ?? e.action));
 
-export function Audit() {
+export function Audit({ failures }: { failures: boolean }) {
   const [q, setQ] = useState('');
-  const [kind, setKind] = useState('');
+  const [kind, setKind] = useState<(typeof KINDS)[number][0]>(failures ? 'failures' : '');
   const [events, setEvents] = useState<Event[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -46,6 +78,7 @@ export function Audit() {
     if (before) p.set('before', String(before));
     adminApi<{ events: Event[]; next: number | null }>(`/audit?${p}`).then(
       (r) => {
+        setError(null);
         setEvents((old) => (before ? [...old, ...r.events] : r.events));
         setNext(r.next);
       },
@@ -60,78 +93,65 @@ export function Audit() {
 
   return (
     <section aria-labelledby="h-au">
-      <div className="head">
-        <div>
-          <h1 id="h-au">Audit log</h1>
-          <p className="sub">Append-only. Nobody can edit or delete an entry, including staff.</p>
-        </div>
+      <Head id="h-au" title="Audit log" sub="Nobody can edit or delete an entry, including staff" />
+      <div className="tools">
+        <Seg label="Show" options={KINDS} value={kind} onChange={setKind} />
+        <Search label="Search person, action or target" value={q} onChange={setQ} />
       </div>
-      {error && <p className="error">{error}</p>}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
       <div className="panel">
-        <div className="tools">
-          <label className="search">
-            <span className="sr">Search audit log</span>
-            <input type="search" placeholder="Search actor, action or target" value={q} onChange={(e) => setQ(e.target.value)} />
-          </label>
-          {KINDS.map(([k, label]) => (
-            <button key={k} className="chip" type="button" aria-pressed={kind === k} onClick={() => setKind(k)}>
-              {label}
-            </button>
-          ))}
-        </div>
-        <div className="tw">
-          <table className="stack">
-            <thead>
-              <tr>
-                <th>Time</th>
-                <th>Actor</th>
-                <th>Action</th>
-                <th>Target</th>
-                <th>From</th>
-                <th>Result</th>
+        <table>
+          <thead>
+            <tr>
+              <th>What happened</th>
+              <th>Who</th>
+              <th>When</th>
+              <th className="wide">From</th>
+              <th>Result</th>
+            </tr>
+          </thead>
+          <tbody>
+            {events.map((e) => (
+              <tr key={e.id}>
+                <td className="first">
+                  <b>{what(e)}</b>
+                  {typeof e.metadata.email === 'string' ? <small>{e.metadata.email}</small> : e.targetId && <small className="mono">{`${e.targetType ?? ''} ${e.targetId.slice(0, 8)}`}</small>}
+                </td>
+                <td className="m">{e.actorEmail ?? (e.action.endsWith('.sign_in') ? 'Unknown' : 'System')}</td>
+                <td className="m num">
+                  <Ago at={e.at} />
+                </td>
+                <td className="wide mono" title="Hashed IP address">
+                  {e.ipHash?.slice(0, 8)}
+                </td>
+                <td className="side-r">
+                  <span className={`st ${e.result === 'ok' ? 'ok' : 'bad'}`}>{e.result === 'ok' ? 'OK' : e.result === 'denied' ? 'Denied' : 'Failed'}</span>
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {events.map((e) => (
-                <tr key={e.id}>
-                  <td className="first" style={{ whiteSpace: 'nowrap' }}>
-                    {formatDateTime(e.at)}
-                  </td>
-                  <td data-l="Actor">{e.actorEmail ?? 'System'}</td>
-                  <td data-l="Action">{LABELS[e.action] ?? e.action}</td>
-                  <td data-l="Target">
-                    {typeof e.metadata.email === 'string' ? e.metadata.email : e.targetType ? <span className="mono">{`${e.targetType} ${e.targetId?.slice(0, 8) ?? ''}`}</span> : ''}
-                  </td>
-                  <td data-l="From">
-                    <span className="mono" title="Hashed IP address">
-                      {e.ipHash?.slice(0, 8) ?? ''}
-                    </span>
-                  </td>
-                  <td data-l="Result">
-                    <span className={`badge ${e.result === 'ok' ? 'ok' : 'bad'}`}>{e.result === 'ok' ? 'OK' : e.result === 'denied' ? 'Denied' : 'Failed'}</span>
-                  </td>
-                </tr>
-              ))}
-              {events.length === 0 && !error && (
-                <tr>
-                  <td colSpan={6} className="first" style={{ color: 'var(--mute)' }}>
-                    No events match.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-        <div className="foot">
-          <span>
-            Showing {events.length} {events.length === 1 ? 'event' : 'events'}
-          </span>
-          {next && (
-            <button className="btn" type="button" onClick={() => load(next)}>
-              Older events
-            </button>
-          )}
-        </div>
+            ))}
+            {events.length === 0 && !error && (
+              <tr>
+                <td colSpan={5} className="first none">
+                  No events match.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <div className="foot">
+        <span>
+          Showing {events.length} {events.length === 1 ? 'event' : 'events'}
+        </span>
+        {next && (
+          <button className="btn quiet" type="button" onClick={() => load(next)}>
+            Older events
+          </button>
+        )}
       </div>
     </section>
   );

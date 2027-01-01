@@ -23,14 +23,40 @@ export const AuditIcon = () => (
 );
 export const SettingsIcon = () => (
   <svg {...P}>
-    <circle cx="12" cy="12" r="3" />
-    <path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" />
+    <path d="M4 7h9M19 7h1M4 17h1M11 17h9" />
+    <circle cx="16" cy="7" r="2.6" />
+    <circle cx="8" cy="17" r="2.6" />
   </svg>
 );
-export const LockIcon = ({ size }: { size?: number }) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true" style={size ? { width: size, height: size } : undefined}>
-    <rect x="5" y="10" width="14" height="10" rx="2" />
-    <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+export const MoreIcon = () => (
+  <svg {...P} strokeWidth={3} strokeLinecap="round">
+    <path d="M5 12h.01M12 12h.01M19 12h.01" />
+  </svg>
+);
+export const ChevronIcon = () => (
+  <svg {...P} className="chev">
+    <path d="m9 6 6 6-6 6" />
+  </svg>
+);
+export const UpDownIcon = () => (
+  <svg {...P}>
+    <path d="m8 9 4-4 4 4M8 15l4 4 4-4" />
+  </svg>
+);
+export const SearchIcon = () => (
+  <svg {...P}>
+    <circle cx="11" cy="11" r="6.5" />
+    <path d="m16 16 4 4" />
+  </svg>
+);
+export const CloseIcon = () => (
+  <svg {...P}>
+    <path d="M6 6l12 12M18 6 6 18" />
+  </svg>
+);
+export const UpIcon = () => (
+  <svg {...P}>
+    <path d="M12 19V5M6 11l6-6 6 6" />
   </svg>
 );
 export const PlansIcon = () => (
