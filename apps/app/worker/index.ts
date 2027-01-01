@@ -2,7 +2,7 @@
  * Worker in front of the reader app (digibookapp.midnightpoetry.studio): /api/* goes to the API Worker through a
  * service binding, everything else is the single-page app with strict security headers.
  */
-import { appCsp, cacheControl, COMMON_HEADERS, forwardToApi, withHeaders } from '@digibook/edge';
+import { appCsp, cacheControl, COMMON_HEADERS, forwardToApi, NIKO_LINK, nikoLinkHeaders, withHeaders } from '@digibook/edge';
 
 interface Env {
   ASSETS: Fetcher;
@@ -14,6 +14,7 @@ export default {
     const path = new URL(request.url).pathname;
     if (path === '/api' || path.startsWith('/api/')) return forwardToApi(request, env.API, 'app');
     const res = await env.ASSETS.fetch(request);
+    if (path === NIKO_LINK) return withHeaders(res, { ...nikoLinkHeaders(), 'X-Robots-Tag': 'noindex' });
     return withHeaders(res, {
       ...COMMON_HEADERS,
       'Content-Security-Policy': appCsp({ turnstile: true, reader: true }),

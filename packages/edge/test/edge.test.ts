@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { appCsp, forwardToApi, landingCsp, verifyAccess } from '../src';
+import { appCsp, forwardToApi, landingCsp, nikoLinkHeaders, verifyAccess } from '../src';
 
 const TEAM = 'example.cloudflareaccess.com';
 const AUD = 'aud-123';
@@ -83,5 +83,17 @@ describe('forwardToApi', () => {
     expect(seen?.get('X-Digibook-Surface')).toBe('app');
     expect(seen?.get('X-Digibook-Access-Email')).toBeNull();
     expect(res.headers.get('Cache-Control')).toBe('no-store');
+  });
+});
+
+describe('the page Superior Niko shows to link this app', () => {
+  it('may be framed by Superior Niko alone, and can do less than the app', () => {
+    const h = nikoLinkHeaders();
+    expect(h['Content-Security-Policy']).toMatch(/^default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'[^;]*; frame-ancestors https:\/\/app\.midnightpoetry\.studio;/);
+    expect(h['X-Frame-Options']).toBeUndefined();
+    expect(h['Cross-Origin-Embedder-Policy']).toBe('require-corp');
+    expect(h['Cross-Origin-Resource-Policy']).toBe('same-site');
+    expect(h['X-Content-Type-Options']).toBe('nosniff');
+    expect(appCsp({ turnstile: true, reader: true })).toContain('frame-ancestors https://app.midnightpoetry.studio');
   });
 });
