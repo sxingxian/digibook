@@ -1,8 +1,11 @@
 import { formatDateTime } from '@digibook/ui';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { adminApi } from '../admin-api';
+import { CloseIcon, UpIcon } from '../icons';
+import { Dialog, Head, useToast } from '../parts';
+import { link, to } from '../router';
 
-interface Plan {
+export interface Plan {
   id: string;
   code: 'free' | 'plus';
   name: string;
@@ -31,26 +34,26 @@ interface Data {
 }
 
 const money = (p: Pick<Plan, 'priceMinor' | 'currency'>) => new Intl.NumberFormat(undefined, { style: 'currency', currency: p.currency }).format(p.priceMinor / 100);
-const needsPush = (p: Plan) => p.code === 'plus' && (!p.stripeSyncedAt || (p.active && !p.stripePriceId));
+export const needsPush = (p: Plan) => p.code === 'plus' && (!p.stripeSyncedAt || (p.active && !p.stripePriceId));
 
 /** Plans and prices. Prices are edited here and pushed to Stripe, so the Stripe dashboard is never the source of truth. */
-export function Plans() {
+export function Plans({ tab }: { tab: 'plans' | 'pricing' }) {
   const [data, setData] = useState<Data | null>(null);
-  const [msg, setMsg] = useState<string | null>(null);
+  const { toast, say, fail } = useToast();
   const [editing, setEditing] = useState<Plan | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(() => adminApi<Data>('/plans').then(setData, (e: Error) => setMsg(e.message)), []);
+  const load = useCallback(() => adminApi<Data>('/plans').then(setData, fail), [fail]);
   useEffect(() => void load(), [load]);
 
   async function push() {
     setBusy(true);
     try {
       const r = await adminApi<{ pushed: string[] }>('/plans/push', { method: 'POST' });
-      setMsg(r.pushed.length ? `Pushed to Stripe: ${r.pushed.join(', ')}.` : 'Stripe already matches.');
+      say(r.pushed.length ? `Pushed to Stripe: ${r.pushed.join(', ')}.` : 'Stripe already matches.');
       await load();
     } catch (e) {
-      setMsg((e as Error).message);
+      fail(e);
     } finally {
       setBusy(false);
     }
@@ -60,99 +63,99 @@ export function Plans() {
 
   return (
     <section aria-labelledby="h-pl">
-      <div className="head">
-        <div>
-          <h1 id="h-pl">Plans</h1>
-          <p className="sub">{data ? `${data.subscribers.toLocaleString()} Plus ${data.subscribers === 1 ? 'subscriber' : 'subscribers'}` : 'Loading…'}</p>
-        </div>
-        <button className="btn pri" type="button" disabled={!data?.stripeReady || !pending || busy} onClick={() => void push()}>
-          {busy ? 'Pushing…' : pending ? `Push ${pending} to Stripe` : 'Stripe is up to date'}
-        </button>
-      </div>
-      {msg && (
-        <p className="meta" role="status" style={{ marginBottom: 12 }}>
-          {msg}
-        </p>
-      )}
-      {data && !data.stripeReady && (
-        <p className="banner warn" role="note">
-          Stripe is not connected. Add the STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET secrets to the API Worker in Cloudflare, then come back to push prices.
-        </p>
-      )}
-      <div className="panel">
-        <div className="tw">
-          <table className="stack">
-            <thead>
-              <tr>
-                <th>Plan</th>
-                <th>Price</th>
-                <th>Voice characters a month</th>
-                <th>On pricing page</th>
-                <th>Stripe</th>
-                <th>
-                  <span className="sr">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {data?.plans.map((p) => (
-                <tr key={p.id}>
-                  <td className="first">
-                    {p.name}
-                    {!p.active && <small className="meta"> (hidden)</small>}
-                  </td>
-                  <td data-l="Price">{p.code === 'free' ? 'Free' : `${money(p)} a ${p.interval}`}</td>
-                  <td data-l="Voice">{p.code === 'plus' && p.ttsCharsMonth ? p.ttsCharsMonth.toLocaleString() : 'Device voices only'}</td>
-                  <td data-l="Pricing page">{p.showOnPricing ? 'Shown' : 'Hidden'}</td>
-                  <td data-l="Stripe">
-                    {p.code === 'free' ? (
-                      <span className="meta">Not billed</span>
-                    ) : needsPush(p) ? (
-                      <span className="badge warn">
-                        <span className="dot warn" />
-                        Not pushed
-                      </span>
-                    ) : (
-                      <span className="badge ok" title={p.stripePriceId ?? undefined}>
-                        <span className="dot ok" />
-                        Synced {p.stripeSyncedAt ? formatDateTime(p.stripeSyncedAt) : ''}
-                      </span>
-                    )}
-                  </td>
-                  <td>
-                    <div className="rowact">
-                      <button className="btn" type="button" onClick={() => setEditing(p)}>
-                        Edit
-                      </button>
-                    </div>
-                  </td>
+      <Head id="h-pl" title="Plans" sub={data ? `${data.subscribers.toLocaleString()} Plus ${data.subscribers === 1 ? 'subscriber' : 'subscribers'}` : 'Loading…'}>
+        {tab === 'plans' && data?.stripeReady && pending > 0 && (
+          <button className="btn pri" type="button" disabled={busy} onClick={() => void push()}>
+            {busy ? 'Pushing…' : `Push ${pending} ${pending === 1 ? 'price' : 'prices'} to Stripe`}
+          </button>
+        )}
+      </Head>
+      <nav className="tabs" aria-label="Plans">
+        <a href={to('/plans')} onClick={link} aria-current={tab === 'plans' ? 'page' : undefined}>
+          Plans
+        </a>
+        <a href={to('/plans/pricing')} onClick={link} aria-current={tab === 'pricing' ? 'page' : undefined}>
+          Pricing page
+        </a>
+      </nav>
+      {tab === 'plans' ? (
+        <>
+          {data && !data.stripeReady && (
+            <p className="banner" role="note">
+              Stripe is not connected. Add the STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET secrets to the API Worker in Cloudflare, then come back to push prices.
+            </p>
+          )}
+          <div className="panel">
+            <table>
+              <thead>
+                <tr>
+                  <th>Plan</th>
+                  <th>Price</th>
+                  <th>Natural voices a month</th>
+                  <th>Pricing page</th>
+                  <th>Stripe</th>
+                  <th />
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div className="note">
-          <span>Stripe prices can't change. A new price is made and the old one archived, and current subscribers keep the price they bought until they change plan.</span>
-        </div>
-      </div>
-      {data && (
-        <PricingPanel key={JSON.stringify(data.copy)} saved={data.copy} isDefault={data.copyIsDefault} plans={data.plans} onSaved={(m) => {
-            setMsg(m);
-            void load();
-          }}
-        />
+              </thead>
+              <tbody>
+                {data?.plans.map((p) => (
+                  <tr key={p.id}>
+                    <td className="first">
+                      <b>{p.name}</b>
+                      {!p.active && <small>Closed to new subscribers</small>}
+                    </td>
+                    <td className="side-r num">{p.code === 'free' ? 'Free' : `${money(p)} a ${p.interval}`}</td>
+                    <td className="m">{p.code === 'plus' && p.ttsCharsMonth ? `${p.ttsCharsMonth.toLocaleString()} characters` : 'Device voices only'}</td>
+                    <td className="desk">{p.showOnPricing ? 'Shown' : 'Hidden'}</td>
+                    <td className="m">
+                      {p.code === 'free' ? (
+                        <span className="muted">Not billed</span>
+                      ) : needsPush(p) ? (
+                        <span className="st warn">Not pushed</span>
+                      ) : (
+                        <span className="st ok" title={p.stripeSyncedAt ? `Pushed ${formatDateTime(p.stripeSyncedAt)}` : undefined}>
+                          Up to date
+                        </span>
+                      )}
+                    </td>
+                    <td className="act">
+                      <button className="btn quiet" type="button" onClick={() => setEditing(p)}>
+                        Edit<span className="sr"> {p.name}</span>
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="under">Changing a price makes a new one in Stripe. People already subscribed keep the price they bought until they change plan.</p>
+        </>
+      ) : (
+        data && (
+          <PricingPanel
+            key={JSON.stringify(data.copy)}
+            saved={data.copy}
+            isDefault={data.copyIsDefault}
+            plans={data.plans}
+            onSaved={(m) => {
+              say(m);
+              void load();
+            }}
+          />
+        )
       )}
       {editing && (
         <PlanEditor
           plan={editing}
           onClose={() => setEditing(null)}
           onSaved={(m) => {
-            setMsg(m);
+            say(m);
             setEditing(null);
             void load();
           }}
         />
       )}
+      {toast}
     </section>
   );
 }
@@ -183,27 +186,27 @@ function PlanEditor({ plan, onClose, onSaved }: { plan: Plan; onClose: () => voi
   }
 
   return (
-    <div className="scrim" role="presentation" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <form className="modal" role="dialog" aria-modal="true" aria-labelledby="pe-t" onSubmit={save}>
-        <h3 id="pe-t">Edit {plan.name}</h3>
-        <div className="field" style={{ padding: 0 }}>
+    <Dialog label={`Edit ${plan.name}`} onClose={onClose}>
+      <form onSubmit={save}>
+        <h3>Edit {plan.name}</h3>
+        <div className="field">
           <label htmlFor="pe-n">Name</label>
           <input id="pe-n" className="input" required maxLength={60} value={name} onChange={(e) => setName(e.target.value)} autoFocus />
         </div>
         {!free && (
           <div className="grid2">
-            <div className="field" style={{ padding: 0 }}>
+            <div className="field">
               <label htmlFor="pe-p">Price a {plan.interval}</label>
               <input id="pe-p" className="input" inputMode="decimal" required value={price} onChange={(e) => setPrice(e.target.value.replace(/[^\d.]/g, ''))} />
             </div>
-            <div className="field" style={{ padding: 0 }}>
+            <div className="field">
               <label htmlFor="pe-c">Currency</label>
               <input id="pe-c" className="input" required maxLength={3} value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))} />
             </div>
           </div>
         )}
         {!free && (
-        <div className="field" style={{ padding: 0 }}>
+        <div className="field">
           <label htmlFor="pe-v">Cloud voice characters a month (0 for device voices only)</label>
           <input id="pe-v" className="input" inputMode="numeric" value={chars} onChange={(e) => setChars(e.target.value.replace(/\D/g, ''))} />
         </div>
@@ -232,7 +235,7 @@ function PlanEditor({ plan, onClose, onSaved }: { plan: Plan; onClose: () => voi
           </button>
         </div>
       </form>
-    </div>
+    </Dialog>
   );
 }
 
@@ -278,6 +281,7 @@ function PricingPanel({ saved, isDefault, plans, onSaved }: { saved: PricingCopy
 
   const month = plans.find((p) => p.code === 'plus' && p.interval === 'month' && p.active && p.showOnPricing);
   const year = plans.find((p) => p.code === 'plus' && p.interval === 'year' && p.active && p.showOnPricing);
+  const quota = (month ?? year)?.ttsCharsMonth ?? 0;
   const monthsFree = month && year ? Math.round(12 - year.priceMinor / month.priceMinor) : 0;
 
   async function send(body: PricingCopy | null, done: string) {
@@ -300,106 +304,132 @@ function PricingPanel({ saved, isDefault, plans, onSaved }: { saved: PricingCopy
     void send(trimCopy(copy), 'Pricing page saved. It shows on the landing page within a minute.');
   }
 
+  const text = (id: string, label: string, max: number, value: string, set: (v: string) => void) => (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <input id={id} className="input" maxLength={max} value={value} onChange={(e) => set(e.target.value)} />
+    </div>
+  );
+  const free = (part: Partial<PricingCopy['free']>) => setCopy({ ...copy, free: { ...copy.free, ...part } });
+  const plus = (part: Partial<PricingCopy['plus']>) => setCopy({ ...copy, plus: { ...copy.plus, ...part } });
+
   return (
-    <form className="panel" onSubmit={save} style={{ marginTop: 16 }} aria-labelledby="h-pp">
-      <div className="ph">
+    <form onSubmit={save} aria-label="Pricing page">
+      <div className="edit">
         <div>
-          <h2 id="h-pp">Pricing page</h2>
-          <p className="meta" style={{ margin: '2px 0 0' }}>
-            The words on the landing page pricing section. Prices, currency, the yearly saving and the voice quota come from the plans above.
-          </p>
-        </div>
-        <span className="pill">{isDefault ? 'Default words' : 'Edited'}</span>
-      </div>
-      <div className="pb" style={{ display: 'grid', gap: 16 }}>
-        <div className="field" style={{ padding: 0, margin: 0 }}>
-          <label htmlFor="pp-h">Heading</label>
-          <input id="pp-h" className="input" maxLength={LIMITS.heading} value={copy.heading} onChange={(e) => setCopy({ ...copy, heading: e.target.value })} />
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16, alignItems: 'start' }}>
-          <fieldset className="panel" style={{ margin: 0, padding: 14, display: 'grid', gap: 12 }}>
-            <legend style={{ padding: '0 6px', fontWeight: 600 }}>Free card</legend>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
-              <div className="field" style={{ padding: 0, margin: 0 }}>
-                <label htmlFor="pp-ft">Card title</label>
-                <input id="pp-ft" className="input" maxLength={LIMITS.title} value={copy.free.title} onChange={(e) => setCopy({ ...copy, free: { ...copy.free, title: e.target.value } })} />
-              </div>
-              <div className="field" style={{ padding: 0, margin: 0 }}>
-                <label htmlFor="pp-fn">Words after the price</label>
-                <input id="pp-fn" className="input" maxLength={LIMITS.priceNote} value={copy.free.priceNote} onChange={(e) => setCopy({ ...copy, free: { ...copy.free, priceNote: e.target.value } })} />
-              </div>
+          {text('pp-h', 'Heading', LIMITS.heading, copy.heading, (heading) => setCopy({ ...copy, heading }))}
+          <fieldset>
+            <legend>Free card</legend>
+            <div className="pair">
+              {text('pp-ft', 'Title', LIMITS.title, copy.free.title, (title) => free({ title }))}
+              {text('pp-fn', 'Words after the price', LIMITS.priceNote, copy.free.priceNote, (priceNote) => free({ priceNote }))}
             </div>
-            <Features label="Free" hint={`Features (up to ${MAX_FEATURES})`} items={copy.free.features} onChange={(features) => setCopy({ ...copy, free: { ...copy.free, features } })} />
-            <div className="field" style={{ padding: 0, margin: 0 }}>
-              <label htmlFor="pp-fc">Button label</label>
-              <input id="pp-fc" className="input" maxLength={LIMITS.cta} value={copy.free.cta} onChange={(e) => setCopy({ ...copy, free: { ...copy.free, cta: e.target.value } })} />
-            </div>
+            <Features label="Free" items={copy.free.features} onChange={(features) => free({ features })} />
+            {text('pp-fc', 'Button', LIMITS.cta, copy.free.cta, (cta) => free({ cta }))}
           </fieldset>
-          <fieldset className="panel" style={{ margin: 0, padding: 14, display: 'grid', gap: 12 }}>
-            <legend style={{ padding: '0 6px', fontWeight: 600 }}>Plus card</legend>
-            <div className="field" style={{ padding: 0, margin: 0 }}>
-              <label htmlFor="pp-pt">Card title</label>
-              <input id="pp-pt" className="input" maxLength={LIMITS.title} value={copy.plus.title} onChange={(e) => setCopy({ ...copy, plus: { ...copy.plus, title: e.target.value } })} />
-            </div>
-            <Features
-              label="Plus"
-              hint={`Features (up to ${MAX_FEATURES}). Write {voice} where the monthly voice quota goes; that line hides when the quota is 0.`}
-              items={copy.plus.features}
-              onChange={(features) => setCopy({ ...copy, plus: { ...copy.plus, features } })}
-            />
-            <div className="field" style={{ padding: 0, margin: 0 }}>
-              <label htmlFor="pp-pc">Button label</label>
-              <input id="pp-pc" className="input" maxLength={LIMITS.cta} value={copy.plus.cta} onChange={(e) => setCopy({ ...copy, plus: { ...copy.plus, cta: e.target.value } })} />
-            </div>
-            <p className="meta" style={{ margin: 0 }}>
-              Yearly badge, worked out from the prices: <b>{monthsFree > 0 ? `${monthsFree} month${monthsFree === 1 ? '' : 's'} free` : 'hidden, yearly saves nothing'}</b>
+          <fieldset>
+            <legend>Plus card</legend>
+            {text('pp-pt', 'Title', LIMITS.title, copy.plus.title, (title) => plus({ title }))}
+            <Features label="Plus" hint="Write {voice} where the monthly voice quota goes. That line hides when the quota is 0." items={copy.plus.features} onChange={(features) => plus({ features })} />
+            {text('pp-pc', 'Button', LIMITS.cta, copy.plus.cta, (cta) => plus({ cta }))}
+          </fieldset>
+          <fieldset>
+            <legend>Small print</legend>
+            <textarea aria-label="Small print under the cards" className="input" rows={3} maxLength={LIMITS.footnote} value={copy.footnote} onChange={(e) => setCopy({ ...copy, footnote: e.target.value.replace(/\s*\n\s*/g, ' ') })} />
+          </fieldset>
+          {!isDefault && (
+            <button className="btn quiet" type="button" disabled={busy} onClick={() => void send(null, 'Pricing page is back to the default words.')}>
+              Go back to the default words
+            </button>
+          )}
+        </div>
+        <div className="prev" aria-label="Preview">
+          <p className="meta">How it reads on the landing page</p>
+          <p className="big">{copy.heading}</p>
+          <div className="panel">
+            <h2>{copy.free.title}</h2>
+            <p>
+              <span className="big">{new Intl.NumberFormat(undefined, { style: 'currency', currency: month?.currency ?? 'SGD', maximumFractionDigits: 0 }).format(0)}</span> {copy.free.priceNote}
             </p>
-          </fieldset>
+            <ul>
+              {copy.free.features.map((f, i) => (
+                <li key={i}>{f}</li>
+              ))}
+            </ul>
+            <span className="btn">{copy.free.cta}</span>
+          </div>
+          <div className="panel">
+            <h2>{copy.plus.title}</h2>
+            {month && (
+              <p>
+                <span className="big">{money(month)}</span> a month
+              </p>
+            )}
+            {year && (
+              <p>
+                or {money(year)} a year{monthsFree > 0 && `, ${monthsFree} ${monthsFree === 1 ? 'month' : 'months'} free`}
+              </p>
+            )}
+            <ul>
+              {copy.plus.features
+                .filter((f) => !f.includes('{voice}') || quota)
+                .map((f, i) => (
+                  <li key={i}>{f.replaceAll('{voice}', quota.toLocaleString('en-SG'))}</li>
+                ))}
+            </ul>
+            <span className="btn pri">{copy.plus.cta}</span>
+          </div>
+          <p className="meta">{copy.footnote}</p>
+          <p className="meta">Prices and the voice quota come from the Plans tab.</p>
         </div>
-        <div className="field" style={{ padding: 0, margin: 0 }}>
-          <label htmlFor="pp-fine">Small print under the cards</label>
-          <textarea id="pp-fine" className="input" rows={2} maxLength={LIMITS.footnote} style={{ paddingBlock: 10, resize: 'vertical' }} value={copy.footnote} onChange={(e) => setCopy({ ...copy, footnote: e.target.value.replace(/\s*\n\s*/g, ' ') })} />
-        </div>
-        {error && (
-          <p className="error" role="alert" style={{ margin: 0 }}>
-            {error}
+      </div>
+      {(dirty || error) && (
+        <div className="save">
+          <p role={error ? 'alert' : undefined} className={error ? 'error' : undefined}>
+            {error ?? 'Unsaved changes'}
           </p>
-        )}
-      </div>
-      <div className="formacts">
-        <button className="btn pri" type="submit" disabled={!dirty || busy}>
-          {busy ? 'Saving…' : 'Save pricing page'}
-        </button>
-        <button className="btn" type="button" disabled={isDefault || busy} onClick={() => void send(null, 'Pricing page is back to the default words.')}>
-          Reset to default words
-        </button>
-        <span className="sync">Asks for your passkey. Every save goes in the audit log.</span>
-      </div>
+          <button
+            className="btn"
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setCopy(saved);
+              setError(null);
+            }}
+          >
+            Discard
+          </button>
+          <button className="btn pri" type="submit" disabled={!dirty || busy}>
+            {busy ? 'Saving…' : 'Save'}
+          </button>
+        </div>
+      )}
     </form>
   );
 }
 
-function Features({ label, hint, items, onChange }: { label: string; hint: string; items: string[]; onChange: (items: string[]) => void }) {
+function Features({ label, hint, items, onChange }: { label: string; hint?: string; items: string[]; onChange: (items: string[]) => void }) {
   const set = (i: number, v: string) => onChange(items.map((x, j) => (j === i ? v : x)));
   const move = (i: number) => onChange(items.map((x, j) => (j === i - 1 ? items[i]! : j === i ? items[i - 1]! : x)));
   return (
-    <div style={{ display: 'grid', gap: 6 }}>
-      <span className="meta">{hint}</span>
-      <ol style={{ margin: 0, padding: 0, listStyle: 'none', display: 'grid', gap: 6 }}>
+    <div className="field">
+      <b>Features</b>
+      {hint && <span className="meta">{hint}</span>}
+      <ol className="feat">
         {items.map((f, i) => (
-          <li key={i} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            <input className="input" style={{ flex: 1, minWidth: 0 }} aria-label={`${label} feature ${i + 1}`} maxLength={LIMITS.feature} value={f} onChange={(e) => set(i, e.target.value)} />
-            <button className="btn" type="button" aria-label={`Move ${label} feature ${i + 1} up`} disabled={i === 0} onClick={() => move(i)}>
-              ↑
+          <li key={i}>
+            <input className="input" aria-label={`${label} feature ${i + 1}`} maxLength={LIMITS.feature} value={f} onChange={(e) => set(i, e.target.value)} />
+            <button className="icon" type="button" aria-label={`Move ${label} feature ${i + 1} up`} disabled={i === 0} onClick={() => move(i)}>
+              <UpIcon />
             </button>
-            <button className="btn" type="button" aria-label={`Remove ${label} feature ${i + 1}`} disabled={items.length === 1} onClick={() => onChange(items.filter((_, j) => j !== i))}>
-              ×
+            <button className="icon" type="button" aria-label={`Remove ${label} feature ${i + 1}`} disabled={items.length === 1} onClick={() => onChange(items.filter((_, j) => j !== i))}>
+              <CloseIcon />
             </button>
           </li>
         ))}
       </ol>
       {items.length < MAX_FEATURES && (
-        <button className="btn" type="button" style={{ justifySelf: 'start' }} onClick={() => onChange([...items, ''])}>
+        <button className="btn quiet" type="button" onClick={() => onChange([...items, ''])}>
           Add a feature
         </button>
       )}
