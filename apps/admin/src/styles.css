@@ -1031,11 +1031,12 @@ dialog.sheet {
     transform: translateY(60px);
   }
 }
+/* At the top, so it never covers the save bar or the phone's section bar. */
 .toasts {
   position: fixed;
   z-index: 20;
   left: 50%;
-  bottom: 24px;
+  top: calc(16px + env(safe-area-inset-top));
   transform: translateX(-50%);
   width: max-content;
   max-width: min(560px, 100vw - 32px);
@@ -1273,9 +1274,6 @@ dialog.sheet {
   .save {
     bottom: calc(92px + env(safe-area-inset-bottom));
     padding-left: 16px;
-  }
-  .toasts {
-    bottom: calc(96px + env(safe-area-inset-bottom));
   }
 
   dialog.sheet {

@@ -238,21 +238,21 @@ export function App() {
       )}
       {reauth && (
         <Dialog label="Confirm it's you" onClose={() => finish(false)}>
-            <h3>Confirm it's you</h3>
-            <p>Changes to people, plans, files and settings need a sign-in from the last 15 minutes. Use your passkey to continue.</p>
-            {reauth.error && (
-              <p className="error" role="alert">
-                {reauth.error}
-              </p>
-            )}
-            <div className="acts">
-              <button className="btn" type="button" onClick={() => finish(false)}>
-                Cancel
-              </button>
-              <button className="btn pri" type="button" onClick={confirmPasskey} disabled={reauth.busy} autoFocus>
-                {reauth.busy ? 'Waiting for your passkey…' : 'Use my passkey'}
-              </button>
-            </div>
+          <h3>Confirm it's you</h3>
+          <p>Changes to people, plans, files and settings need a sign-in from the last 15 minutes. Use your passkey to continue.</p>
+          {reauth.error && (
+            <p className="error" role="alert">
+              {reauth.error}
+            </p>
+          )}
+          <div className="acts">
+            <button className="btn" type="button" onClick={() => finish(false)}>
+              Cancel
+            </button>
+            <button className="btn pri" type="button" onClick={confirmPasskey} disabled={reauth.busy} data-focus>
+              {reauth.busy ? 'Waiting for your passkey…' : 'Use my passkey'}
+            </button>
+          </div>
         </Dialog>
       )}
     </div>
