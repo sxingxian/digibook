@@ -1,3 +1,4 @@
+import type { AiService } from '../App';
 import { api } from '@digibook/ui';
 
 /** Collections, plan and billing, cloud voices: the API calls behind those screens. */
@@ -65,10 +66,10 @@ export interface TtsState {
   allowed: boolean;
   used: number;
   cap: number;
-  provider: string;
+  service: AiService | null;
 }
 export const getTts = () => api<TtsState>('/tts');
-export const listCloudVoices = (lang: string) => api<{ voices: { id: string; name: string; gender: string }[] }>(`/tts/voices?lang=${encodeURIComponent(lang)}`).then((r) => r.voices);
+export const listCloudVoices = (lang: string) => api<{ voices: { id: string; name: string }[] }>(`/tts/voices?lang=${encodeURIComponent(lang)}`).then((r) => r.voices);
 
 export interface SessionRow {
   id: string;

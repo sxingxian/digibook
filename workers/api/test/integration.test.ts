@@ -93,7 +93,6 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
         stripeCalls.push(`${init?.method} ${u.slice(26)}`);
         return Response.json({ id: 'x' });
       }
-      if (u.includes('.tts.speech.microsoft.com/cognitiveservices/v1')) return new Response(new Uint8Array([0xff, 0xf3, 1, 2]), { headers: { 'Content-Type': 'audio/mpeg' } });
       if (u.startsWith('https://api.resend.com/')) {
         const b = JSON.parse(String(init?.body));
         mail.push({ to: b.to[0], subject: b.subject, html: b.html });
@@ -103,8 +102,8 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
         wikiCalls.push([href(input), new Headers(init?.headers)]);
         return href(input).endsWith('/darkling') ? Response.json({ en: [{ partOfSpeech: 'Adjective', language: 'English', definitions: [{ definition: '<b>Growing</b> dark' }] }] }) : new Response('{}', { status: 404 });
       }
-      if (/^https:\/\/(readwise\.io|api\.cognitive\.microsofttranslator\.com|api\.notion\.com|books\.example\.org|cdn\.example\.net)\//.test(href(input))) {
-        outside.push({ url: href(input), method: init?.method ?? 'GET', headers: new Headers(init?.headers), body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (/^https:\/\/(ai\.midnightpoetry\.studio|api\.openai\.com|api\.anthropic\.com|southeastasia\.tts\.speech\.microsoft\.com|readwise\.io|api\.cognitive\.microsofttranslator\.com|api\.notion\.com|books\.example\.org|cdn\.example\.net)\//.test(href(input))) {
+        outside.push({ url: href(input), method: init?.method ?? 'GET', headers: new Headers(init?.headers), body: init?.body ? (String(init.body).startsWith('<') ? init.body : JSON.parse(String(init.body))) : null });
         return answer(outside.at(-1)!);
       }
       return realFetch(input, init);
@@ -577,10 +576,20 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
   });
 
   it('reads aloud with cloud voices only for Plus, within the monthly cap', async () => {
-    const speak = (cookie: string, text: string) => call('app', '/api/tts', { ...json({ text, voice: 'en-US-JennyNeural', rate: 1.2 }), cookie });
+    let service = '';
+    const speak = (cookie: string, text: string) => call('app', '/api/tts', { ...json({ text, voice: 'en-US-JennyNeural', service }), cookie });
     expect((await speak(reader, 'Hello.')).status).toBe(404); // switched off
-    env.AZURE_SPEECH_KEY = 'azure-test';
-    await sql`update app_settings set tts_provider = 'azure', tts_region = 'southeastasia'`;
+    answer = (o) => (o.url.endsWith('/voices/list') ? Response.json([{ ShortName: 'en-US-JennyNeural', LocalName: 'Jenny', Locale: 'en-US', VoiceType: 'Neural' }]) : new Response(new Uint8Array([0xff, 0xf3, 1, 2]), { headers: { 'Content-Type': 'audio/mpeg' } }));
+    const staff = (path: string, method: string, body: object) => call('admin', `/admin/api/admin/ai${path}`, { method, body: JSON.stringify(body), cookie: admin, access: 'owner@example.com' });
+    const added = await staff('/services', 'POST', { kind: 'azure-speech', name: 'Microsoft', region: 'southeastasia', key: 'azure-test' });
+    expect(added.status, await added.clone().text()).toBe(201);
+    const { id } = (await added.json()) as { id: string };
+    const { jobs } = (await (await call('admin', '/admin/api/admin/ai', { cookie: admin, access: 'owner@example.com' })).json()) as { jobs: object };
+    expect((await staff('/jobs', 'PUT', { ...jobs, aiService: id })).status).toBe(400); // It has voices only.
+    expect((await staff('/jobs', 'PUT', { ...jobs, voiceService: id })).status).toBe(200);
+    expect((await speak(reader, 'Hello.')).status).toBe(409); // Not the one they agreed to.
+    service = ((await (await call('app', '/api/tts', { cookie: reader })).json()) as { service: { tag: string } }).service.tag;
+    expect(((await (await call('app', '/api/tts/voices?lang=en-GB', { cookie: reader })).json()) as { voices: object[] }).voices).toEqual([{ id: 'en-US-JennyNeural', name: 'Jenny (en-US)' }]);
     const stranger = (await signIn('app', 'third@example.com')).cookie;
     expect((await speak(stranger, 'Hello.')).status).toBe(403);
     const ok = await speak(reader, 'Hello there.');
@@ -591,6 +600,14 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     await sql`update plans set tts_chars_month = 20`;
     expect((await speak(reader, 'This sentence is too long.')).status).toBe(409);
     await sql`update plans set tts_chars_month = 500000`;
+    answer = () => new Response(null, { status: 500 });
+    expect((await speak(reader, 'Hello there.')).status).toBe(503);
+    expect(await (await call('app', '/api/tts', { cookie: reader })).json()).toMatchObject({ used: 12 }); // Given back.
+    await sql`update app_settings set voice_per_month = 15`;
+    const over = await speak(reader, 'Hello.');
+    expect(over.status, await over.clone().text()).toBe(429);
+    expect(await (await call('app', '/api/tts', { cookie: reader })).json()).toMatchObject({ used: 12 });
+    answer = () => new Response('{}');
   });
 
   it('lists files for staff without titles, and runs the daily job', async () => {
@@ -1162,8 +1179,15 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
 
   describe('translation and AI help', () => {
     const post = (path: string, body: object, cookie: string) => call('app', path, { ...json(body), cookie });
-    const set = (body: object) => call('admin', '/admin/api/admin/settings/help', { method: 'PUT', body: JSON.stringify(body), cookie: admin, access: 'owner@example.com' });
-    const tools = async (cookie: string) => ((await (await call('app', '/api/me', { cookie })).json()) as { user: { tools: object } }).user.tools;
+    const staff = (path: string, method = 'GET', body?: object) => call('admin', `/admin/api/admin/ai${path}`, { method, body: body && JSON.stringify(body), cookie: admin, access: 'owner@example.com' });
+    const jobs = async (change: object) => staff('/jobs', 'PUT', { ...((await (await staff('')).json()) as { jobs: object }).jobs, ...change });
+    const add = async (body: object) => {
+      const res = await staff('/services', 'POST', body);
+      return { status: res.status, body: (await res.json()) as { id: string; message: string } };
+    };
+    const WORKERS = { tag: 'workers-ai', name: 'Cloudflare', own: false, room: 56_000 };
+    let azure = '';
+    const tools = async (cookie: string) => ((await (await call('app', '/api/me', { cookie })).json()) as { user: { tools: { ai: { tag: string }; translate: { tag: string } } } }).user.tools;
     const asks: { model: string; input: { messages: { role: string; content: string }[] } }[] = [];
     let think: () => unknown = () => ({ choices: [{ message: { content: '**Ahab** wants the whale.' } }] });
     let stranger = '';
@@ -1174,14 +1198,20 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
       expect(await tools(owner)).toEqual({ translate: false, ai: false });
       expect((await post('/api/translate', { text: 'Hello', to: 'fr' }, owner)).status).toBe(403);
       expect((await post('/api/ai', { bookId, kind: 'recap', text: 'Once.' }, owner)).status).toBe(403);
-      const on = { translateAccess: 'plus', translateRegion: 'southeastasia', aiAccess: 'plus' };
-      expect((await set(on)).status).toBe(400); // No key yet.
-      env.AZURE_TRANSLATOR_KEY = 'azure-translate-test';
-      expect((await set({ ...on, translateRegion: null })).status).toBe(400);
-      expect((await set({ ...on, translateRegion: 'evil.example/x' })).status).toBe(400);
-      expect((await set(on)).status).toBe(200);
-      expect(await tools(owner)).toEqual({ translate: true, ai: true });
-      expect(await tools(reader)).toEqual({ translate: true, ai: true }); // Plus
+      const ms = { kind: 'azure-translator', name: 'Microsoft', region: 'southeastasia', key: 'azure-translate-test' };
+      expect((await add({ ...ms, key: '' })).status).toBe(400);
+      expect((await add({ ...ms, region: 'evil.example/x' })).status).toBe(400);
+      answer = () => new Response('{"error":"secret detail"}', { status: 401 });
+      const refused = await add(ms);
+      expect(refused).toMatchObject({ status: 400, body: { message: 'Microsoft did not accept this key.' } });
+      expect(((await (await staff('')).json()) as { services: { kind: string }[] }).services.filter((s) => s.kind === ms.kind)).toHaveLength(0); // Nothing was saved.
+      answer = () => Response.json([{ translations: [{ text: 'Bonjour' }] }]);
+      azure = (await add(ms)).body.id;
+      expect((await jobs({ translateAccess: 'plus', aiAccess: 'plus', translateService: azure })).status).toBe(200);
+      outside.length = 0;
+      const both = { translate: { tag: `${azure}.1`, name: 'Microsoft', own: false, room: 56_000 }, ai: WORKERS };
+      expect(await tools(owner)).toEqual(both);
+      expect(await tools(reader)).toEqual(both); // Plus
       expect(await tools(stranger)).toEqual({ translate: false, ai: false });
       expect((await post('/api/translate', { text: 'Hello', to: 'fr' }, stranger)).status).toBe(403);
       expect((await post('/api/ai', { bookId, kind: 'recap', text: 'Once.' }, stranger)).status).toBe(403);
@@ -1194,25 +1224,26 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     it('translates only the picked words, within an allowance', async () => {
       outside.length = 0;
       answer = () => Response.json([{ detectedLanguage: { language: 'en' }, translations: [{ text: 'Bonjour', to: 'fr' }] }]);
-      expect(await (await post('/api/translate', { text: 'Hello', to: 'fr' }, reader)).json()).toEqual({ text: 'Bonjour', from: 'en' });
+      expect(await (await post('/api/translate', { text: 'Hello', to: 'fr', service: `${azure}.1` }, reader)).json()).toEqual({ text: 'Bonjour', from: 'en' });
       expect(outside[0]!.url).toBe('https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&textType=plain&to=fr');
       expect(outside[0]!.body).toEqual([{ Text: 'Hello' }]);
       expect(outside[0]!.headers.get('Ocp-Apim-Subscription-Key')).toBe('azure-translate-test');
-      for (const bad of [{ text: 'Hello', to: 'fr&to=de' }, { text: '', to: 'fr' }, { text: 'a'.repeat(3001), to: 'fr' }]) expect((await post('/api/translate', bad, reader)).status).toBe(400);
+      for (const bad of [{ text: 'Hello', to: 'fr&to=de' }, { text: '', to: 'fr' }, { text: 'a'.repeat(3001), to: 'fr' }]) expect((await post('/api/translate', { ...bad, service: `${azure}.1` }, reader)).status).toBe(400);
+      expect((await post('/api/translate', { text: 'Hello', to: 'fr', service: 'workers-ai' }, reader)).status).toBe(409);
       answer = () => new Response('{"error":{"message":"secret detail"}}', { status: 403 });
-      const full = await post('/api/translate', { text: 'Hello', to: 'fr' }, reader);
+      const full = await post('/api/translate', { text: 'Hello', to: 'fr', service: `${azure}.1` }, reader);
       expect(full.status).toBe(503);
       expect(await full.text()).not.toContain('secret detail');
       await sql`update rate_limits set count = 99998 where key like 'translate:%'`;
       const n = outside.length;
-      expect((await post('/api/translate', { text: 'Hello', to: 'fr' }, reader)).status).toBe(429);
+      expect((await post('/api/translate', { text: 'Hello', to: 'fr', service: `${azure}.1` }, reader)).status).toBe(429);
       answer = () => Response.json([{ translations: [{ text: 'Si' }] }]);
-      expect((await post('/api/translate', { text: 'So', to: 'fr' }, reader)).status).toBe(200); // What still fits goes through.
+      expect((await post('/api/translate', { text: 'So', to: 'fr', service: `${azure}.1` }, reader)).status).toBe(200); // What still fits goes through.
       expect(outside).toHaveLength(n + 1);
     });
 
     it('answers from the text it is given, for the reader\'s own book only', async () => {
-      const say = (body: object, cookie = owner) => post('/api/ai', { bookId, kind: 'recap', text: 'Call me Ishmael.', ...body }, cookie);
+      const say = (body: object, cookie = owner) => post('/api/ai', { bookId, kind: 'recap', text: 'Call me Ishmael.', service: 'workers-ai', ...body }, cookie);
       expect(await (await say({})).json()).toEqual({ text: 'Ahab wants the whale.' });
       const [system, user] = asks[0]!.input.messages;
       expect(system!.role).toBe('system');
@@ -1228,7 +1259,7 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
     });
 
     it('stops at the daily limits, and says so when Cloudflare does', async () => {
-      const say = (cookie = owner) => post('/api/ai', { bookId, kind: 'recap', text: 'Call me Ishmael.' }, cookie);
+      const say = (cookie = owner) => post('/api/ai', { bookId, kind: 'recap', text: 'Call me Ishmael.', service: 'workers-ai' }, cookie);
       think = () => {
         throw new Error('3036: you have used up your daily free allocation of 10,000 neurons');
       };
@@ -1244,6 +1275,101 @@ describe.skipIf(!url)('API against PostgreSQL', () => {
       await sql`update rate_limits set count = 20 where key like 'ai:%'`;
       expect((await say()).status).toBe(429);
       expect(asks).toHaveLength(n);
+      await sql`update rate_limits set count = 0 where key like 'ai:%'`;
+      await sql`update rate_limits set count = 200 where key like 'ai-site:%'`;
+      expect((await say()).status).toBe(429);
+      await sql`delete from rate_limits where key like 'ai%'`;
+    });
+
+    it('uses an AI the owner added, at home behind a tunnel', async () => {
+      const home = { kind: 'ollama', name: 'Home Ollama', url: 'https://ai.midnightpoetry.studio', own: true, accessId: 'abc.access', accessSecret: 'tunnel-secret', chatModel: 'qwen3:14b', maxChars: 12_000 };
+      for (const url of ['http://ai.example.com', 'https://192.168.1.9', 'https://localhost', 'https://box.local', 'https://digibookapp.test', 'https://u:p@ai.example.com', 'https://ai.example.com/?x=1']) expect((await add({ ...home, url })).status, url).toBe(400);
+      expect((await add({ ...home, kind: 'constructor' })).status).toBe(400);
+
+      // Checking reads the models, tries the picked one, and says when strangers could use it too.
+      outside.length = 0;
+      let strangers = 200;
+      answer = (o) => (o.url.endsWith('/models') ? (o.headers.has('CF-Access-Client-Id') ? Response.json({ data: [{ id: 'qwen3:14b' }, { id: 'gemma3' }] }) : new Response(null, { status: strangers })) : Response.json({ choices: [{ message: { content: '<think>hm</think>Hello' } }] }));
+      const check = async (b: object) => (await staff('/services/check', 'POST', b)).json();
+      expect(await check({ ...home, chatModel: '' })).toMatchObject({ models: ['gemma3', 'qwen3:14b'], ms: null, open: true });
+      strangers = 302;
+      expect(await check(home)).toMatchObject({ ms: expect.any(Number), open: false });
+      const chat = outside.find((o) => o.url.endsWith('/chat/completions'))!;
+      expect(chat.url).toBe('https://ai.midnightpoetry.studio/v1/chat/completions');
+      expect(chat.headers.get('CF-Access-Client-Secret')).toBe('tunnel-secret');
+
+      const { id } = (await add(home)).body;
+      const [row] = await sql`select count(*)::int as n from ai_services`;
+      expect(row!.n).toBe(0); // Without the system role nothing shows.
+      const seen = await (await staff('')).text();
+      expect(seen).toContain('Home Ollama');
+      expect(seen).not.toMatch(/tunnel-secret|azure-translate-test|Enc"/);
+      const [log] = await sql`select string_agg(metadata::text, '') as t from audit_events where action like 'ai.%'`;
+      expect(log!.t).not.toMatch(/tunnel-secret|azure-translate-test/);
+
+      expect((await jobs({ aiService: id, translateService: id })).status).toBe(200);
+      expect((await tools(owner)).ai).toEqual({ tag: `${id}.1`, name: 'Home Ollama', own: true, room: 12_000 });
+      const say = (service: string, text = 'Call me Ishmael.') => post('/api/ai', { bookId, kind: 'recap', text, service }, owner);
+      expect((await say('workers-ai')).status).toBe(409);
+      outside.length = 0;
+      answer = () => Response.json({ choices: [{ message: { content: '<think>Is it a whale?</think>\n**Ahab** wants it.' } }] });
+      expect(await (await say(`${id}.1`, 'x'.repeat(13_000) + 'END')).json()).toEqual({ text: 'Ahab wants it.' });
+      expect(outside[0]!.body.messages[1].content).toContain('END');
+      expect(outside[0]!.body.messages[1].content.length).toBeLessThan(13_000);
+      answer = () => Response.json({ choices: [{ message: { content: 'Bonjour' } }] });
+      expect(await (await post('/api/translate', { text: 'Hello', to: 'fr', service: `${id}.1` }, owner)).json()).toEqual({ text: 'Bonjour', from: null });
+      expect(outside.at(-1)!.body.messages[0].content).toContain('into French');
+
+      // Off for the night: readers are told, the portal shows it, and nothing goes elsewhere.
+      const n = asks.length;
+      answer = () => new Response('tunnel details', { status: 530 });
+      const down = await say(`${id}.1`);
+      expect(down.status).toBe(503);
+      expect(await down.text()).toMatch(/Home Ollama isn't answering/);
+      expect(asks).toHaveLength(n);
+      const status = async () => ((await (await staff('')).json()) as { services: { id: string; ok: boolean }[] }).services.find((s) => s.id === id)!.ok;
+      expect(await status()).toBe(false);
+
+      // A saved secret stays with its address, and a redirect is never followed.
+      outside.length = 0;
+      expect((await add({ ...home, id, url: 'https://cdn.example.net', accessSecret: '' })).status).toBe(400);
+      expect(outside).toHaveLength(0);
+      answer = () => new Response(null, { status: 302, headers: { Location: 'https://cdn.example.net/' } });
+      expect((await add({ ...home, id, accessSecret: '' })).status).toBe(400);
+      expect(outside).toHaveLength(1);
+
+      // Renamed: readers are asked again. Same service with another model: they are not.
+      answer = () => Response.json({ choices: [{ message: { content: 'Hello' } }] });
+      expect((await add({ ...home, id, accessSecret: '', chatModel: 'gemma3' })).status).toBe(200);
+      expect((await tools(owner)).ai.tag).toBe(`${id}.1`);
+      expect(await status()).toBe(true);
+      expect((await add({ ...home, id, accessSecret: '', name: 'Basement' })).status).toBe(200);
+      expect((await tools(owner)).ai.tag).toBe(`${id}.2`);
+      expect(outside.at(-1)!.headers.get('CF-Access-Client-Secret')).toBe('tunnel-secret');
+
+      expect((await staff(`/services/${id}`, 'DELETE')).status).toBe(409); // In use.
+      await jobs({ aiService: null, translateService: null });
+      expect((await staff(`/services/${id}`, 'DELETE')).status).toBe(200);
+    });
+
+    it('speaks to OpenAI and Claude the way each wants it', async () => {
+      outside.length = 0;
+      answer = (o) => (o.url.endsWith('/speech') ? new Response(new Uint8Array([1]), { headers: { 'Content-Type': 'audio/mpeg' } }) : Response.json(o.url.includes('anthropic') ? { content: [{ type: 'thinking' }, { type: 'text', text: 'Hi' }] } : { choices: [{ message: { content: 'Hi' } }] }));
+      expect((await add({ kind: 'openai', name: 'OpenAI', key: 'sk-o', chatModel: 'm', speechModel: 't', voices: ['alloy'] })).status).toBe(201);
+      expect((await add({ kind: 'claude', name: 'Claude', key: 'sk-c', chatModel: 'm', url: 'https://cdn.example.net' })).status).toBe(201);
+      expect(outside.map((o) => o.url)).toEqual(['https://api.openai.com/v1/chat/completions', 'https://api.openai.com/v1/audio/speech', 'https://api.anthropic.com/v1/messages']);
+      expect(outside[0]!.headers.get('Authorization')).toBe('Bearer sk-o');
+      expect(outside[0]!.body).toMatchObject({ max_completion_tokens: 4000 });
+      expect(outside[0]!.body).not.toHaveProperty('temperature');
+      expect(outside[2]!.headers.get('x-api-key')).toBe('sk-c');
+      expect(outside[2]!.headers.has('Authorization')).toBe(false);
+    });
+
+    it('lets only the owner add services', async () => {
+      await sql`update users set role = 'admin' where email = 'owner@example.com'`;
+      expect((await staff('/services/check', 'POST', { kind: 'openai', name: 'x', key: 'k' })).status).toBe(403);
+      expect((await add({ kind: 'openai', name: 'x', key: 'k', chatModel: 'm' })).status).toBe(403);
+      await sql`update users set role = 'owner' where email = 'owner@example.com'`;
     });
   });
 

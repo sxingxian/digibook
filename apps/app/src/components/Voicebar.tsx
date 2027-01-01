@@ -21,7 +21,14 @@ export function Voicebar({ source, narrator, lang, chapters, book, place, auto }
   const [playing, setPlaying] = useState(false);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>(() => voicesFor(lang));
   const [cloud, setCloud] = useState<{ state: TtsState; voices: { id: string; name: string }[] } | null>(null);
-  const [voiceName, setVoiceName] = useState(() => (narrator && !localStorage.getItem(`db-not-narrator-${bookId}`) ? NARRATOR : (localStorage.getItem('db-voice') ?? '')));
+  const consentKey = `db-cloud-ok-${bookId}`;
+  // A cloud voice belongs to the service it came from, and is used in a book only once the reader has agreed there.
+  const [voiceName, setVoiceName] = useState(() => {
+    if (narrator && !localStorage.getItem(`db-not-narrator-${bookId}`)) return NARRATOR;
+    const kept = localStorage.getItem('db-voice') ?? '';
+    const from = localStorage.getItem('db-voice-from');
+    return kept.startsWith('cloud:') && (!from || localStorage.getItem(consentKey) !== from) ? '' : kept;
+  });
   const [rate, setRate] = useState(() => Number(localStorage.getItem('db-rate')) || 1);
   const [sleep, setSleep] = useState('off');
   const [left, setLeft] = useState<number | null>(null);
@@ -38,18 +45,30 @@ export function Voicebar({ source, narrator, lang, chapters, book, place, auto }
       .then(async (state) => {
         if (!state.allowed) return;
         const list = await listCloudVoices(lang ?? navigator.language);
-        if (live) setCloud({ state, voices: list });
+        if (!live) return;
+        setCloud({ state, voices: list });
+        const tag = state.service?.tag;
+        const kept = localStorage.getItem('db-voice') ?? '';
+        if (!kept.startsWith('cloud:') || !list.some((v) => `cloud:${v.id}` === kept)) return setVoiceName((v) => (v.startsWith('cloud:') ? '' : v));
+        // Another service since, or a book they were not asked about yet: ask, and read with the device voice meanwhile.
+        if (narrator && !localStorage.getItem(`db-not-narrator-${bookId}`)) return;
+        if (localStorage.getItem(consentKey) === tag) return setVoiceName(kept);
+        setVoiceName('');
+        setAsking(kept);
       })
       .catch(() => {});
     return () => {
       live = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lang]);
 
   // One speaker per source and engine.
   useEffect(() => {
     const s = isNarrator ? new Narrator(narrator!.source, setPlaying, setNotice, narrator!.loadBlob) : isCloud ? new CloudSpeaker(source, setPlaying, setNotice) : new Speaker(source, setPlaying, setNotice);
+    const on = speaker.current?.playing;
     speaker.current = s;
+    if (on) void s.play(); // Another voice picked while reading: carry on with it.
     return () => s.destroy();
   }, [source, narrator, isNarrator, isCloud]);
 
@@ -66,9 +85,10 @@ export function Voicebar({ source, narrator, lang, chapters, book, place, auto }
     s.rate = rate;
     localStorage.setItem('db-rate', String(rate));
     if (s instanceof Narrator) return s.restartSentence();
-    if (s instanceof CloudSpeaker) s.cloudVoice = voiceName.slice(6);
-    else s.voice = voices.find((v) => v.name === voiceName) ?? voices.find((v) => v.default) ?? voices[0] ?? null;
-    localStorage.setItem('db-voice', voiceName);
+    if (s instanceof CloudSpeaker) {
+      s.cloudVoice = voiceName.slice(6);
+      s.service = localStorage.getItem(consentKey) ?? '';
+    } else s.voice = voices.find((v) => v.name === voiceName) ?? voices.find((v) => v.default) ?? voices[0] ?? null;
     s.restartSentence();
   }, [rate, voiceName, voices, isCloud, isNarrator]);
 
@@ -111,13 +131,20 @@ export function Voicebar({ source, narrator, lang, chapters, book, place, auto }
     return () => clearTimeout(t);
   }, [left, playing]);
 
-  const consentKey = `db-cloud-ok-${bookId}`;
+  const tag = cloud?.state.service?.tag ?? '';
+  /** The reader's own choice, remembered for other books. */
+  function use(v: string) {
+    if (v !== NARRATOR) localStorage.setItem('db-voice', v);
+    if (v.startsWith('cloud:')) localStorage.setItem('db-voice-from', tag);
+    setVoiceName(v);
+  }
   function pickVoice(v: string) {
     setNotice(null);
     // Remembered for this book only; other books keep the reader's usual voice.
     if (narrator) v === NARRATOR ? localStorage.removeItem(`db-not-narrator-${bookId}`) : localStorage.setItem(`db-not-narrator-${bookId}`, '1');
-    if (v.startsWith('cloud:') && !localStorage.getItem(consentKey)) return setAsking(v);
-    setVoiceName(v);
+    if (v.startsWith('cloud:') && localStorage.getItem(consentKey) !== tag) return setAsking(v);
+    setAsking(null);
+    use(v);
   }
 
   useLockScreen({
@@ -147,7 +174,7 @@ export function Voicebar({ source, narrator, lang, chapters, book, place, auto }
       {asking && (
         <div className="vask" role="alertdialog" aria-labelledby="va-t">
           <p id="va-t">
-            Cloud voices send the text being read aloud to {cloud?.state.provider ?? 'the voice provider'} to make the audio. The book file never leaves digibook. Use cloud voices
+            Cloud voices send the text being read aloud to {cloud?.state.service?.name ?? 'the voice service'}{cloud?.state.service?.own && ', run by the people behind this digibook,'} to make the audio. The book file never leaves digibook. Use cloud voices
             for this book?
           </p>
           <div className="acts tight">
@@ -155,14 +182,14 @@ export function Voicebar({ source, narrator, lang, chapters, book, place, auto }
               className="btn pri"
               type="button"
               onClick={() => {
-                localStorage.setItem(consentKey, '1');
-                setVoiceName(asking);
+                localStorage.setItem(consentKey, tag);
+                use(asking);
                 setAsking(null);
               }}
             >
               Use cloud voice
             </button>
-            <button className="btn line" type="button" onClick={() => setAsking(null)}>
+            <button className="btn line" type="button" onClick={() => ((localStorage.getItem('db-voice') ?? '').startsWith('cloud:') && use(''), setAsking(null))}>
               Keep device voice
             </button>
           </div>

@@ -26,8 +26,8 @@
     "EMAIL_FROM": "digibook <digibook-noreply@app.midnightpoetry.studio>"
   },
   // Secrets (set in the dashboard, never here): BETTER_AUTH_SECRET, IP_HASH_SALT, FILE_KEY_SECRET, RESEND_API_KEY, OWNER_EMAIL,
-  // TURNSTILE_SECRET_KEY (optional), STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET (Plus billing), AZURE_SPEECH_KEY (cloud voices),
-  // AZURE_TRANSLATOR_KEY (translation).
+  // TURNSTILE_SECRET_KEY (optional), STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET (Plus billing).
+  // Keys of AI services are added in the admin portal and kept sealed in the database.
   "keep_vars": true,
   // No cron triggers (Workers Free allows 5 per account). The daily job (src/jobs.ts) runs from normal API traffic instead.
   // An empty list also removes any schedule an earlier deploy left on this Worker.

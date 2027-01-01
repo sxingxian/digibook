@@ -1,69 +1,182 @@
-import { useEffect, useImperativeHandle, useState, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useState, type Ref } from 'react';
 import { adminApi } from '../admin-api';
-import { AccessPicker, Row, Section, Seg, type Access } from '../parts';
+import { AccessPicker, Row, Section, type Access } from '../parts';
+import { AiService, KINDS, type Service } from './AiService';
 
-export interface AiSaved {
-  ttsProvider: 'off' | 'azure';
-  ttsRegion: string | null;
-  translateAccess: Access;
-  translateRegion: string | null;
-  aiAccess: Access;
-  secrets: { azureSpeech: boolean; azureTranslator: boolean; ai: boolean };
-}
 /** How the Settings page's save bar drives this section. save() throws when something is refused. */
 export interface AiHandle {
   save: () => Promise<void>;
   discard: () => void;
 }
 
-const VOICES = [
-  ['off', 'Off'],
-  ['azure', 'Microsoft Azure'],
-] as const;
-const region = (v: string) => v.trim().toLowerCase() || null;
+interface Jobs {
+  /** null: Cloudflare Workers AI. */
+  aiService: string | null;
+  aiAccess: Access;
+  aiPerReader: number;
+  aiPerDay: number;
+  translateService: string | null;
+  translateAccess: Access;
+  translatePerReader: number;
+  translatePerMonth: number;
+  /** null: device voices only. */
+  voiceService: string | null;
+  voicePerMonth: number;
+}
+interface Ai {
+  services: Service[];
+  workersAi: boolean;
+  owner: boolean;
+  jobs: Jobs;
+}
+const KEYS = ['aiService', 'aiAccess', 'aiPerReader', 'aiPerDay', 'translateService', 'translateAccess', 'translatePerReader', 'translatePerMonth', 'voiceService', 'voicePerMonth'] as const;
+type Count = 'aiPerReader' | 'aiPerDay' | 'translatePerReader' | 'translatePerMonth' | 'voicePerMonth';
 
-/** Voices, translation and AI. It keeps its own draft and tells the page how many changes are not saved yet. */
-export function AiSettings({ saved, onSaved, onDirty, ref }: { saved: AiSaved; onSaved: (s: Partial<Omit<AiSaved, 'secrets'>>) => void; onDirty: (n: number) => void; ref: Ref<AiHandle> }) {
-  const start = () => ({ ttsProvider: saved.ttsProvider, ttsRegion: saved.ttsRegion ?? '', translateAccess: saved.translateAccess, translateRegion: saved.translateRegion ?? '', aiAccess: saved.aiAccess });
-  const [d, setD] = useState(start);
-  const voices = { ttsProvider: d.ttsProvider, ttsRegion: region(d.ttsRegion) };
-  const help = { translateAccess: d.translateAccess, translateRegion: region(d.translateRegion), aiAccess: d.aiAccess };
-  const changed = (part: Partial<AiSaved>) => (Object.keys(part) as (keyof AiSaved)[]).filter((k) => part[k] !== saved[k]).length;
-  const dirty = changed(voices) + changed(help);
+/** AI services the owner adds, and which one does what. It keeps its own draft and tells the page how many changes are not saved yet. */
+export function AiSettings({ onDirty, ref }: { onDirty: (n: number) => void; ref: Ref<AiHandle> }) {
+  const [ai, setAi] = useState<Ai | null>(null);
+  const [d, setD] = useState<Jobs | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState<Service | 'new' | null>(null);
+
+  const load = useCallback(
+    () =>
+      adminApi<Ai>('/ai').then(
+        (r) => {
+          setAi(r);
+          setD((now) => now ?? r.jobs); // What is not saved yet stays when a service is added.
+          setError(null);
+        },
+        (e) => setError((e as Error).message),
+      ),
+    [],
+  );
+  useEffect(() => void load(), [load]);
+
+  const dirty = ai && d ? KEYS.filter((k) => d[k] !== ai.jobs[k]).length : 0;
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
-
   useImperativeHandle(ref, () => ({
-    discard: () => setD(start()),
+    discard: () => ai && setD(ai.jobs),
     save: async () => {
-      if (changed(voices)) {
-        await adminApi('/settings/voices', { method: 'PUT', body: { provider: voices.ttsProvider, region: voices.ttsRegion } });
-        onSaved(voices);
-      }
-      if (changed(help)) {
-        await adminApi('/settings/help', { method: 'PUT', body: help });
-        onSaved(help);
-      }
+      if (!ai || !d || !dirty) return;
+      if (KEYS.some((k) => typeof ai.jobs[k] === 'number' && !d[k])) throw new Error('Enter a limit of 1 or more for AI and voices.');
+      await adminApi('/ai/jobs', { method: 'PUT', body: d });
+      setAi({ ...ai, jobs: d });
     },
   }));
 
-  const field = (key: 'ttsRegion' | 'translateRegion', text: string) => (
-    <Row title="Azure region" text={text} htmlFor={key}>
-      <input id={key} className="input" placeholder="southeastasia" maxLength={30} value={d[key]} onChange={(e) => setD({ ...d, [key]: e.target.value.replace(/[^a-zA-Z0-9]/g, '') })} />
+  const about = 'Add any AI you run or subscribe to, then pick what each one does. Keys are encrypted and never shown again.';
+  if (!ai || !d)
+    return (
+      <Section id="ai" title="AI and voices" text={about}>
+        <Row title={error ?? 'Loading…'}>
+          {error && (
+            <button className="btn" type="button" onClick={() => void load()}>
+              Try again
+            </button>
+          )}
+        </Row>
+      </Section>
+    );
+
+  const set = (part: Partial<Jobs>) => setD({ ...d, ...part });
+  const pick = (key: 'aiService' | 'translateService' | 'voiceService', job: string, none: string) => (
+    <Row title="Service" htmlFor={key}>
+      <select id={key} className="input" value={d[key] ?? ''} onChange={(e) => set({ [key]: e.target.value || null })}>
+        <option value="">{none}</option>
+        {ai.services
+          .filter((s) => s.jobs.includes(job))
+          .map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
+      </select>
     </Row>
   );
+  const limit = (key: Count, title: string, text?: string) => (
+    <Row title={title} text={text} htmlFor={key}>
+      <input id={key} className="input" inputMode="numeric" value={d[key] ? d[key].toLocaleString('en-SG') : ''} onChange={(e) => set({ [key]: Number(e.target.value.replace(/\D/g, '').slice(0, 9)) })} />
+    </Row>
+  );
+  const workers = ai.workersAi ? 'Cloudflare Workers AI' : 'Cloudflare Workers AI (not connected)';
+  const free = 'Workers AI also stops for the day at its free allowance, about 50 answers.';
   return (
-    <Section id="ai" title="AI and voices" text="Services outside digibook that help with reading. Readers are asked first, book by book.">
-      <Row title="Natural voices" text={<>Plus readers can have a book read by a natural voice. The text is sent to Azure, and 500,000 characters a month are free. {saved.secrets.azureSpeech ? 'The key is set.' : 'Add the AZURE_SPEECH_KEY secret to the API Worker first.'}</>}>
-        <Seg label="Natural voices" options={VOICES} value={d.ttsProvider} onChange={(ttsProvider) => setD({ ...d, ttsProvider })} />
-      </Row>
-      {d.ttsProvider === 'azure' && field('ttsRegion', 'Where your Azure Speech resource is.')}
-      <Row title="Translate selected text" text={<>With Microsoft Azure. Two million characters a month are free for the whole site, and each reader gets 100,000. {saved.secrets.azureTranslator ? 'The key is set.' : 'Add the AZURE_TRANSLATOR_KEY secret to the API Worker first.'}</>}>
-        <AccessPicker label="Who can translate" value={d.translateAccess} onChange={(translateAccess) => setD({ ...d, translateAccess })} />
-      </Row>
-      {d.translateAccess !== 'off' && field('translateRegion', 'Where your Azure Translator resource is.')}
-      <Row title="Story so far, people and questions" text={<>With Cloudflare Workers AI. It stops for the day before the free allowance runs out, about 50 answers for the whole site. Each reader gets 20 a day.{!saved.secrets.ai && ' Workers AI is not connected to the API Worker.'}</>}>
-        <AccessPicker label="Who can use the story so far" value={d.aiAccess} onChange={(aiAccess) => setD({ ...d, aiAccess })} />
-      </Row>
-    </Section>
+    <>
+      <Section id="ai" title="AI and voices" text={about}>
+        {ai.services.map((s) => (
+          <Row
+            key={s.id}
+            title={s.name}
+            text={[KINDS[s.kind]?.name !== s.name && KINDS[s.kind]?.name, s.chatModel, s.speechModel, s.region, s.own && s.url && new URL(s.url).host].filter(Boolean).join(', ')}
+          >
+            <div className="svc">
+              <span className={`st ${s.ok ? 'ok' : 'bad'}`}>{s.ok ? `Answered in ${Math.max(1, Math.round((s.tookMs ?? 0) / 1000))} s` : 'Not answering'}</span>
+              {ai.owner && (
+                <button className="btn" type="button" onClick={() => setOpen(s)}>
+                  Edit<span className="sr"> {s.name}</span>
+                </button>
+              )}
+            </div>
+          </Row>
+        ))}
+        <Row title="Cloudflare Workers AI" text="Comes with digibook and needs no key. Free, for about 50 answers a day for the whole site.">
+          <span className={`st ${ai.workersAi ? 'ok' : 'warn'}`}>{ai.workersAi ? 'Ready' : 'Not connected'}</span>
+        </Row>
+        <Row title="Any other AI" text={ai.owner ? 'OpenAI, Claude, Gemini, Azure, Ollama at home, or anything that takes the OpenAI format.' : 'Only the owner can add or change services.'}>
+          {ai.owner && (
+            <button className="btn" type="button" onClick={() => setOpen('new')}>
+              Add a service
+            </button>
+          )}
+        </Row>
+      </Section>
+
+      <Section id="ai-jobs" title="What they do" text="Readers are asked first, book by book, and asked again when you pick another service. Nothing moves to another service by itself.">
+        <Row title={<span className="job">Story so far, people and questions</span>} text="Sends the chapters a reader has finished.">
+          <AccessPicker label="Who can use the story so far" value={d.aiAccess} onChange={(aiAccess) => set({ aiAccess })} />
+        </Row>
+        {d.aiAccess !== 'off' && (
+          <>
+            {pick('aiService', 'chat', workers)}
+            {limit('aiPerReader', 'Answers a day, each reader')}
+            {limit('aiPerDay', 'Answers a day, whole site', d.aiService ? undefined : free)}
+          </>
+        )}
+        <Row title={<span className="job">Translate selected text</span>} text="Sends only the words a reader picks.">
+          <AccessPicker label="Who can translate" value={d.translateAccess} onChange={(translateAccess) => set({ translateAccess })} />
+        </Row>
+        {d.translateAccess !== 'off' && (
+          <>
+            {pick('translateService', 'translate', workers)}
+            {limit('translatePerReader', 'Characters a month, each reader')}
+            {limit('translatePerMonth', 'Characters a month, whole site', d.translateService ? undefined : free)}
+          </>
+        )}
+        <Row title={<label htmlFor="voiceService" className="job">Natural voices</label>} text="Sends one sentence at a time. Comes with Plus, up to the characters set in each plan.">
+          <select id="voiceService" className="input" value={d.voiceService ?? ''} onChange={(e) => set({ voiceService: e.target.value || null })}>
+            <option value="">Off, device voices only</option>
+            {ai.services
+              .filter((s) => s.jobs.includes('speech'))
+              .map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+          </select>
+        </Row>
+        {d.voiceService && limit('voicePerMonth', 'Characters a month, whole site')}
+      </Section>
+      {open && (
+        <AiService
+          service={open === 'new' ? null : open}
+          onClose={() => setOpen(null)}
+          onDone={() => {
+            setOpen(null);
+            void load();
+          }}
+        />
+      )}
+    </>
   );
 }

@@ -1372,3 +1372,52 @@ dialog.sheet {
     scroll-behavior: auto;
   }
 }
+
+/* ===== AI services ===== */
+.svc {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.line .job {
+  font-size: 15px;
+  font-weight: 600;
+}
+.kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+.wide .pair {
+  gap: 0 12px;
+  align-items: start;
+}
+.wide .field .meta {
+  margin-bottom: 0;
+}
+.wide .under {
+  margin: -6px 0 14px;
+}
+.wide .check {
+  margin-bottom: 16px;
+}
+.result {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin: 0 0 12px;
+  font-size: 13.5px;
+}
+.result.ok {
+  border-color: color-mix(in srgb, var(--ok) 50%, var(--line));
+}
+.result.warn {
+  border-color: color-mix(in srgb, var(--warn) 60%, var(--line));
+}
+.result.bad {
+  border-color: color-mix(in srgb, var(--bad) 60%, var(--line));
+}
+.acts .gap {
+  flex: 1;
+}

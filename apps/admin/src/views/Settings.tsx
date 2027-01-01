@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Me } from '../App';
 import { adminApi } from '../admin-api';
 import { AccessPicker, Head, Row, Section, useToast, type Access } from '../parts';
-import { AiSettings, type AiHandle, type AiSaved } from './AiSettings';
+import { AiSettings, type AiHandle } from './AiSettings';
 
 type Mode = 'open' | 'invite' | 'closed';
 const MODES: { mode: Mode; title: string; text: string }[] = [
@@ -12,13 +12,13 @@ const MODES: { mode: Mode; title: string; text: string }[] = [
   { mode: 'closed', title: 'Closed', text: 'No new accounts. Readers you have are not affected.' },
 ];
 
-interface Saved extends AiSaved {
+interface Saved {
   signupMode: Mode;
   allowedDomains: string[];
   hostedStorage: Access;
   hostedCapBytes: number | null;
   features: Record<string, Access>;
-  secrets: AiSaved['secrets'] & { stripe: boolean; stripeWebhook: boolean };
+  secrets: { stripe: boolean; stripeWebhook: boolean };
 }
 interface Invite {
   id: string;
@@ -165,7 +165,7 @@ export function Settings({ me }: { me: Me }) {
             </Row>
           </Section>
 
-          <AiSettings ref={ai} saved={saved} onDirty={setAiDirty} onSaved={(part) => setSaved((s) => s && { ...s, ...part })} />
+          <AiSettings ref={ai} onDirty={setAiDirty} />
 
           <Section id="features" title="Features" text="Try each one with staff first, then open it up.">
             {Object.keys(draft.features)

@@ -28,9 +28,18 @@ import { Kindle } from './views/Kindle';
 import { Upload } from './views/Upload';
 import { Review, Words } from './views/Words';
 
+/** The AI service that does a job. Its tag goes back with each request and changes when the words would go somewhere else. */
+export interface AiService {
+  tag: string;
+  name: string;
+  /** Run by the people behind this digibook, on their own machine. */
+  own: boolean;
+  /** Most characters of a book in one request. */
+  room: number;
+}
 export interface Tools {
-  translate: boolean;
-  ai: boolean;
+  translate: AiService | false;
+  ai: AiService | false;
 }
 export interface Me {
   id: string;

@@ -767,8 +767,8 @@ export function PdfReader({ book, onInfo, onReady, listen, at, tools, words, clu
       )}
       {area && pdf && <CropDialog pdf={pdf} page={page} start={trim.area ?? shown?.crop ?? { x: 0.08, y: 0.08, w: 0.84, h: 0.84 }} onUse={(a) => (setTrim({ on: true, area: a }), setArea(false))} onClose={closeArea} />}
       {lookup && <LookupSheet key={lookup.text} text={lookup.text} lang={book.language} saving={words ? { bookId: book.id, near: lookup.near } : undefined} onClose={closeSheets} />}
-      {translating && <TranslateSheet key={translating.text} text={translating.text} near={translating.near} canSave={words} bookId={book.id} lang={book.language} onClose={closeSheets} />}
-      {soFar && <SoFarSheet bookId={book.id} percent={Math.round((page / total) * 100)} gather={gather} onClose={closeSheets} />}
+      {translating && tools?.translate && <TranslateSheet service={tools.translate} key={translating.text} text={translating.text} near={translating.near} canSave={words} bookId={book.id} lang={book.language} onClose={closeSheets} />}
+      {soFar && tools?.ai && <SoFarSheet service={tools.ai} bookId={book.id} percent={Math.round((page / total) * 100)} gather={gather} onClose={closeSheets} />}
       {pop && !panelView && (
         <SelectionMenu
           at={pop}

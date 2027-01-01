@@ -1,5 +1,6 @@
 import { api, ApiError } from '@digibook/ui';
 import { useRef, useState, useEffect, type FormEvent } from 'react';
+import type { AiService } from '../App';
 import { CloseIcon, SearchIcon } from '../icons';
 import { fit, peopleIn } from '../lib/sofar';
 
@@ -15,9 +16,9 @@ const TABS: [Kind, string][] = [
 ];
 
 /** What happened up to this page, who is who, and questions about it. Asks first, book by book, and never sends what comes after the page. */
-export function SoFarSheet({ bookId, percent: now, gather, onClose }: { bookId: string; percent: number; gather: () => Promise<string>; onClose: () => void }) {
+export function SoFarSheet({ service, bookId, percent: now, gather, onClose }: { service: AiService; bookId: string; percent: number; gather: () => Promise<string>; onClose: () => void }) {
   const consentKey = `db-ai-ok-${bookId}`;
-  const [ok, setOk] = useState(() => localStorage.getItem(consentKey) === '1');
+  const [ok, setOk] = useState(() => localStorage.getItem(consentKey) === service.tag);
   const [percent] = useState(now); // Of the page the sheet was opened on, like the text.
   const [kind, setKind] = useState<Kind>('recap');
   const [answers, setAnswers] = useState<Partial<Record<Kind, Answer>>>({});
@@ -41,8 +42,8 @@ export function SoFarSheet({ bookId, percent: now, gather, onClose }: { bookId: 
       const all = await (read.current ??= gather());
       if (!live.current) return;
       if (all.length < 200) throw new ApiError(0, 'empty', 'There is not enough to go on yet. Read a little further.');
-      const { text, whole } = fit(all, q);
-      const r = await api<{ text: string }>('/ai', { method: 'POST', body: { bookId, kind: k, text, question: q || undefined } });
+      const { text, whole } = fit(all, q, service.room);
+      const r = await api<{ text: string }>('/ai', { method: 'POST', body: { bookId, kind: k, text, question: q || undefined, service: service.tag } });
       setAnswers((a) => ({ ...a, [k]: { text: r.text, whole } }));
     } catch (e) {
       if (!(e instanceof ApiError)) read.current = undefined;
@@ -77,13 +78,13 @@ export function SoFarSheet({ bookId, percent: now, gather, onClose }: { bookId: 
           <h2>The story so far</h2>
           {close}
         </div>
-        <p className="ask">To write this, the chapters you have read are sent to an AI service. They leave digibook unencrypted for that moment, and we don&apos;t keep them. Chapters ahead of you are never sent.</p>
+        <p className="ask">To write this, the chapters you have read are sent to {service.own ? `${service.name}, an AI run by the people behind this digibook` : `${service.name}, an AI service`}. They leave digibook unencrypted for that moment, and we don&apos;t keep them. Chapters ahead of you are never sent.</p>
         <div className="acts">
           <button
             className="btn pri"
             type="button"
             onClick={() => {
-              localStorage.setItem(consentKey, '1');
+              localStorage.setItem(consentKey, service.tag);
               setOk(true);
             }}
           >
@@ -160,7 +161,7 @@ export function SoFarSheet({ bookId, percent: now, gather, onClose }: { bookId: 
       </div>
       <p className="meta">
         {answer && !answer.whole ? `From parts of what you have read, up to ${percent}%, as the book is long. ` : `Covers what you have read, up to ${percent}%. `}
-        Written by AI and can be wrong.{' '}
+        Written by AI ({service.name}) and can be wrong.{' '}
         <button
           className="linkish"
           type="button"
